@@ -250,7 +250,19 @@ Model ID: ornith-1.5-35b-a3b-apex-mtp-i-quality
 Проверка доступности изнутри контейнера клиента:
 ```bash
 docker exec <контейнер_клиента> sh -c 'wget -qO- http://restrata:8085/v1/models 2>/dev/null || curl -s http://restrata:8085/v1/models'
+# если wget/curl в контейнере нет (многие node-образы) — используйте встроенный fetch:
+docker exec <контейнер_клиента> node -e "fetch('http://restrata:8085/v1/models').then(r=>r.text()).then(t=>console.log(t.slice(0,300))).catch(e=>console.error('ERR:',e.message))"
+# ERR getaddrinfo ENOTFOUND -> контейнер не в сети restrata_default: docker network connect restrata_default <контейнер_клиента>
 ```
+
+Альтернатива без общей сети — обращение к хосту через спец-имя `host.docker.internal`. В compose клиента добавьте:
+```yaml
+services:
+  client:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+```
+и используйте Base URL `http://host.docker.internal:8085/v1` (порт 8085 должен быть опубликован на хосте — в restrata это уже так).
 
 > ⚠️ Протокол выбирайте **«Chat Completions»** (`/v1/chat/completions`), а не «Responses» (`/v1/responses`) — PolyStrata реализует OpenAI Chat Completions и Anthropic `/v1/messages`, но не OpenAI Responses API.
 
