@@ -50,18 +50,44 @@ show_gpu_and_ram() {
   [[ "${found}" == "0" ]] && echo "  AMD sysfs счётчики VRAM не найдены на этом хосте."
 
   echo "=== Процесс strata-poly и залоченные эксперты в RAM (VmLck) ==="
-  if docker inspect -f '{{.State.Running}}' restrata 2>/dev/null | grep -q true; then
-    docker exec restrata /bin/bash -lc '
-      pid="$(pgrep -f "strata-poly" | head -n 1 || true)"
-      if [ -z "${pid}" ]; then
-        echo "  strata-poly ещё не запущен (сервер в процессе старта или выгружен)."
-      else
-        awk "/^(Name|VmRSS|VmLck|Threads):/ {printf \"  %-10s %s %s\n\", \$1, \$2, \$3}" "/proc/${pid}/status"
-      fi
-    '
-  else
+  if ! docker inspect -f '{{.State.Running}}' restrata 2>/dev/null | grep -q true; then
     echo "  Контейнер restrata остановлен."
+    return 0
   fi
+  # ВАЖНО: pgrep -f "strata-poly" самообманчиво матчит PID 1 (docker-init), т.к. его cmdline
+  # содержит bootstrap-скрипт с упоминанием strata-poly. Ищем строго: точное имя процесса
+  # (pgrep -x) или якорный путь бинарника в начале командной строки.
+  local engine_pid
+  engine_pid="$(docker exec restrata /bin/bash -c '
+    pid="$(pgrep -x strata-poly | head -n 1 || true)"
+    if [ -z "${pid}" ]; then
+      pid="$(pgrep -f "^/usr/local/bin/strata-poly" | head -n 1 || true)"
+    fi
+    printf "%s" "${pid}"
+  ' 2>/dev/null || true)"
+  if [[ -z "${engine_pid}" ]]; then
+    echo "  strata-poly ещё не запущен (сервер в процессе старта или выгружен)."
+    return 0
+  fi
+  docker exec restrata /bin/bash -c '
+    pid="${1}"
+    awk "/^(Name|VmRSS|VmLck|VmSwap|Threads):/ {printf \"  %-10s %s %s\n\", \$1, \$2, \$3}" "/proc/${pid}/status"
+    vmlck_kb="$(awk "/^VmLck:/ {print \$2}" "/proc/${pid}/status" 2>/dev/null || echo 0)"
+    case "${vmlck_kb}" in
+      ""|[[:alpha:]!_-]*) vmlck_kb=0 ;;
+    esac
+    if [ "${vmlck_kb}" -lt 1048576 ]; then
+      echo "  [!] VmLck < 1 GiB: эксперты НЕ залочены в RAM (с --lock-experts ожидалось ~10 ГБ)."
+      echo "      Причины и что делать — см. строки lock/expert ниже или:"
+      echo "      docker exec restrata grep -aiE \"lock|expert|ram\" /data/strata.log | tail -n 30"
+      echo "      Частая причина: мало свободной RAM на хосте при старте (free -h), mlock() не сработал."
+    fi
+  ' engine-probe "${engine_pid}"
+}
+
+show_engine_log_memory_lines() {
+  echo "=== Строки лога движка про раскладку экспертов (VRAM / RAM / диск) ==="
+  docker exec restrata /bin/bash -c "grep -aiE 'lock|expert|mlock|ram|disk|staging' /data/strata.log 2>/dev/null | tail -n 30" 2>/dev/null || true
 }
 
 cmd_status() {
@@ -124,24 +150,50 @@ read_blk_bytes() {
   awk '$3 !~ /^(loop|ram|sr|dm-)/ {sum += $6 * 512} END {printf "%.0f", sum+0}' /proc/diskstats
 }
 
+read_swap_pages() {
+  awk '$1 == "pswpin" {a = $2} $1 == "pswpout" {b = $2} END {printf "%d %d", a + 0, b + 0}' /proc/vmstat
+}
+
 cmd_disk_check() {
   echo "=== Проверка работы строго из VRAM + RAM (0 чтений весов с диска) ==="
   show_gpu_and_ram
   echo
-  print_btrfs_diagnostics "${MODELS_DIR}" "${DATA_DIR}"
-  echo
-  echo "[manage] Замер дискового чтения хоста ДО и ПОСЛЕ генерации ответа..."
+  echo "[manage] Прогревочный запрос (первый запрос после старта может подчитать служебные данные — его не считаем)..."
+  run_inference_probe
+
   local b0 b1 delta_kb
+  local s0_in s0_out s1_in s1_out swap_in_kb swap_out_kb
   b0="$(read_blk_bytes)"
+  read_swap_pages s0_in s0_out
   run_inference_probe
   b1="$(read_blk_bytes)"
+  read_swap_pages s1_in s1_out
   delta_kb=$(( (b1 - b0) / 1024 ))
+  swap_in_kb=$(( (s1_in - s0_in) * 4 ))
+  swap_out_kb=$(( (s1_out - s0_out) * 4 ))
+
   echo
-  echo "=== Итог замера диска за время генерации: прочитано ${delta_kb} КиБ ==="
+  echo "=== Итог замера диска за время ВТОРОГО (измеряемого) запроса: прочитано ${delta_kb} КиБ ==="
+  if (( swap_in_kb > 0 || swap_out_kb > 0 )); then
+    echo "ВНИМАНИЕ: за запрос подкачивался SWAP (in ${swap_in_kb} КиБ / out ${swap_out_kb} КиБ)."
+    echo "  На хосте мало свободной RAM: закройте лишние приложения или уменьшите STRATA_CONV_CACHE_MIB в .env, затем ./manage.sh restart"
+  fi
   if (( delta_kb < 1024 )); then
     echo "ОТЛИЧНО: веса модели НЕ читаются с диска (100% работают из VRAM + залоченной RAM)!"
   else
-    echo "ВНИМАНИЕ: зафиксировано чтение ${delta_kb} КиБ с диска. Убедитесь, что в .env включён STRATA_EXTRA_ARGS=--lock-experts и хватает свободной RAM."
+    echo "ВНИМАНИЕ: зафиксировано чтение ${delta_kb} КиБ с диска. Разбираемся ниже..."
+    echo
+    show_gpu_and_ram
+    echo
+    show_engine_log_memory_lines
+    echo
+    echo "[manage] Подсказки по результату:"
+    echo "  1) Если выше VmLck < 1 GiB — mlock не сработал. Проверьте free -h на хосте:"
+    echo "     под млок ~10.2 ГБ + кэш диалогов 4 ГБ + Python/Docker нужно ~17-18 ГБ свободных."
+    echo "  2) Если в строках лога движка есть 'from disk' — часть экспертов осталась на диске:"
+    echo "     движку не хватило свободной RAM при старте. Освободите RAM и сделайте ./manage.sh restart"
+    echo "  3) Первые 1-2 запроса после старта всегда могут подчитывать служебные файлы —"
+    echo "     судить нужно по этому (второму) замеру."
   fi
 }
 
