@@ -1,0 +1,25 @@
+{
+  "backend": "hip",
+  "args": [
+    "--max-context", "131072",
+    "--expert-cache", "auto",
+    "--vram-reserve-mib", "1536",
+    "--ram-experts-mib", "16384",
+    "--kv", "q8_0"
+  ],
+  "env": {
+    "HSA_OVERRIDE_GFX_VERSION": "9.0.6",
+    "HIP_VISIBLE_DEVICES": "0",
+
+    "STRATA_OLD_Q80_SCALED": "1",
+    "STRATA_HIP_ROUTER_FAST": "1",
+    "STRATA_PF_MMVQ": "1",
+    "STRATA_HIP_PROMPT_F16": "1",
+    "STRATA_HIP_SWIGLU_FUSED": "1",
+    "STRATA_PF_FUSED": "1",
+    "STRATA_GFX906_ATTN_QUERY_SWIZZLE": "1",
+    "STRATA_GFX906_MMQ_MAX_T": "64",
+    "STRATA_PCIE_FRAC_DEFAULT": "old",
+    "STRATA_WATCHDOG_S": "180"
+  }
+}

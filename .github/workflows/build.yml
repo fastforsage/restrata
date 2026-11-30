@@ -1,0 +1,49 @@
+name: build restrata gfx906
+
+# Собирает образ restrata для AMD gfx906 (MI50/MI60/Radeon VII) поверх
+# mixa3607/rocm-gfx906:10.1-complete и пушит в Docker Hub.
+#
+# Настройка (один раз, в Settings > Secrets and variables > Actions):
+#   DOCKERHUB_USERNAME  — твой логин на Docker Hub
+#   DOCKERHUB_TOKEN     — access token (https://hub.docker.com/settings/security)
+# Образ будет: <DOCKERHUB_USERNAME>/restrata-gfx906:latest
+#
+# Запуск: Push в main/master, либо кнопка "Run workflow" (workflow_dispatch).
+#
+# ВАЖНО про ресурсы: компиляция HIP-ядер для gfx906 тяжёлая. GitHub-hosted
+# ubuntu-latest (4 ядра / 7 GiB) может не хватить по RAM/времени — если сборка
+# падает с OOM или таймаутом, либо подними лимиты в build-push-action,
+# либо используй self-hosted runner с большей памятью (runs-on: [self-hosted, linux, x64]).
+# GPU при сборке НЕ нужен (offload-arch кодоген работает на CPU).
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/restrata-gfx906:latest
+
+      - name: Done
+        run: echo "Pushed ${{ secrets.DOCKERHUB_USERNAME }}/restrata-gfx906:latest"

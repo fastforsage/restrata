@@ -1,0 +1,33 @@
+# Запуск собранного образа на хосте с MI50 (gfx906).
+#   docker compose -f docker-compose.run.yml up -d
+# Образ: замените <твой_юзер> на свой Docker Hub логин (после пуша из CI),
+#        либо используйте локальный тег restrata-gfx906:local.
+# Бинарь внутри образа: /usr/local/bin/restrata
+services:
+  restrata:
+    image: <твой_юзер>/restrata-gfx906:latest
+    # image: restrata-gfx906:local
+    container_name: restrata
+    restart: unless-stopped
+    shm_size: 16g
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    device_cgroup_rules:
+      - 'c 226:* rmw'
+    ports:
+      - "8085:8085"   # движок (API + chat)
+    ulimits:
+      memlock: -1
+    security_opt:
+      - seccomp=unconfined   # требование ROCm/kfd
+    environment:
+      - HSA_OVERRIDE_GFX_VERSION=9.0.6   # только если карта не gfx906; на MI50 можно убрать
+      - HSA_USERPTR_FOR_PAGED_MEM=0      # обязательно на ROCm 10.1
+      - HSA_SVM_FOR_PAGED_MEM=0          # обязательно на ROCm 10.1
+      - GPU_MAX_HW_QUEUES=1
+      - LD_LIBRARY_PATH=/opt/rocm/lib
+    volumes:
+      - ~/strata/gguf:/models        # веса (GGUF), RW для setup-мастера
+      - ~/strata/data:/data          # packs/ + expert-profile + конфиги
+      - ~/strata/configs:/work       # сюда конфигуратор пишет strata-tiel.json

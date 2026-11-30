@@ -1,0 +1,19 @@
+# Build artifacts
+build-poly/
+build/
+strata-poly
+*.o
+*.so
+
+# Local clones
+PolyStrata/
+
+# Weights / model data (never commit)
+gguf/
+data/
+models/
+*.gguf
+
+# OS / editor
+.DS_Store
+*.swp

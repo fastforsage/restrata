@@ -1,0 +1,16 @@
+diff --git a/engine/include/strata/hip_compat/intrinsics.hpp b/engine/include/strata/hip_compat/intrinsics.hpp
+index 4eb87fa..e12fab3 100644
+--- a/engine/include/strata/hip_compat/intrinsics.hpp
++++ b/engine/include/strata/hip_compat/intrinsics.hpp
+@@ -53,6 +53,11 @@ __device__ __forceinline__ int dp4a(int a, int b, int c) {
+         // c changes before the high-byte reads; it must not alias a or b.
+         : "+&v"(c), "=&v"(lo), "=&v"(hi) : "v"(a), "v"(b));
+     return c;
++#elif defined(__gfx906__) && __has_builtin(__builtin_amdgcn_sdot4)
++    // gfx906 (Vega 20 / MI50 / MI60) has the same signed v_dot4_i32_i8 the gfx103x branch uses (RDNA2).
++    // Without this branch gfx906 falls through to the 4-iteration portable loop below; the single
++    // v_dot4_i32_i8 instruction is bit-identical (signed x signed byte products, modulo 2^32, no clamp).
++    return __builtin_amdgcn_sdot4(a, b, c, false);
+ #else
+     const uint32_t ua = static_cast<uint32_t>(a);
+     const uint32_t ub = static_cast<uint32_t>(b);
