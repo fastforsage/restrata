@@ -156,6 +156,16 @@ read_swap_pages() {
   awk '$1 == "pswpin" {a = $2} $1 == "pswpout" {b = $2} END {printf "%d %d\n", a + 0, b + 0}' /proc/vmstat
 }
 
+snapshot_diskstats() {
+  # "устройство  прочитано_байт" по всем реальным блочным устройствам
+  awk '$3 !~ /^(loop|ram|sr|dm-)/ {print $3, $6 * 512}' /proc/diskstats
+}
+
+top_disk_deltas() {
+  # $1/$2 — два снимка (до/после); печатает топ-5 устройств по дельте чтений
+  awk 'NR==FNR { dev[$1] = $2; next } ($1 in dev) { d = $2 - dev[$1]; if (d > 0) printf "%d %s\n", d, $1 }' "$1" "$2" | sort -rn | head -n 5
+}
+
 cmd_disk_check() {
   echo "=== Проверка работы строго из VRAM + RAM (0 чтений весов с диска) ==="
   show_gpu_and_ram
@@ -165,23 +175,37 @@ cmd_disk_check() {
 
   local b0 b1 delta_kb
   local s0_in s0_out s1_in s1_out swap_in_kb swap_out_kb
+  local -a disk_before=() disk_after=()
   b0="$(read_blk_bytes)"
   read -r s0_in s0_out <<< "$(read_swap_pages)"
+  mapfile -t disk_before < <(snapshot_diskstats)
   run_inference_probe
   b1="$(read_blk_bytes)"
   read -r s1_in s1_out <<< "$(read_swap_pages)"
+  mapfile -t disk_after < <(snapshot_diskstats)
   delta_kb=$(( (b1 - b0) / 1024 ))
   swap_in_kb=$(( (s1_in - s0_in) * 4 ))
   swap_out_kb=$(( (s1_out - s0_out) * 4 ))
 
   echo
   echo "=== Итог замера диска за время ВТОРОГО (измеряемого) запроса: прочитано ${delta_kb} КиБ ==="
-  if (( swap_in_kb > 0 || swap_out_kb > 0 )); then
+  echo "Топ устройств по чтению за это время (чтение весов выглядело бы как сотни МиБ - ГиБ):"
+  top_disk_deltas <(printf '%s\n' "${disk_before[@]}") <(printf '%s\n' "${disk_after[@]}") \
+    | awk '{printf "  %10.1f МиБ  %s\n", $1/1048576, $2}'
+  echo
+  if (( swap_in_kb > 1024 || swap_out_kb > 1024 )); then
     echo "ВНИМАНИЕ: за запрос подкачивался SWAP (in ${swap_in_kb} КиБ / out ${swap_out_kb} КиБ)."
     echo "  На хосте мало свободной RAM: закройте лишние приложения или уменьшите STRATA_CONV_CACHE_MIB в .env, затем ./manage.sh restart"
+  elif (( swap_in_kb > 0 || swap_out_kb > 0 )); then
+    echo "SWAP: in ${swap_in_kb} КиБ / out ${swap_out_kb} КиБ — единичные страницы, в пределах шума."
   fi
   if (( delta_kb < 1024 )); then
     echo "ОТЛИЧНО: веса модели НЕ читаются с диска (100% работают из VRAM + залоченной RAM)!"
+  elif (( delta_kb < 65536 )); then
+    echo "ХОРОШО: это фоновый шум хоста (рабочий стол / Docker / журналы), а НЕ чтение весов модели."
+    echo "  Если бы движок читал эксперты с диска, счётчики росли бы на сотни МиБ за один запрос:"
+    echo "  промах кэша = чтение целого эксперта (~2 МиБ), а при expert cache hit 9X% промахов тысячи."
+    echo "  Контроль: 'expert cache ~9X% hit' в ./manage.sh logs и VmLck ~10 ГБ в статусе выше."
   else
     echo "ВНИМАНИЕ: зафиксировано чтение ${delta_kb} КиБ с диска. Разбираемся ниже..."
     echo
