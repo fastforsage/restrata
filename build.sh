@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
-# Локальная сборка образа (если у тебя есть Docker + достаточно RAM/ядер, GPU не нужно).
-# Или используй GitHub Actions (см. .github/workflows/build.yml) — он соберёт и запушит в Docker Hub.
+# Локальная сборка образа (если есть Docker + достаточно RAM/ядер, GPU не нужен).
+# Либо используйте GitHub Actions (.github/workflows/build.yml) для сборки и пуша в Docker Hub.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IMAGE="${1:-restrata-gfx906:local}"
-CLONE_URL="${POLYSTRATA_REPO:-https://github.com/DonGlover/PolyStrata}"
+POLYSTRATA_REPO="${POLYSTRATA_REPO:-https://github.com/simplexai-labs/PolyStrata.git}"
+POLYSTRATA_COMMIT="${POLYSTRATA_COMMIT:-42e489d145aaf4430b54f2c58679be27d45faf17}"
 
-if [ ! -d engine ]; then
-  echo "== клонирую PolyStrata в ./PolyStrata =="
-  rm -rf PolyStrata
-  git clone --depth 1 "$CLONE_URL" PolyStrata
-  cp gfx906-restrata.patch PolyStrata/ 2>/dev/null || true
-  cp strata-tiel.json PolyStrata/ 2>/dev/null || true
-  cd PolyStrata
-fi
+echo "== docker build -> ${IMAGE} (PolyStrata: ${POLYSTRATA_REPO} @ ${POLYSTRATA_COMMIT}) =="
+DOCKER_BUILDKIT=1 docker build \
+  --build-arg POLYSTRATA_REPO="${POLYSTRATA_REPO}" \
+  --build-arg POLYSTRATA_COMMIT="${POLYSTRATA_COMMIT}" \
+  -f "${SCRIPT_DIR}/Dockerfile" \
+  -t "${IMAGE}" \
+  "${SCRIPT_DIR}"
 
-echo "== docker build -> $IMAGE =="
-docker build -f ../Dockerfile -t "$IMAGE" .
-
-echo "== готово: $IMAGE =="
-echo "Извлечь бинарь: docker create --name t $IMAGE && docker cp t:/usr/local/bin/restrata ./restrata && docker rm t"
+echo "== готово: ${IMAGE} =="
+echo "Извлечь бинарь: docker create --name t ${IMAGE} && docker cp t:/usr/local/bin/restrata ./restrata && docker rm t"
