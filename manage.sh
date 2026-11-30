@@ -151,7 +151,9 @@ read_blk_bytes() {
 }
 
 read_swap_pages() {
-  awk '$1 == "pswpin" {a = $2} $1 == "pswpout" {b = $2} END {printf "%d %d", a + 0, b + 0}' /proc/vmstat
+  # Печатает "pswpin pswpout" одной строкой. Вызывать так:
+  #   read -r var_in var_out <<< "$(read_swap_pages)"
+  awk '$1 == "pswpin" {a = $2} $1 == "pswpout" {b = $2} END {printf "%d %d\n", a + 0, b + 0}' /proc/vmstat
 }
 
 cmd_disk_check() {
@@ -164,10 +166,10 @@ cmd_disk_check() {
   local b0 b1 delta_kb
   local s0_in s0_out s1_in s1_out swap_in_kb swap_out_kb
   b0="$(read_blk_bytes)"
-  read_swap_pages s0_in s0_out
+  read -r s0_in s0_out <<< "$(read_swap_pages)"
   run_inference_probe
   b1="$(read_blk_bytes)"
-  read_swap_pages s1_in s1_out
+  read -r s1_in s1_out <<< "$(read_swap_pages)"
   delta_kb=$(( (b1 - b0) / 1024 ))
   swap_in_kb=$(( (s1_in - s0_in) * 4 ))
   swap_out_kb=$(( (s1_out - s0_out) * 4 ))
