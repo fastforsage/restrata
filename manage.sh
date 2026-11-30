@@ -1,0 +1,356 @@
+#!/usr/bin/env bash
+# =============================================================================
+# manage.sh — управление контейнером restrata, проверка VRAM/RAM (VmLck),
+# диагностика Btrfs (отсутствие сжатия и CoW), тест скорости и смена модели.
+# =============================================================================
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COMPOSE_FILE="${REPO_ROOT}/docker-compose.run.yml"
+ENV_FILE="${REPO_ROOT}/.env"
+
+# shellcheck source=scripts/btrfs-helper.sh
+source "${REPO_ROOT}/scripts/btrfs-helper.sh"
+
+compose_cmd() {
+  if [[ -f "${ENV_FILE}" ]]; then
+    docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" "$@"
+  else
+    docker compose -f "${COMPOSE_FILE}" "$@"
+  fi
+}
+
+PORT="$(read_env_var STRATA_PORT "${ENV_FILE}")"
+PORT="${PORT:-8085}"
+API_TOKEN="$(read_env_var STRATA_API_TOKEN "${ENV_FILE}")"
+MODELS_DIR="$(resolve_models_dir "${ENV_FILE}")"
+DATA_DIR="$(resolve_data_dir "${ENV_FILE}" "${MODELS_DIR}")"
+
+show_gpu_and_ram() {
+  echo "=== Память AMD GPU (sysfs) ==="
+  local found=0
+  for d in /sys/class/drm/card*/device; do
+    if [[ -f "${d}/mem_info_vram_used" && -f "${d}/mem_info_vram_total" ]]; then
+      found=1
+      local card used total used_gib total_gib temp_str=""
+      card="$(basename "$(dirname "${d}")")"
+      used="$(cat "${d}/mem_info_vram_used" 2>/dev/null || echo 0)"
+      total="$(cat "${d}/mem_info_vram_total" 2>/dev/null || echo 0)"
+      used_gib="$(awk -v b="${used}" 'BEGIN {printf "%.2f", b/1073741824}')"
+      total_gib="$(awk -v b="${total}" 'BEGIN {printf "%.2f", b/1073741824}')"
+      for t in "${d}"/hwmon/hwmon*/temp1_input; do
+        if [[ -f "${t}" ]]; then
+          temp_str=", температура $(awk -v m="$(cat "${t}")" 'BEGIN {printf "%.0f°C", m/1000}')"
+          break
+        fi
+      done
+      echo "  ${card}: VRAM ${used_gib} / ${total_gib} GiB${temp_str}"
+    fi
+  done
+  [[ "${found}" == "0" ]] && echo "  AMD sysfs счётчики VRAM не найдены на этом хосте."
+
+  echo "=== Процесс strata-poly и залоченные эксперты в RAM (VmLck) ==="
+  if ! docker inspect -f '{{.State.Running}}' restrata 2>/dev/null | grep -q true; then
+    echo "  Контейнер restrata остановлен."
+    return 0
+  fi
+  # ВАЖНО: pgrep -f "strata-poly" самообманчиво матчит PID 1 (docker-init), т.к. его cmdline
+  # содержит bootstrap-скрипт с упоминанием strata-poly. Ищем строго: точное имя процесса
+  # (pgrep -x) или якорный путь бинарника в начале командной строки.
+  local engine_pid
+  engine_pid="$(docker exec restrata /bin/bash -c '
+    pid="$(pgrep -x strata-poly | head -n 1 || true)"
+    if [ -z "${pid}" ]; then
+      pid="$(pgrep -f "^/usr/local/bin/strata-poly" | head -n 1 || true)"
+    fi
+    printf "%s" "${pid}"
+  ' 2>/dev/null || true)"
+  if [[ -z "${engine_pid}" ]]; then
+    echo "  strata-poly ещё не запущен (сервер в процессе старта или выгружен)."
+    return 0
+  fi
+  docker exec restrata /bin/bash -c '
+    pid="${1}"
+    awk "/^(Name|VmRSS|VmLck|VmSwap|Threads):/ {printf \"  %-10s %s %s\n\", \$1, \$2, \$3}" "/proc/${pid}/status"
+    vmlck_kb="$(awk "/^VmLck:/ {print \$2}" "/proc/${pid}/status" 2>/dev/null || echo 0)"
+    case "${vmlck_kb}" in
+      ""|[[:alpha:]!_-]*) vmlck_kb=0 ;;
+    esac
+    if [ "${vmlck_kb}" -lt 1048576 ]; then
+      echo "  [!] VmLck < 1 GiB: эксперты НЕ залочены в RAM (с --lock-experts ожидалось ~10 ГБ)."
+      echo "      Причины и что делать — см. строки lock/expert ниже или:"
+      echo "      docker exec restrata grep -aiE \"lock|expert|ram\" /data/strata.log | tail -n 30"
+      echo "      Частая причина: мало свободной RAM на хосте при старте (free -h), mlock() не сработал."
+    fi
+  ' engine-probe "${engine_pid}"
+}
+
+show_engine_log_memory_lines() {
+  echo "=== Строки лога движка про раскладку экспертов (VRAM / RAM / диск) ==="
+  docker exec restrata /bin/bash -c "grep -aiE 'lock|expert|mlock|ram|disk|staging' /data/strata.log 2>/dev/null | tail -n 30" 2>/dev/null || true
+}
+
+cmd_status() {
+  echo "=== Контейнер restrata ==="
+  compose_cmd ps
+  echo
+  echo "=== Healthcheck (http://127.0.0.1:${PORT}/health) ==="
+  if curl -fsS "http://127.0.0.1:${PORT}/health"; then
+    echo
+  else
+    echo "  Сервер пока не отвечает на порту ${PORT} (проверьте: ./manage.sh logs)"
+  fi
+  echo
+  show_gpu_and_ram
+  echo
+  print_btrfs_diagnostics "${MODELS_DIR}" "${DATA_DIR}"
+}
+
+run_inference_probe() {
+  local auth_args=()
+  if [[ -n "${API_TOKEN}" ]]; then
+    auth_args=(-H "Authorization: Bearer ${API_TOKEN}")
+  fi
+  local t0 t1 resp
+  t0="$(date +%s%3N)"
+  resp="$(curl -fsS -X POST "http://127.0.0.1:${PORT}/v1/chat/completions" \
+    -H "Content-Type: application/json" \
+    "${auth_args[@]}" \
+    -d '{
+      "messages": [
+        {"role": "system", "content": "Отвечай кратко на русском языке."},
+        {"role": "user", "content": "Напиши на Python короткую функцию бинарного поиска с аннотациями типов и одной строкой пояснения."}
+      ],
+      "temperature": 0.6,
+      "max_tokens": 220
+    }')"
+  t1="$(date +%s%3N)"
+  python3 - "${resp}" "$(( t1 - t0 ))" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+elapsed_s = max(float(sys.argv[2]) / 1000.0, 0.001)
+msg = data["choices"][0]["message"]
+content = msg.get("content") or ""
+usage = data.get("usage") or {}
+comp_toks = int(usage.get("completion_tokens") or 0)
+tps = comp_toks / elapsed_s if comp_toks else 0.0
+print("--- Ответ модели ---")
+print(content.strip())
+print("--------------------")
+print(f"Время запроса: {elapsed_s:.2f} с | Сгенерировано токенов: {comp_toks} | Эффективная скорость: {tps:.1f} ток/с")
+PY
+}
+
+cmd_test() {
+  echo "[manage] Отправка тестового запроса на русский кодинг (http://127.0.0.1:${PORT}/v1/chat/completions)..."
+  run_inference_probe
+}
+
+read_blk_bytes() {
+  awk '$3 !~ /^(loop|ram|sr|dm-)/ {sum += $6 * 512} END {printf "%.0f", sum+0}' /proc/diskstats
+}
+
+read_swap_pages() {
+  # Печатает "pswpin pswpout" одной строкой. Вызывать так:
+  #   read -r var_in var_out <<< "$(read_swap_pages)"
+  awk '$1 == "pswpin" {a = $2} $1 == "pswpout" {b = $2} END {printf "%d %d\n", a + 0, b + 0}' /proc/vmstat
+}
+
+snapshot_diskstats() {
+  # "устройство  прочитано_байт" по всем реальным блочным устройствам
+  awk '$3 !~ /^(loop|ram|sr|dm-)/ {print $3, $6 * 512}' /proc/diskstats
+}
+
+top_disk_deltas() {
+  # $1/$2 — два снимка (до/после); печатает топ-5 устройств по дельте чтений
+  awk 'NR==FNR { dev[$1] = $2; next } ($1 in dev) { d = $2 - dev[$1]; if (d > 0) printf "%d %s\n", d, $1 }' "$1" "$2" | sort -rn | head -n 5
+}
+
+cmd_disk_check() {
+  echo "=== Проверка работы строго из VRAM + RAM (0 чтений весов с диска) ==="
+  show_gpu_and_ram
+  echo
+  echo "[manage] Прогревочный запрос (первый запрос после старта может подчитать служебные данные — его не считаем)..."
+  run_inference_probe
+
+  local b0 b1 delta_kb
+  local s0_in s0_out s1_in s1_out swap_in_kb swap_out_kb
+  local -a disk_before=() disk_after=()
+  b0="$(read_blk_bytes)"
+  read -r s0_in s0_out <<< "$(read_swap_pages)"
+  mapfile -t disk_before < <(snapshot_diskstats)
+  run_inference_probe
+  b1="$(read_blk_bytes)"
+  read -r s1_in s1_out <<< "$(read_swap_pages)"
+  mapfile -t disk_after < <(snapshot_diskstats)
+  delta_kb=$(( (b1 - b0) / 1024 ))
+  swap_in_kb=$(( (s1_in - s0_in) * 4 ))
+  swap_out_kb=$(( (s1_out - s0_out) * 4 ))
+
+  echo
+  echo "=== Итог замера диска за время ВТОРОГО (измеряемого) запроса: прочитано ${delta_kb} КиБ ==="
+  echo "Топ устройств по чтению за это время (чтение весов выглядело бы как сотни МиБ - ГиБ):"
+  top_disk_deltas <(printf '%s\n' "${disk_before[@]}") <(printf '%s\n' "${disk_after[@]}") \
+    | awk '{printf "  %10.1f МиБ  %s\n", $1/1048576, $2}'
+  echo
+  if (( swap_in_kb > 1024 || swap_out_kb > 1024 )); then
+    echo "ВНИМАНИЕ: за запрос подкачивался SWAP (in ${swap_in_kb} КиБ / out ${swap_out_kb} КиБ)."
+    echo "  На хосте мало свободной RAM: закройте лишние приложения или уменьшите STRATA_CONV_CACHE_MIB в .env, затем ./manage.sh restart"
+  elif (( swap_in_kb > 0 || swap_out_kb > 0 )); then
+    echo "SWAP: in ${swap_in_kb} КиБ / out ${swap_out_kb} КиБ — единичные страницы, в пределах шума."
+  fi
+  if (( delta_kb < 1024 )); then
+    echo "ОТЛИЧНО: веса модели НЕ читаются с диска (100% работают из VRAM + залоченной RAM)!"
+  elif (( delta_kb < 65536 )); then
+    echo "ХОРОШО: это фоновый шум хоста (рабочий стол / Docker / журналы), а НЕ чтение весов модели."
+    echo "  Если бы движок читал эксперты с диска, счётчики росли бы на сотни МиБ за один запрос:"
+    echo "  промах кэша = чтение целого эксперта (~2 МиБ), а при expert cache hit 9X% промахов тысячи."
+    echo "  Контроль: 'expert cache ~9X% hit' в ./manage.sh logs и VmLck ~10 ГБ в статусе выше."
+  else
+    echo "ВНИМАНИЕ: зафиксировано чтение ${delta_kb} КиБ с диска. Разбираемся ниже..."
+    echo
+    show_gpu_and_ram
+    echo
+    show_engine_log_memory_lines
+    echo
+    echo "[manage] Подсказки по результату:"
+    echo "  1) Если выше VmLck < 1 GiB — mlock не сработал. Проверьте free -h на хосте:"
+    echo "     под млок ~10.2 ГБ + кэш диалогов 4 ГБ + Python/Docker нужно ~17-18 ГБ свободных."
+    echo "  2) Если в строках лога движка есть 'from disk' — часть экспертов осталась на диске:"
+    echo "     движку не хватило свободной RAM при старте. Освободите RAM и сделайте ./manage.sh restart"
+    echo "  3) Первые 1-2 запроса после старта всегда могут подчитывать служебные файлы —"
+    echo "     судить нужно по этому (второму) замеру."
+  fi
+}
+
+cmd_btrfs_check() {
+  print_btrfs_diagnostics "${MODELS_DIR}" "${DATA_DIR}"
+}
+
+cmd_btrfs_fix() {
+  local target_arg="${1:-}"
+  prepare_uncompressed_dir "${MODELS_DIR}"
+  prepare_uncompressed_dir "${MODELS_DIR}/.strata"
+  prepare_uncompressed_dir "${DATA_DIR}"
+  prepare_uncompressed_dir "${MODELS_DIR}/.strata/configs"
+  prepare_uncompressed_dir "${MODELS_DIR}/.tmp"
+
+  if [[ -n "${target_arg}" ]]; then
+    local fpath="${target_arg}"
+    [[ ! -e "${fpath}" && -e "${MODELS_DIR}/${target_arg}" ]] && fpath="${MODELS_DIR}/${target_arg}"
+    rewrite_file_uncompressed_btrfs "${fpath}"
+  else
+    shopt -s nullglob
+    local ggufs=("${MODELS_DIR}"/*.gguf)
+    shopt -u nullglob
+    if (( ${#ggufs[@]} == 0 )); then
+      echo "[btrfs-fix] Папка ${MODELS_DIR} подготовлена с флагом +C (NODATACOW). Новые .gguf будут писаться без сжатия."
+      return 0
+    fi
+    local f
+    for f in "${ggufs[@]}"; do
+      if [[ -L "${f}" ]] || ! has_nocow_flag "${f}"; then
+        rewrite_file_uncompressed_btrfs "${f}"
+      else
+        echo "[btrfs-fix] $(basename "${f}") уже имеет флаг +C — перезапись не требуется."
+      fi
+    done
+  fi
+}
+
+cmd_models() {
+  local current
+  current="$(read_env_var STRATA_MODEL "${ENV_FILE}")"
+  echo "Папка моделей на хосте: ${MODELS_DIR}"
+  echo "Активный STRATA_MODEL : ${current:-<автовыбор первого .gguf>}"
+  echo "--- Найденные .gguf файлы ---"
+  if [[ -d "${MODELS_DIR}" ]]; then
+    ls -lh "${MODELS_DIR}"/*.gguf 2>/dev/null || echo "  (в папке пока нет .gguf файлов)"
+  else
+    echo "  (папка ${MODELS_DIR} ещё не создана)"
+  fi
+}
+
+cmd_switch() {
+  local target="${1:-}"
+  if [[ -z "${target}" ]]; then
+    echo "Использование: ./manage.sh switch <ornith|nail|kat|tiel|ornith-compact|ИмяФайла.gguf>" >&2
+    exit 2
+  fi
+  if [[ ! -f "${ENV_FILE}" && -f "${REPO_ROOT}/.env.example" ]]; then
+    cp "${REPO_ROOT}/.env.example" "${ENV_FILE}"
+    sed -i "s|^MODELS_DIR=.*|MODELS_DIR=${MODELS_DIR}|" "${ENV_FILE}"
+    sed -i "s|^DATA_DIR=.*|DATA_DIR=${DATA_DIR}|" "${ENV_FILE}"
+    sed -i "s|^CONFIGS_DIR=.*|CONFIGS_DIR=${MODELS_DIR}/.strata/configs|" "${ENV_FILE}"
+  fi
+  case "${target}" in
+    ornith|ornith-quality|ornith-compact|nail|kat|tiel)
+      "${REPO_ROOT}/scripts/download-model.sh" --preset "${target}" --dir "${MODELS_DIR}"
+      ;;
+    *.gguf)
+      local base
+      base="$(basename "${target}")"
+      if [[ ! -f "${MODELS_DIR}/${base}" ]]; then
+        echo "[manage] Файл ${MODELS_DIR}/${base} не найден." >&2
+        exit 1
+      fi
+      if grep -qE '^STRATA_MODEL=' "${ENV_FILE}"; then
+        sed -i "s|^STRATA_MODEL=.*|STRATA_MODEL=/models/${base}|" "${ENV_FILE}"
+      else
+        printf '\nSTRATA_MODEL=/models/%s\n' "${base}" >> "${ENV_FILE}"
+      fi
+      echo "[manage] В .env установлена модель: /models/${base}"
+      ;;
+    *)
+      echo "[manage] Неизвестный пресет или имя файла: ${target}" >&2
+      exit 2
+      ;;
+  esac
+  echo "[manage] Перезапуск контейнера restrata с новой моделью..."
+  compose_cmd up -d --force-recreate
+  echo "[manage] Готово! Следить за загрузкой: ./manage.sh logs"
+}
+
+usage() {
+  cat <<'EOF'
+Использование: ./manage.sh <команда>
+
+Команды:
+  status                 Статус контейнера, /health, VRAM карты, VmLck в RAM и Btrfs (+C)
+  start                  Запустить контейнер (docker compose up -d)
+  stop                   Корректно остановить контейнер (с сохранением expert-profile.txt)
+  restart                Перезапустить контейнер с перечитыванием .env
+  pull                   Обновить образ fastforsage/restrata-gfx906:latest из Docker Hub
+  logs                   Поток логов сервера и движка (Ctrl+C для выхода)
+  test                   Отправить проверочный запрос на генерацию кода на русском и замерить ток/с
+  disk-check             Проверить VmLck, Btrfs и убедиться, что за время ответа с SSD читается 0 КиБ
+  btrfs-check            Проверить флаги +C (NODATACOW), compression=none и экстенты в /home/admin/models
+  btrfs-fix [Файл.gguf]  Выставить +C на папки и переписать сжатые .gguf без сжатия (cp --reflink=never)
+  models                 Показать скачанные .gguf в папке моделей и текущую активную модель
+  switch <пресет|файл>   Скачать/переключить модель (ornith, nail, kat, tiel или Имя.gguf) и перезапустить
+EOF
+}
+
+ACTION="${1:-status}"
+shift || true
+
+case "${ACTION}" in
+  status)      cmd_status ;;
+  start)       compose_cmd up -d && cmd_status ;;
+  stop)        compose_cmd stop ;;
+  restart)     compose_cmd up -d --force-recreate ;;
+  pull)        compose_cmd pull ;;
+  logs)        compose_cmd logs -f --tail=100 ;;
+  test)        cmd_test ;;
+  disk-check)  cmd_disk_check ;;
+  btrfs-check) cmd_btrfs_check ;;
+  btrfs-fix)   cmd_btrfs_fix "${1:-}" ;;
+  models)      cmd_models ;;
+  switch)      cmd_switch "${1:-}" ;;
+  -h|--help|help) usage ;;
+  *)
+    echo "[manage] Неизвестная команда: ${ACTION}" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

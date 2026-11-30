@@ -1,115 +1,150 @@
+<div align="center">
+
 # restrata-gfx906
 
-**restrata** = «re-» (rebuilt / retrofitted / revived) + **Strata**: движок PolyStrata, пересобранный
-под устаревшую AMD **gfx906** (Instinct **MI50 / MI60**, **Radeon VII**) — wave64, Vega 20. Поверх
-патченного ROCm 10.1 от [mixa3607](https://github.com/mixa3607/ML-gfx906)
-(`mixa3607/rocm-gfx906:10.1-complete`).
+**[PolyStrata](https://github.com/simplexai-labs/PolyStrata) (`strata-poly`), пересобранный под AMD `gfx906` —
+Instinct MI50 / MI60 / Radeon VII (wave64, Vega 20)**
+поверх патченного ROCm 10.1 от [mixa3607](https://github.com/mixa3607/ML-gfx906)
 
-Мы с уважением относимся к авторам Strata/PolyStrata: собираем их таргет `strata-poly`, а готовый
-бинарь в образе перекидываем в `restrata` — проект-обёртка для старого железа.
+[![CI](https://github.com/fastforsage/restrata/actions/workflows/build.yml/badge.svg)](https://github.com/fastforsage/restrata/actions/workflows/build.yml)
+[![Docker Hub](https://img.shields.io/docker/pulls/fastforsage/restrata-gfx906?logo=docker&label=pulls)](https://hub.docker.com/r/fastforsage/restrata-gfx906)
+[![Docker Image](https://img.shields.io/badge/image-fastforsage%2Frestrata--gfx906%3Alatest-2496ED?logo=docker)](https://hub.docker.com/r/fastforsage/restrata-gfx906)
+[![Docs](https://img.shields.io/badge/%D0%B4%D0%BE%D0%BA%D1%83%D0%BC%D0%B5%D0%BD%D1%82%D0%B0%D1%86%D0%B8%D1%8F-INSTALL.md-green)](./INSTALL.md)
 
-Образ собирается в CI (GitHub Actions) или локально через Docker и пушится в Docker Hub,
-откуда его можно `docker pull`-нуть прямо на машину с MI50. **Для компиляции GPU не нужен** —
-HIP-кодоген под gfx906 идёт на CPU (offload-arch).
+MoE-модели 35B (Qwen3.6/Ornith/KAT/Tiel) **целиком в VRAM + RAM — 0 Б/с чтений с диска**,
+**128K контекста**, агентные API **OpenAI `/v1/chat/completions`** и **Anthropic `/v1/messages`** в одном контейнере.
 
-> ⚠️ Исходная инструкция, на базе которой собран этот репозиторий, содержала ошибки, из-за которых
-> сборка не поднималась. Исправления (см. `Dockerfile` и `gfx906-restrata.patch`):
-> - автоматическое клонирование закреплённого коммита `simplexai-labs/PolyStrata` внутри multi-stage `Dockerfile` (если `./engine` отсутствует в контексте);
-> - флаг сборки `-DSTRATA_HIP=ON` → **`-DSTRATA_HIP_GFX906=ON -DSTRATA_ENABLE_HIP=OFF -DSTRATA_PORTABLE=ON`** с явным ROCm LLVM clang/clang++ из `/opt/rocm/llvm/bin`;
-> - разблокировка таргета `strata-poly` для `STRATA_HIP_GFX906` (wave64) и недостающих HIP/hipBLAS/VMM совместимых обёрток в `gfx906-restrata.patch`;
-> - запуск на ROCm 10.1 требует `HSA_USERPTR_FOR_PAGED_MEM=0` и `HSA_SVM_FOR_PAGED_MEM=0`;
-> - веса для 16 ГБ HBM2 — **UD-IQ3_XXS (13.2 ГБ)**, а не «UD-Q3_K_XL/Q4_K_M 14–16 ГБ» (таких нет);
-> - реалистичная скорость на одной MI50 (Tiel UD-IQ3_XXS) — **~33–46 ток/с**, а не 55–68.
+</div>
 
 ---
 
-## Структура
+## Измеренная производительность (реальный стенд: 1× MI50 16 ГБ + 32 ГБ RAM)
 
+Модель `Ornith-1.5-35B-A3B-APEX-MTP-I-Quality` (23.7 ГБ), 128K контекста, `--kv q8_0`, `--lock-experts`:
+
+| Метрика | Значение |
+|---|---|
+| Скорость генерации (движок) | **58.8–62.2 ток/с** |
+| Эффективная скорость (с сетью/prefill) | **43 холодный → 55–57 ток/с** |
+| Попадания в эксперт-кэш VRAM | **94–96%** |
+| Загрузка модели | **3.6–6.3 с** |
+| Контекст | **131 072 токена** (KV в `q8_0` ≈ 1.7 ГБ VRAM) |
+| Экспертов в VRAM / в залоченной RAM / на диске | **5452 + 5044 / 10 496 / 0** |
+| `VmLck` (mlock экспертов в RAM) | ~10.6 ГБ, `VmSwap: 0 kB` |
+| Чтение с диска за запрос | **фоновый шум хоста, веса — 0 Б/с** |
+
+## Как веса укладываются в память
+
+```text
+┌────────────── MI50 16 ГБ HBM2 ──────────────┐   ┌──────────── 32 ГБ системной RAM ────────────┐
+│ dense-слои + KV 128K (q8_0)       ~4.4 ГБ   │   │ остальные 5044 экспертов (mlock)  ~10.6 ГБ  │
+│ 5452 горячих эксперта             ~10.0 ГБ  │   │ кэш диалогов/субагентов            до 4 ГБ  │
+│ резерв (STRATA_VRAM_RESERVE_MIB)   774 МиБ  │   │ Linux + Docker + сервер            ~4.5 ГБ  │
+└─────────────────────────────────────────────┘   └─────────────────────────────────────────────┘
+                    SSD/NVMe во время генерации: 0 Б/с  (mlock запрещает вытеснение на своп/диск)
 ```
-Dockerfile                     # multi-stage сборка поверх mixa3607/rocm-gfx906:10.1-complete; бинарь -> /usr/local/bin/restrata
-gfx906-restrata.patch          # патч совместимости strata-poly с wave64 gfx906 (CMake, hip_compat shims, v_dot4_i32_i8)
-strata-tiel.json               # исправленный конфиг (backend hip + env-свитчи gfx906)
-build.sh                       # локальная сборка через Docker
-docker-compose.run.yml         # запуск собранного образа на хосте с MI50
-.github/workflows/build.yml    # CI: собрать, проверить бинарь и запушить в Docker Hub
-```
 
----
+Движок сам подбирает раскладку: горячие эксперты (по профилю `expert-profile.txt`, который копится под ваш код)
+живут в HBM2, остальные запираются в RAM через `--lock-experts`. После 10–20 задач сделайте
+`./manage.sh restart` — лучшие для вашего проекта эксперты переедут прямо в VRAM.
 
-## Путь A. GitHub Actions → Docker Hub (рекомендуемый)
+## Быстрый старт «в одну команду»
 
-1. Создай пустой репозиторий на GitHub и запушь в него содержимое этой папки:
-   ```bash
-   git init -b main
-   git add -A
-   git commit -m "restrata gfx906 build"
-   git remote add origin git@github.com:<юзер>/<репо>.git
-   git push -u origin main
-   ```
-2. В репо: **Settings → Secrets and variables → Actions → New repository secret**:
-   - `DOCKERHUB_USERNAME` — твой логин на Docker Hub
-   - `DOCKERHUB_TOKEN` — access token (https://hub.docker.com/settings/security)
-3. **Actions → workflow "build restrata gfx906" → Run workflow** (или просто push в main).
-4. Через ~20–60 мин (сборка HIP тяжёлая) образ появится в Docker Hub:
-   `<твой_юзер>/restrata-gfx906:latest`.
-
-> Ресурсы: GitHub-hosted `ubuntu-latest` (4 ядра / 7 GiB) может не хватить по памяти/времени.
-> Если сборка падает с OOM — подними лимиты в `build.yml` или смени `runs-on` на self-hosted
-> runner с большей RAM (GPU при сборке не нужен).
-
-## Путь B. Локально (если есть Docker + достаточно RAM/ядер)
+Подготовьте несжатую папку для весов (на Btrfs обязателен `chattr +C` — скрипт сделает сам) и запустите:
 
 ```bash
-./build.sh                       # соберёт restrata-gfx906:local
-# извлечь бинарь без запуска контейнера:
-docker create --name t restrata-gfx906:local
-docker cp t:/usr/local/bin/restrata ./restrata
-docker rm t
+git clone https://github.com/fastforsage/restrata.git
+cd restrata
+./install.sh          # проверит /dev/kfd и Docker, скачает модель и образ, запустит и протестирует
 ```
 
----
+*(Зеркало при медленной загрузке: `HF_ENDPOINT=https://hf-mirror.com ./install.sh`. Другая модель: `./install.sh --preset nail`.)*
 
-## Запуск на MI50
+### Ручной вариант
 
 ```bash
-# в docker-compose.run.yml замени <твой_юзер> на свой Docker Hub логин
-docker compose -f docker-compose.run.yml up -d
+mkdir -p ~/models && chattr +C ~/models 2>/dev/null   # на Btrfs — до записи файлов!
+cp .env.example .env
+./scripts/download-model.sh --preset ornith --dir ~/models
+docker compose --env-file .env -f docker-compose.run.yml up -d
 ```
 
-Обязательные env при запуске (уже в compose):
-`HSA_USERPTR_FOR_PAGED_MEM=0`, `HSA_SVM_FOR_PAGED_MEM=0`, `GPU_MAX_HW_QUEUES=1`.
-`HSA_OVERRIDE_GFX_VERSION=9.0.6` нужен только если карта не gfx906.
+После старта:
+- **Web UI**: `http://<IP_хоста>:8085/` · **монитор запросов**: `/api-monitor` · **health**: `/health`
+- **OpenAI API**: `http://<IP_хоста>:8085/v1` · **Anthropic API (Claude Code)**: `http://<IP_хоста>:8085`
 
-Конфиг движка — `strata-tiel.json` (положи его туда, куда смотрит твой запуск,
-обычно `terminal/strata-tiel.json` внутри контейнера). Он уже содержит блок `env` с
-gfx906-свитчами; `STRATA_OLD_Q80_SCALED=1` обязателен при `--kv q8_0`.
+## Управление (`./manage.sh`)
 
----
+| Команда | Что делает |
+|---|---|
+| `status` | контейнер, `/health`, VRAM из sysfs, `VmLck` движка, флаги Btrfs |
+| `test` | тестовый запрос на русском + замер ток/с |
+| `disk-check` | прогрев + измеряемый запрос, разбивка чтений по устройствам, swap, строки лога движка |
+| `btrfs-check` / `btrfs-fix` | проверка/починка отсутствия сжатия и CoW на весах |
+| `models` / `switch <пресет\|файл>` | список моделей / докачать и переключить |
+| `logs` · `start` · `stop` · `restart` · `pull` | повседневная жизнь сервиса |
 
-## Веса (Tiel Coder 35B-A3B)
+## Проверенные модели (все — 256/256 экспертов + MTP, без REAP-обрезки)
 
-Репозиторий: `peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF`.
-Для 16 ГБ HBM2 MI50 — **UD-IQ3_XXS (13.2 ГБ)** (влезает целиком, не ходит по PCIe).
+| Пресет | Модель | Файл | Размер | Русский | Сильная сторона |
+|---|---|---|---|---|---|
+| `ornith` ⭐ | Ornith-1.5-35B-A3B-APEX-MTP | `APEX-MTP-I-Quality` | 23.7 ГБ | 8.5–9/10 | эталон движка, ровный баланс, SWE-bench Multilingual 71.4 |
+| `nail` | Nail-Qwen3.6-35B-A3B-MTP | `UD-Q4_K_XL` | 22.9 ГБ | **10/10** | родные 201-язычные веса Qwen3.6 |
+| `kat` | KAT-Coder-V2.5-Dev-APEX-MTP | `I-Balanced` | 26.2 ГБ | 9/10 | RL-агент, брак tool-calls 0.28% |
+| `tiel` | Tiel-Coder-35B-A3B-MTP | `UD-Q4_K_XL` | 22.7 ГБ | 7.5–8/10 | лидер SWE-bench Live (48%), максимум скорости |
+
+Переключение: `./manage.sh switch nail` (докачает при необходимости и перезапустит).
+
+> ⚠️ Не используйте сборки с `REAP` в названии — из них физически удалены 51–192 из 256 экспертов
+> (калибровка на английском), страдает русский язык и качество кода.
+
+## Подключение агентов (шпаргалка)
+
 ```bash
-hf download peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF \
-  Tiel-Coder-35B-A3B-UD-IQ3_XXS.gguf --local-dir Tiel
+# Claude Code CLI (нативный Anthropic-протокол, без прокси):
+export ANTHROPIC_BASE_URL="http://<IP_хоста>:8085"
+export ANTHROPIC_API_KEY="restrata-local"
+claude
 ```
 
----
+**Roo Code / Kilo Code / Cline**: Provider `OpenAI Compatible` · Base URL `http://<IP_хоста>:8085/v1` ·
+API Key `none` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `131072` · Temp `0.6`.
+**OpenCode** и **Aider** — примеры конфигов в [INSTALL.md §7](./INSTALL.md#7-подключение-кодинг-агентов-roo-code-kilo-code-cline-claude-code-opencode-aider).
 
-## Ожидаемая производительность (одна MI50 16 ГБ, Tiel UD-IQ3_XXS)
+Для `Ornith` добавьте в Custom Instructions: *«Пиши по-русски; в `<think>` план сжато (2–4 пункта) и сразу к инструментам»*.
 
-Декод **~33–46 ток/с**, префилл — сотни ток/с. Число 55–68 ток/с из исходной
-инструкции относится к Ornith Q4_K_M на q36-пути, не к Tiel в 16 ГБ.
+## Требования и подробности
 
----
+- **Железо**: 1× MI50/MI60/Radeon VII (16 ГБ), ≥32 ГБ RAM, Linux с `amdgpu` (`/dev/kfd`, `/dev/dri`), Docker + Compose v2. ROCm на хосте **не нужен** — всё в образе.
+- **Диск**: ~40 ГБ (модель + образ). Btrfs-хостам — про `chattr +C` и почему это важно: [INSTALL.md §1](./INSTALL.md#1-как-распределится-память-и-почему-важен-chattr-c-на-btrfs).
+- **Полное руководство** (установка, Btrfs, агенты, обновление, troubleshooting на 14 пунктов): **[INSTALL.md](./INSTALL.md)**.
 
-## Патч (`gfx906-restrata.patch`)
+## Сборка из исходников
 
-Обязательный патч поверх закреплённого коммита `simplexai-labs/PolyStrata`:
-- включает сборку таргета `strata-poly` при `-DSTRATA_HIP_GFX906=ON` (компиляция `src/poly/*.cu` как HIP без NVIDIA PTX/CUDA driver);
-- дополняет `engine/include/strata/platform/hip_compat/` обёртками `cuda.h` (HIP VMM), `cublas_v2.h`, `strata_hip.h` (wave64-безопасные 32-lane `__all_sync`/`__any_sync`/`__ballot_sync`, атрибуты устройств, 2D-копии, графы);
-- переводит `src/poly/*` и `peer_experts.cpp` на AMD/HIP-пути при `STRATA_HIP_GFX906` (без RDNA wave32-специфичных ядер);
-- добавляет нативный `v_dot4_i32_i8` (`__builtin_amdgcn_sdot4`) для `__gfx906__` в `strata::hip_compat::dp4a()`.
+```bash
+./build.sh                          # Docker multi-stage, GPU не требуется
+```
+CI (`.github/workflows/build.yml`) собирает образ, прогоняет smoke-тест бинаря и публикует `fastforsage/restrata-gfx906:latest` в Docker Hub.
 
-Строго проверяется и применяется автоматически в `Dockerfile` (`git apply --check` + `git apply`).
+## Структура репозитория
+
+```text
+install.sh                     # установка «под ключ» (проверки + Btrfs NOCOW + модель + контейнер + тест)
+manage.sh                      # status/test/disk-check/btrfs-check/btrfs-fix/models/switch/логи
+scripts/download-model.sh      # прямая докачиваемая загрузка GGUF без кэша в ~/.cache (SHA-256)
+scripts/btrfs-helper.sh        # автонастройка/диагностика Btrfs (+C NODATACOW, compression=none)
+docker-compose.run.yml         # готовый Compose под fastforsage/restrata-gfx906:latest
+.env.example                   # профиль MI50 16 ГБ + 32 ГБ RAM (128K, q8_0, --lock-experts)
+entrypoint.sh                  # entrypoint образа (токенизатор + конфиг + server.py)
+Dockerfile · build.sh          # multi-stage сборка поверх mixa3607/rocm-gfx906:10.1-complete
+gfx906-restrata.patch          # патч wave64/gfx906 (CMake, hip_compat, v_dot4_i32_i8)
+strata-tiel.json               # пример ручного JSON-конфига strata-poly
+INSTALL.md                     # подробное руководство по установке и агентам
+.github/workflows/build.yml    # CI: сборка + smoke-тест + публикация в Docker Hub
+```
+
+## Благодарности
+
+- [PolyStrata (SimplexAI Labs)](https://github.com/simplexai-labs/PolyStrata) — движок `strata-poly` с гибридной раскладкой экспертов VRAM+RAM и MTP;
+- [mixa3607](https://github.com/mixa3607/ML-gfx906) — патченный ROCm 10.1 для `gfx906`;
+- авторы моделей [mudler/Ornith-1.5](https://huggingface.co/mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF), [peculiar-ragdoll](https://huggingface.co/peculiar-ragdoll) (Nail, Tiel), [Kwaipilot](https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev) / [gbuzhf](https://huggingface.co/gbuzhf) (KAT APEX-MTP GGUF).
