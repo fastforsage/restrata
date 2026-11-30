@@ -122,8 +122,14 @@ jobs:
             python3 - <<'PY'
           import pathlib
           log = pathlib.Path("/tmp/docker-build.log").read_text(errors="replace").splitlines()
-          errs = [l for l in log if any(k in l for k in ("error:", "Error:", "FAILED:", "undefined symbol", "ld.lld:", "CMake Error"))]
-          summary = "\n".join(errs[-80:] + ["--- LOG TAIL ---"] + log[-120:])[-12000:]
+          clean = [l for l in log if "ld.lld: warning:" not in l]
+          errs = []
+          for idx, l in enumerate(clean):
+              if any(k in l for k in ("error:", "Error:", "FAILED:", "undefined symbol", "ld.lld: error", "CMake Error")):
+                  errs.extend(clean[max(0, idx - 1):min(len(clean), idx + 4)])
+          err_txt = "\n".join(errs)[:9000]
+          tail_txt = "\n".join(clean[-80:])[-3000:]
+          summary = err_txt + "\n--- LOG TAIL ---\n" + tail_txt
           enc = summary.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title=Docker build failure details::{enc}")
           PY
