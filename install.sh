@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # =============================================================================
 # install.sh — автоматическая установка "под ключ" restrata-gfx906 на хост
-# с AMD Instinct MI50 (16 ГБ) + 32 ГБ RAM и моделью Ornith-1.5 APEX-MTP-I-Quality.
+# с AMD Instinct MI50 (16 ГБ) + 32 ГБ RAM и Btrfs subvolume /home/admin/models.
 #
 # Что делает скрипт:
-#   1) Проверяет устройства ROCm (/dev/kfd, /dev/dri), Docker, ОЗУ и место на диске.
-#   2) Создаёт рабочие папки ~/strata/{gguf,data,configs} и .env с полными путями.
-#   3) Скачивает и проверяет модель Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf (23.7 ГБ).
+#   1) Проверяет устройства ROCm (/dev/kfd, /dev/dri), Docker, ОЗУ и ФС Btrfs.
+#   2) Включает на /home/admin/models (или ~/models) защиту от сжатия и CoW:
+#      chattr +C (NODATACOW — работает даже при compress-force!) + compression=none,
+#      и размещает .strata/{data,configs,.tmp} внутри того же несжатого subvolume.
+#   3) Скачивает напрямую (без кэша в ~/.cache) модель Ornith-1.5 APEX-MTP-I-Quality.
 #   4) Скачивает готовый образ fastforsage/restrata-gfx906:latest и поднимает сервис.
-#   5) Дожидается готовности /health (loaded: true) и выполняет контрольный тест.
+#   5) Дожидается готовности /health (loaded: true) и проверяет VRAM / VmLck / Btrfs.
 # =============================================================================
 set -euo pipefail
 
@@ -16,8 +18,11 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="${REPO_ROOT}/docker-compose.run.yml"
 ENV_FILE="${REPO_ROOT}/.env"
 
+# shellcheck source=scripts/btrfs-helper.sh
+source "${REPO_ROOT}/scripts/btrfs-helper.sh"
+
 PRESET="ornith"
-BASE_DIR="${STRATA_BASE_DIR:-${HOME}/strata}"
+MODELS_DIR_OVERRIDE=""
 PORT_OVERRIDE=""
 SKIP_SHA256="0"
 SKIP_TEST="0"
@@ -28,9 +33,9 @@ usage() {
 
 Опции:
   --preset <ornith|nail|kat|tiel|ornith-compact>  Какую модель поставить (по умолчанию: ornith)
-  --base-dir <путь>      Базовая папка для весов и данных (по умолчанию: ~/strata)
+  --models-dir <путь>    Папка/subvolume для весов и данных (по умолчанию: /home/admin/models или ~/models)
   --port <порт>          HTTP-порт API и Web UI (по умолчанию: 8085)
-  --skip-sha256          Пропустить долгую проверку SHA-256 после скачивания модели
+  --skip-sha256          Пропустить проверку SHA-256 после скачивания модели
   --skip-test            Не ждать полной загрузки модели в VRAM/RAM после запуска контейнера
   -h, --help             Показать справку
 
@@ -42,7 +47,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --preset)      PRESET="${2:-}"; shift 2 ;;
-    --base-dir)    BASE_DIR="${2:-}"; shift 2 ;;
+    --models-dir|--base-dir) MODELS_DIR_OVERRIDE="${2:-}"; shift 2 ;;
     --port)        PORT_OVERRIDE="${2:-}"; shift 2 ;;
     --skip-sha256) SKIP_SHA256="1"; shift ;;
     --skip-test)   SKIP_TEST="1"; shift ;;
@@ -56,7 +61,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "=================================================================="
-echo " Установка restrata-gfx906 (MI50 16 ГБ + 32 ГБ RAM, агентный стек)"
+echo " Установка restrata-gfx906 (MI50 16 ГБ + 32 ГБ RAM, Btrfs NOCOW)"
 echo "=================================================================="
 
 echo
@@ -75,7 +80,7 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 if ! docker info >/dev/null 2>&1; then
   echo "[install] ОШИБКА: нет доступа к демону Docker." >&2
-  echo "          Запустите от пользователя из группы 'docker' (sudo usermod -aG docker \$USER) или через sudo." >&2
+  echo "          Добавьте пользователя в группу docker: sudo usermod -aG docker \$USER && newgrp docker" >&2
   exit 1
 fi
 if ! docker compose version >/dev/null 2>&1; then
@@ -93,23 +98,31 @@ if (( AVAIL_RAM_GB < 13 )); then
 fi
 
 echo
-echo "[Шаг 2/5] Подготовка рабочих папок и файла .env..."
-MODELS_DIR="${BASE_DIR}/gguf"
-DATA_DIR="${BASE_DIR}/data"
-CONFIGS_DIR="${BASE_DIR}/configs"
-mkdir -p "${MODELS_DIR}" "${DATA_DIR}" "${CONFIGS_DIR}"
-echo "  [OK] Папки готовы: ${MODELS_DIR}, ${DATA_DIR}, ${CONFIGS_DIR}"
+echo "[Шаг 2/5] Подготовка subvolume моделей (отключение сжатия Btrfs и CoW)..."
+if [[ -n "${MODELS_DIR_OVERRIDE}" ]]; then
+  MODELS_DIR="$(expand_tilde "${MODELS_DIR_OVERRIDE}")"
+else
+  MODELS_DIR="$(resolve_models_dir "${ENV_FILE}")"
+fi
+DATA_DIR="${MODELS_DIR}/.strata/data"
+CONFIGS_DIR="${MODELS_DIR}/.strata/configs"
+
+# Выставляем chattr +C (NODATACOW) + compression=none на корень subvolume и все рабочие подпапки,
+# чтобы ни веса (.gguf), ни SQLite (conversations.db), ни временные файлы (.tmp) не сжимались!
+prepare_uncompressed_dir "${MODELS_DIR}"
+prepare_uncompressed_dir "${MODELS_DIR}/.strata"
+prepare_uncompressed_dir "${DATA_DIR}"
+prepare_uncompressed_dir "${CONFIGS_DIR}"
+prepare_uncompressed_dir "${MODELS_DIR}/.tmp"
+
+print_btrfs_diagnostics "${MODELS_DIR}" "${DATA_DIR}"
 
 if [[ ! -f "${ENV_FILE}" ]]; then
   cp "${REPO_ROOT}/.env.example" "${ENV_FILE}"
-  cat >> "${ENV_FILE}" <<EOF
-
-# Автоматически прописано скриптом install.sh (абсолютные пути без ~):
-MODELS_DIR=${MODELS_DIR}
-DATA_DIR=${DATA_DIR}
-CONFIGS_DIR=${CONFIGS_DIR}
-EOF
-  echo "  [OK] Создан ${ENV_FILE} на базе .env.example."
+  sed -i "s|^MODELS_DIR=.*|MODELS_DIR=${MODELS_DIR}|" "${ENV_FILE}"
+  sed -i "s|^DATA_DIR=.*|DATA_DIR=${DATA_DIR}|" "${ENV_FILE}"
+  sed -i "s|^CONFIGS_DIR=.*|CONFIGS_DIR=${CONFIGS_DIR}|" "${ENV_FILE}"
+  echo "  [OK] Создан ${ENV_FILE} (MODELS_DIR=${MODELS_DIR})."
 else
   echo "  [OK] Используем существующий ${ENV_FILE}."
 fi
@@ -123,7 +136,7 @@ if [[ -n "${PORT_OVERRIDE}" ]]; then
 fi
 
 echo
-echo "[Шаг 3/5] Скачивание модели (пресет: ${PRESET})..."
+echo "[Шаг 3/5] Скачивание модели напрямую в ${MODELS_DIR} (пресет: ${PRESET})..."
 DL_ARGS=(--preset "${PRESET}" --dir "${MODELS_DIR}")
 [[ "${SKIP_SHA256}" == "1" ]] && DL_ARGS+=(--skip-sha256)
 "${REPO_ROOT}/scripts/download-model.sh" "${DL_ARGS[@]}"
@@ -133,7 +146,7 @@ echo "[Шаг 4/5] Загрузка образа fastforsage/restrata-gfx906:lat
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" pull
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d
 
-PORT="$(awk -F= '$0 !~ /^[[:space:]]*#/ && $1 == "STRATA_PORT" {print $2; exit}' "${ENV_FILE}")"
+PORT="$(read_env_var STRATA_PORT "${ENV_FILE}")"
 PORT="${PORT:-8085}"
 
 if [[ "${SKIP_TEST}" == "1" ]]; then
@@ -187,7 +200,8 @@ cat <<EOF
  Anthropic Base URL  : http://${HOST_IP}:${PORT}
 
  Полезные команды:
-   ./manage.sh status       — статус VRAM карты и залоченной RAM (VmLck)
+   ./manage.sh status       — статус VRAM карты, VmLck в RAM и Btrfs (+C)
+   ./manage.sh btrfs-check  — проверка отсутствия сжатия Btrfs на .gguf и SQLite
    ./manage.sh disk-check   — убедиться, что чтение с диска во время ответа = 0 КиБ
    ./manage.sh logs         — логи сервера в реальном времени
    ./manage.sh switch nail  — скачать и переключиться на другую модель

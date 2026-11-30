@@ -8,13 +8,13 @@
 Готовый образ опубликован в Docker Hub:
 **[`fastforsage/restrata-gfx906:latest`](https://hub.docker.com/r/fastforsage/restrata-gfx906)**
 
-📖 **Полное пошаговое руководство по установке и подключению агентов (Roo Code, Cline, Kilo, Claude Code, OpenCode, Aider):** **[`INSTALL.md`](./INSTALL.md)**
+📖 **Полное руководство (включая настройку Btrfs без сжатия/CoW и подключение агентов):** **[`INSTALL.md`](./INSTALL.md)**
 
 ---
 
-## Быстрая установка «в одну команду» (MI50 16 ГБ + 32 ГБ RAM)
+## Быстрая установка «в одну команду» (MI50 16 ГБ + 32 ГБ RAM + Btrfs `/home/admin/models`)
 
-По умолчанию скрипт настраивает сбалансированную модель для агентского кодинга на русском языке **`Ornith-1.5-35B-A3B-APEX-MTP-I-Quality` (23.7 ГБ, все 256 экспертов + MTP)**: ~11.4 ГБ горячих экспертов работают в HBM2 карты MI50, а оставшиеся ~10.2 ГБ запираются в системной RAM (`--lock-experts`) — **0 Б/с чтений с диска**.
+Скрипты автоматически подхватывают subvolume `/home/admin/models` (или `~/models`), включают на нём `chattr +C` (`NODATACOW` — гарантированно отключает сжатие Btrfs даже при `compress-force=zstd`, а также CoW-фрагментацию SQLite), качают **`Ornith-1.5-35B-A3B-APEX-MTP-I-Quality` (23.7 ГБ)** напрямую без дублей в `~/.cache` и запирают эксперты в VRAM + RAM (`0 Б/с` чтений с диска):
 
 ```bash
 git clone https://github.com/fastforsage/restrata.git
@@ -29,9 +29,11 @@ cd restrata
 ## Управление и проверка (`./manage.sh`)
 
 ```bash
-./manage.sh status       # статус контейнера, /health, загрузка VRAM и залоченной RAM (VmLck)
-./manage.sh test         # тестовый запрос на русский кодинг и замер скорости (ток/с)
+./manage.sh status       # статус контейнера, /health, загрузка VRAM, VmLck в RAM и флаги Btrfs (+C)
+./manage.sh btrfs-check  # проверка +C (NODATACOW), compression=none и экстентов в /home/admin/models
+./manage.sh btrfs-fix    # переписать сжатый .gguf без сжатия и reflink (если копировали вручную)
 ./manage.sh disk-check   # проверка отсутствия чтений с SSD во время генерации (0 КиБ)
+./manage.sh test         # тестовый запрос на русский кодинг и замер скорости (ток/с)
 ./manage.sh logs         # логи сервера в реальном времени
 ./manage.sh models       # список скачанных .gguf и текущая активная модель
 ./manage.sh switch nail  # скачать/переключить модель (ornith | nail | kat | tiel | Файл.gguf)
@@ -51,10 +53,11 @@ cd restrata
 ## Структура репозитория
 
 ```text
-install.sh                     # установка "под ключ" на хост с MI50 (проверки + модель + контейнер + тест)
-manage.sh                      # управление сервисом, замер ток/с, проверка VmLck/диска, смена моделей
-scripts/download-model.sh      # докачиваемая загрузка моделей с проверкой размера и SHA-256
-.env.example                   # готовый профиль под MI50 16 ГБ + 32 ГБ RAM (128K контекст, --lock-experts)
+install.sh                     # установка "под ключ" (проверки + Btrfs NOCOW + модель + контейнер + тест)
+manage.sh                      # управление сервисом, замер ток/с, проверка VmLck/Btrfs/диска, смена моделей
+scripts/download-model.sh      # прямая докачиваемая загрузка в /home/admin/models без кэша в ~/.cache
+scripts/btrfs-helper.sh        # автонастройка и диагностика Btrfs (+C NODATACOW, compression=none)
+.env.example                   # готовый профиль под MI50 16 ГБ + 32 ГБ RAM и /home/admin/models
 INSTALL.md                     # подробная инструкция по установке и подключению кодинг-агентов
 docker-compose.run.yml         # готовый Docker Compose для fastforsage/restrata-gfx906:latest
 Dockerfile                     # multi-stage сборка поверх mixa3607/rocm-gfx906:10.1-complete
@@ -63,12 +66,4 @@ strata-tiel.json               # пример ручного JSON-конфига
 gfx906-restrata.patch          # патч совместимости strata-poly с wave64 gfx906 (CMake, hip_compat, v_dot4_i32_i8)
 build.sh                       # локальная сборка образа через Docker (GPU не требуется)
 .github/workflows/build.yml    # CI: сборка, smoke-тест бинаря и публикация в Docker Hub
-```
-
----
-
-## Локальная сборка образа (опционально, GPU не требуется)
-
-```bash
-./build.sh                       # соберёт restrata-gfx906:local
 ```

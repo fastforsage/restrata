@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # =============================================================================
 # manage.sh — управление контейнером restrata, проверка VRAM/RAM (VmLck),
-# тест скорости генерации, проверка отсутствия чтений с диска и смена модели.
+# диагностика Btrfs (отсутствие сжатия и CoW), тест скорости и смена модели.
 # =============================================================================
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="${REPO_ROOT}/docker-compose.run.yml"
 ENV_FILE="${REPO_ROOT}/.env"
+
+# shellcheck source=scripts/btrfs-helper.sh
+source "${REPO_ROOT}/scripts/btrfs-helper.sh"
 
 compose_cmd() {
   if [[ -f "${ENV_FILE}" ]]; then
@@ -17,36 +20,11 @@ compose_cmd() {
   fi
 }
 
-read_env_var() {
-  local key="$1"
-  if [[ -f "${ENV_FILE}" ]]; then
-    awk -F= -v k="${key}" '
-      $0 !~ /^[[:space:]]*#/ && $1 == k {
-        sub(/^[^=]*=/, "", $0)
-        gsub(/^[[:space:]]*["'\'']?|["'\'']?[[:space:]]*$/, "", $0)
-        print $0
-        exit
-      }
-    ' "${ENV_FILE}"
-  fi
-}
-
-expand_tilde() {
-  local p="$1"
-  if [[ "${p}" == "~" ]]; then
-    printf '%s\n' "${HOME}"
-  elif [[ "${p}" == "~/"* ]]; then
-    printf '%s/%s\n' "${HOME}" "${p#~/}"
-  else
-    printf '%s\n' "${p}"
-  fi
-}
-
-PORT="$(read_env_var STRATA_PORT)"
+PORT="$(read_env_var STRATA_PORT "${ENV_FILE}")"
 PORT="${PORT:-8085}"
-API_TOKEN="$(read_env_var STRATA_API_TOKEN)"
-MODELS_DIR="$(expand_tilde "$(read_env_var MODELS_DIR)")"
-MODELS_DIR="${MODELS_DIR:-${HOME}/strata/gguf}"
+API_TOKEN="$(read_env_var STRATA_API_TOKEN "${ENV_FILE}")"
+MODELS_DIR="$(resolve_models_dir "${ENV_FILE}")"
+DATA_DIR="$(resolve_data_dir "${ENV_FILE}" "${MODELS_DIR}")"
 
 show_gpu_and_ram() {
   echo "=== Память AMD GPU (sysfs) ==="
@@ -98,6 +76,8 @@ cmd_status() {
   fi
   echo
   show_gpu_and_ram
+  echo
+  print_btrfs_diagnostics "${MODELS_DIR}" "${DATA_DIR}"
 }
 
 run_inference_probe() {
@@ -141,13 +121,14 @@ cmd_test() {
 }
 
 read_blk_bytes() {
-  # Считывает суммарные прочитанные сектора блочных устройств (кроме loop/ram) в байтах
   awk '$3 !~ /^(loop|ram|sr|dm-)/ {sum += $6 * 512} END {printf "%.0f", sum+0}' /proc/diskstats
 }
 
 cmd_disk_check() {
   echo "=== Проверка работы строго из VRAM + RAM (0 чтений весов с диска) ==="
   show_gpu_and_ram
+  echo
+  print_btrfs_diagnostics "${MODELS_DIR}" "${DATA_DIR}"
   echo
   echo "[manage] Замер дискового чтения хоста ДО и ПОСЛЕ генерации ответа..."
   local b0 b1 delta_kb
@@ -164,9 +145,44 @@ cmd_disk_check() {
   fi
 }
 
+cmd_btrfs_check() {
+  print_btrfs_diagnostics "${MODELS_DIR}" "${DATA_DIR}"
+}
+
+cmd_btrfs_fix() {
+  local target_arg="${1:-}"
+  prepare_uncompressed_dir "${MODELS_DIR}"
+  prepare_uncompressed_dir "${MODELS_DIR}/.strata"
+  prepare_uncompressed_dir "${DATA_DIR}"
+  prepare_uncompressed_dir "${MODELS_DIR}/.strata/configs"
+  prepare_uncompressed_dir "${MODELS_DIR}/.tmp"
+
+  if [[ -n "${target_arg}" ]]; then
+    local fpath="${target_arg}"
+    [[ ! -e "${fpath}" && -e "${MODELS_DIR}/${target_arg}" ]] && fpath="${MODELS_DIR}/${target_arg}"
+    rewrite_file_uncompressed_btrfs "${fpath}"
+  else
+    shopt -s nullglob
+    local ggufs=("${MODELS_DIR}"/*.gguf)
+    shopt -u nullglob
+    if (( ${#ggufs[@]} == 0 )); then
+      echo "[btrfs-fix] Папка ${MODELS_DIR} подготовлена с флагом +C (NODATACOW). Новые .gguf будут писаться без сжатия."
+      return 0
+    fi
+    local f
+    for f in "${ggufs[@]}"; do
+      if [[ -L "${f}" ]] || ! has_nocow_flag "${f}"; then
+        rewrite_file_uncompressed_btrfs "${f}"
+      else
+        echo "[btrfs-fix] $(basename "${f}") уже имеет флаг +C — перезапись не требуется."
+      fi
+    done
+  fi
+}
+
 cmd_models() {
   local current
-  current="$(read_env_var STRATA_MODEL)"
+  current="$(read_env_var STRATA_MODEL "${ENV_FILE}")"
   echo "Папка моделей на хосте: ${MODELS_DIR}"
   echo "Активный STRATA_MODEL : ${current:-<автовыбор первого .gguf>}"
   echo "--- Найденные .gguf файлы ---"
@@ -185,10 +201,13 @@ cmd_switch() {
   fi
   if [[ ! -f "${ENV_FILE}" && -f "${REPO_ROOT}/.env.example" ]]; then
     cp "${REPO_ROOT}/.env.example" "${ENV_FILE}"
+    sed -i "s|^MODELS_DIR=.*|MODELS_DIR=${MODELS_DIR}|" "${ENV_FILE}"
+    sed -i "s|^DATA_DIR=.*|DATA_DIR=${DATA_DIR}|" "${ENV_FILE}"
+    sed -i "s|^CONFIGS_DIR=.*|CONFIGS_DIR=${MODELS_DIR}/.strata/configs|" "${ENV_FILE}"
   fi
   case "${target}" in
     ornith|ornith-quality|ornith-compact|nail|kat|tiel)
-      "${REPO_ROOT}/scripts/download-model.sh" --preset "${target}"
+      "${REPO_ROOT}/scripts/download-model.sh" --preset "${target}" --dir "${MODELS_DIR}"
       ;;
     *.gguf)
       local base
@@ -219,14 +238,16 @@ usage() {
 Использование: ./manage.sh <команда>
 
 Команды:
-  status                 Статус контейнера, /health, загрузка VRAM карты и VmLck в RAM
+  status                 Статус контейнера, /health, VRAM карты, VmLck в RAM и Btrfs (+C)
   start                  Запустить контейнер (docker compose up -d)
   stop                   Корректно остановить контейнер (с сохранением expert-profile.txt)
   restart                Перезапустить контейнер с перечитыванием .env
   pull                   Обновить образ fastforsage/restrata-gfx906:latest из Docker Hub
   logs                   Поток логов сервера и движка (Ctrl+C для выхода)
   test                   Отправить проверочный запрос на генерацию кода на русском и замерить ток/с
-  disk-check             Проверить VmLck и убедиться, что за время генерации с SSD читается 0 байт
+  disk-check             Проверить VmLck, Btrfs и убедиться, что за время ответа с SSD читается 0 КиБ
+  btrfs-check            Проверить флаги +C (NODATACOW), compression=none и экстенты в /home/admin/models
+  btrfs-fix [Файл.gguf]  Выставить +C на папки и переписать сжатые .gguf без сжатия (cp --reflink=never)
   models                 Показать скачанные .gguf в папке моделей и текущую активную модель
   switch <пресет|файл>   Скачать/переключить модель (ornith, nail, kat, tiel или Имя.gguf) и перезапустить
 EOF
@@ -236,16 +257,18 @@ ACTION="${1:-status}"
 shift || true
 
 case "${ACTION}" in
-  status)     cmd_status ;;
-  start)      compose_cmd up -d && cmd_status ;;
-  stop)       compose_cmd stop ;;
-  restart)    compose_cmd up -d --force-recreate ;;
-  pull)       compose_cmd pull ;;
-  logs)       compose_cmd logs -f --tail=100 ;;
-  test)       cmd_test ;;
-  disk-check) cmd_disk_check ;;
-  models)     cmd_models ;;
-  switch)     cmd_switch "${1:-}" ;;
+  status)      cmd_status ;;
+  start)       compose_cmd up -d && cmd_status ;;
+  stop)        compose_cmd stop ;;
+  restart)     compose_cmd up -d --force-recreate ;;
+  pull)        compose_cmd pull ;;
+  logs)        compose_cmd logs -f --tail=100 ;;
+  test)        cmd_test ;;
+  disk-check)  cmd_disk_check ;;
+  btrfs-check) cmd_btrfs_check ;;
+  btrfs-fix)   cmd_btrfs_fix "${1:-}" ;;
+  models)      cmd_models ;;
+  switch)      cmd_switch "${1:-}" ;;
   -h|--help|help) usage ;;
   *)
     echo "[manage] Неизвестная команда: ${ACTION}" >&2

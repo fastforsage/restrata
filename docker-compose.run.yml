@@ -2,9 +2,9 @@
 # на хосте с AMD Instinct MI50 / MI60 / Radeon VII (gfx906, wave64).
 #
 # Быстрый старт:
-#   1) Положите любой поддерживаемый .gguf в ~/strata/gguf (или задайте MODELS_DIR):
-#        mkdir -p ~/strata/gguf ~/strata/data ~/strata/configs
-#   2) Запустите контейнер:
+#   1) Подготовьте папку моделей (например Btrfs subvolume /home/admin/models без сжатия и CoW):
+#        chattr +C ~/models && mkdir -p ~/models/.strata/data ~/models/.strata/configs
+#   2) Запустите установку "./install.sh" или поднимите контейнер вручную:
 #        docker compose -f docker-compose.run.yml up -d
 #        docker logs -f restrata
 #   3) Web UI:       http://<IP_хоста>:8085/
@@ -78,9 +78,9 @@ services:
       STRATA_WATCHDOG_S: "${STRATA_WATCHDOG_S:-300}"
 
     volumes:
-      - "${MODELS_DIR:-~/strata/gguf}:/models"
-      - "${DATA_DIR:-~/strata/data}:/data"
-      - "${CONFIGS_DIR:-~/strata/configs}:/work"
+      - "${MODELS_DIR:-~/models}:/models"
+      - "${DATA_DIR:-~/models/.strata/data}:/data"
+      - "${CONFIGS_DIR:-~/models/.strata/configs}:/work"
 
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${STRATA_PORT:-8085}/health >/dev/null || exit 1"]
