@@ -93,7 +93,7 @@ docker compose --env-file .env -f docker-compose.run.yml up -d
 | `kat` | KAT-Coder-V2.5-Dev-APEX-MTP | `I-Balanced` | 26.2 ГБ | 9/10 | RL-агент, брак tool-calls 0.28% |
 | `tiel` | Tiel-Coder-35B-A3B-MTP | `UD-Q4_K_XL` | 22.7 ГБ | 7.5–8/10 | лидер SWE-bench Live (48%), максимум скорости |
 
-Переключение: `./manage.sh switch nail` (докачает при необходимости и перезапустит).
+Переключение: `./manage.sh switch nail` (докачает при необходимости и перезапустит). Хотите сравнить с **основным** движком Strata (образ `xxdoman/strata-mi50`, другой prefill-стек) — готов A/B-стенд: [`INSTALL.md §10`](./INSTALL.md#10-ab-тест-основной-движок-strata-образ-xxdomanstrata-mi50) + `docker-compose.ab-xxdoman.yml`.
 
 > ⚠️ Не используйте сборки с `REAP` в названии — из них физически удалены 51–192 из 256 экспертов
 > (калибровка на английском), страдает русский язык и качество кода.
