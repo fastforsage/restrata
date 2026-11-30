@@ -84,6 +84,9 @@ services:
       # Split-attend (opt-in, выключен): flash-decoding всей attention до q8_0-кэша при >= 4096
       # ключей — включайте под свой A/B (./manage.sh perf-check до/после):
       STRATA_HIP_SPLIT_ATTEND: "${STRATA_HIP_SPLIT_ATTEND:-0}"
+      # Упаковка staged-экспертов prefill в размерные классы запусков MMQ (медианный
+      # staged-эксперт ~15 строк; без классов тайл 64 колонок заполнен на ~43%):
+      STRATA_POLY_STAGED_TILES: "${STRATA_POLY_STAGED_TILES:-8,16,32}"
       # Пропуск «хвостовых» CPU-экспертов (decode +~2% на одной MI50, чуть меняет ответы):
       STRATA_ROUTE_TAIL_SKIP: "${STRATA_ROUTE_TAIL_SKIP:-0}"
       # На сервере без рабочего стола движку не нужно уступать CPU (nice +5 по умолчанию):
