@@ -77,6 +77,18 @@ services:
       STRATA_IDLE_UNLOAD: "${STRATA_IDLE_UNLOAD:-}"
       STRATA_WATCHDOG_S: "${STRATA_WATCHDOG_S:-300}"
 
+      # --- Тюнинг gfx906 (см. INSTALL.md §9; все значения берутся из .env) ---
+      # FP16 prompt-GEMM: prefill +11-14% (точность KL ~0.005, decode не меняется):
+      STRATA_HIP_PROMPT_F16: "${STRATA_HIP_PROMPT_F16:-1}"
+      # QSA query-swizzle: выход байт-в-байт идентичен, attention-компонента +14.6%:
+      STRATA_GFX906_ATTN_QUERY_SWIZZLE: "${STRATA_GFX906_ATTN_QUERY_SWIZZLE:-1}"
+      # Разбиение value-редукции для геометрии Qwen3.6 (D256/GQA8, длинный контекст):
+      STRATA_HIP_VALUE_SPLIT: "${STRATA_HIP_VALUE_SPLIT:-1}"
+      # Экспериментальный вариант reduce (проверьте A/B на своём CPU):
+      STRATA_GFX906_ATTN_REDUCE12: "${STRATA_GFX906_ATTN_REDUCE12:-0}"
+      # На сервере без рабочего стола движку не нужно уступать CPU (nice +5 по умолчанию):
+      STRATA_ENGINE_NICE: "${STRATA_ENGINE_NICE:-0}"
+
     volumes:
       - "${MODELS_DIR:-~/models}:/models"
       - "${DATA_DIR:-~/models/.strata/data}:/data"
