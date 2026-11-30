@@ -225,6 +225,35 @@ OPENAI_API_KEY="none" \
 aider --model openai/ornith-1.5-35b-a3b-apex-mtp-i-quality --temperature 0.6
 ```
 
+### 7.5. Агенты и GUI, которые сами живут в Docker-контейнерах (DeepSeek-Harness, Open WebUI и т.п.)
+
+Если клиент-приложение запущено как контейнер на том же хосте, **`127.0.0.1` внутри него указывает на сам этот контейнер** — до restrata он не достучится. Вместо IP подключите контейнер клиента к сети restrata и обращайтесь по имени контейнера:
+
+```yaml
+# в compose клиента:
+services:
+  client:
+    networks:
+      - restrata_default          # сеть проекта restrata (создаётся его compose)
+networks:
+  restrata_default:
+    external: true
+```
+
+```yaml
+# настройки провайдера внутри такого клиента:
+Base URL: http://restrata:8085/v1     # Docker DNS резолвит имя контейнера
+API Key:  <значение STRATA_API_TOKEN из .env restrata>
+Model ID: ornith-1.5-35b-a3b-apex-mtp-i-quality
+```
+
+Проверка доступности изнутри контейнера клиента:
+```bash
+docker exec <контейнер_клиента> sh -c 'wget -qO- http://restrata:8085/v1/models 2>/dev/null || curl -s http://restrata:8085/v1/models'
+```
+
+> ⚠️ Протокол выбирайте **«Chat Completions»** (`/v1/chat/completions`), а не «Responses» (`/v1/responses`) — PolyStrata реализует OpenAI Chat Completions и Anthropic `/v1/messages`, но не OpenAI Responses API.
+
 ---
 
 ## 8. Переключение на другие модели
@@ -267,3 +296,4 @@ git pull                                  # новые версии скрипт
 12. **В логах `engine priority: nice +5 (built-in Radeon graphics ...)`** — это не ошибка: движок заметил iGPU и просто вежливо уступил ему приоритет CPU. На сервере без монитора можно отключить: `STRATA_ENGINE_NICE=0` в `.env`.
 13. **`disk-check` прочитал сотни МБ при первом запросе** — первый запрос после старта может подчитывать служебные данные (импорты Python, прогрев), поэтому скрипт делает **прогревочный + измеряемый** запросы и меряет только второй. Если и второй замер большой — смотрите вывод строк лога движка (появится ниже итога) и `VmLck` процесса `strata-poly`: при `VmLck < 1 GiB` mlock не сработал из-за нехватки свободной RAM — закройте тяжёлые приложения (`free -h`), при необходимости уменьшите `STRATA_CONV_CACHE_MIB` и сделайте `./manage.sh restart`. Единичные **десятки МиБ** во втором замере — это фоновый шум хоста (рабочий стол, Docker, журналы), а не веса: скрипт печатает разбивку по устройствам, и чтение весов выглядело бы как сотни МиБ–ГиБ за запрос.
 14. **В старых версиях `manage.sh` (до коммита с fix) `status` показывал `Name: docker-init, VmLck: 0 kB`** — это был баг поиска PID (`pgrep -f` матчил bootstrap-скрипт PID 1, а не движок). Обновитесь: `git pull && ./manage.sh restart` не требуется, достаточно обновить скрипт.
+15. **GUI-клиент в другом Docker-контейнере пишет `could not reach http://127.0.0.1:8085/v1/models`** — `127.0.0.1` внутри контейнера клиента указывает на сам клиент. Подключите его контейнер к сети `restrata_default` и используйте `http://restrata:8085/v1` (см. §7.5). Также проверьте, что протокол — **Chat Completions**, а не «OpenAI Responses» (`/v1/responses` restrata не реализует).
