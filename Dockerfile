@@ -144,9 +144,10 @@ WORKDIR /workspace
 
 COPY --from=builder /stage/workspace/ /workspace/
 COPY --from=builder /workspace/build-poly/strata-poly /usr/local/bin/restrata
+COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
 
 RUN set -eux; \
-    chmod 0755 /usr/local/bin/restrata; \
+    chmod 0755 /usr/local/bin/restrata /usr/local/bin/restrata-entrypoint; \
     ln -sf /usr/local/bin/restrata /usr/local/bin/strata-poly; \
     if [ -d /workspace/terminal ]; then \
       mkdir -p /workspace/terminal/engine; \
@@ -177,3 +178,7 @@ RUN set -eux; \
       exit 1; \
     fi; \
     echo "${help_out}" | grep -qi "usage:"
+
+EXPOSE 8085
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/restrata-entrypoint"]
+

@@ -1,25 +1,29 @@
 {
+  "exe": "/usr/local/bin/strata-poly",
   "backend": "hip",
+  "cwd": "/workspace/terminal",
+  "tokenizer": "/data/packs/tiel/tokenizer",
+  "model_name": "tiel-coder-35b-a3b-ud-iq3_xxs",
+  "display_name": "Tiel Coder 35B-A3B UD-IQ3_XXS",
+  "log": "/data/strata-tiel.log",
+  "lib_dirs": [
+    "/opt/rocm/lib"
+  ],
+  "host": "0.0.0.0",
+  "port": 8085,
   "args": [
-    "--max-context", "131072",
-    "--expert-cache", "auto",
-    "--vram-reserve-mib", "1536",
-    "--ram-experts-mib", "16384",
+    "--model", "/models/Tiel-Coder-35B-A3B-MTP-UD-IQ3_XXS.gguf",
+    "--max-context", "65536",
+    "--expert-profile", "/data/packs/tiel/expert-profile.txt",
+    "--vram-reserve-mib", "1024",
+    "--conversation-cache-mib", "auto",
     "--kv", "q8_0"
   ],
   "env": {
-    "HSA_OVERRIDE_GFX_VERSION": "9.0.6",
     "HIP_VISIBLE_DEVICES": "0",
-
-    "STRATA_OLD_Q80_SCALED": "1",
-    "STRATA_HIP_ROUTER_FAST": "1",
-    "STRATA_PF_MMVQ": "1",
-    "STRATA_HIP_PROMPT_F16": "1",
-    "STRATA_HIP_SWIGLU_FUSED": "1",
-    "STRATA_PF_FUSED": "1",
-    "STRATA_GFX906_ATTN_QUERY_SWIZZLE": "1",
-    "STRATA_GFX906_MMQ_MAX_T": "64",
-    "STRATA_PCIE_FRAC_DEFAULT": "old",
-    "STRATA_WATCHDOG_S": "180"
+    "HSA_USERPTR_FOR_PAGED_MEM": "0",
+    "HSA_SVM_FOR_PAGED_MEM": "0",
+    "GPU_MAX_HW_QUEUES": "1",
+    "STRATA_WATCHDOG_S": "300"
   }
 }
