@@ -1,0 +1,56 @@
+# =============================================================================
+# A/B-тест: основной движок Strata (образ xxdoman/strata-mi50, engine 0.1.64)
+# рядом с restrata (strata-poly). Это ДРУГОЙ бинар того же апстрима (Niko1221/Strata):
+# основной движок с E-сетом gfx906 (FP16 prompt-путь, rocBLAS-таблицы, qwen35moe).
+#
+# ВАЖНО: оба движка делят одну VRAM — запускайте строго по одному!
+#
+#   ./manage.sh stop                                                    # остановить restrata, освободить VRAM
+#   docker compose --env-file .env -f docker-compose.ab-xxdoman.yml up -d
+#   # браузер: http://<IP>:8091  — визард: выбрать готовый .gguf в /models,
+#   #           он соберёт pack + токенизатор + MTP-драфт (один раз, пишет в /data)
+#   # API:     http://<IP>:8086  — OpenAI /v1/chat/completions, Anthropic /v1/messages
+#   # бенчмарк: тот же длинный промпт, что у restrata, 2-3 замера (первый - прогрев)
+#   docker compose --env-file .env -f docker-compose.ab-xxdoman.yml down
+#   ./manage.sh start                                                   # вернуть restrata
+#
+# Сравнение честно только при одинаковом промпте и лимите питания (см. INSTALL.md §10).
+# Свои данные движок пишет в .strata-xxdoman/{data,configs} внутри папки моделей —
+# они не смешиваются с pack/expert-profile движка strata-poly.
+# =============================================================================
+
+services:
+  strata-xxdoman:
+    image: xxdoman/strata-mi50:latest
+    container_name: strata-xxdoman
+    restart: unless-stopped
+    shm_size: 16g
+
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    device_cgroup_rules:
+      - "c 226:* rmw"
+    ulimits:
+      memlock: -1
+    security_opt:
+      - seccomp=unconfined
+
+    ports:
+      - "0.0.0.0:8086:8085"     # движок (API) -> хост 8086, чтобы не спорить с restrata (8085)
+      - "0.0.0.0:8091:8090"     # web-конфигуратор -> хост 8091
+
+    environment:
+      HSA_OVERRIDE_GFX_VERSION: "9.0.6"
+      LD_LIBRARY_PATH: "/opt/rocm/lib"
+      CONFIG: "/work/strata-config.json"
+      WEB_PORT: "8090"
+      ENGINE_PORT: "8085"
+      # Индекс MI50 на хосте с iGPU — берём из .env (как у restrata):
+      HIP_VISIBLE_DEVICES: "${HIP_VISIBLE_DEVICES:-0}"
+      ROCR_VISIBLE_DEVICES: "${HIP_VISIBLE_DEVICES:-0}"
+
+    volumes:
+      - "${MODELS_DIR:-/home/admin/models}:/models"                                  # готовые .gguf (RW для визарда)
+      - "${MODELS_DIR:-/home/admin/models}/.strata-xxdoman/data:/data"               # packs/ + mtp/ + expert-profile.bin
+      - "${MODELS_DIR:-/home/admin/models}/.strata-xxdoman/configs:/work"            # конфиги конфигуратора (RW)
