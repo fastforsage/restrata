@@ -227,6 +227,35 @@ cmd_btrfs_check() {
   print_btrfs_diagnostics "${MODELS_DIR}" "${DATA_DIR}"
 }
 
+cmd_perf_check() {
+  echo "=== Сводка тюнинга strata-poly на gfx906 (из лога движка /data/strata.log) ==="
+  echo "--- Загрузка и раскладка экспертов (VRAM / RAM / диск) ---"
+  docker exec restrata /bin/bash -c "grep -aE 'loaded in|routed experts in VRAM|locked in RAM|from disk|staging buffer|expert cache [0-9]' /data/strata.log 2>/dev/null | tail -n 12" 2>/dev/null || true
+  echo
+  echo "--- Геометрия модели и буферов ---"
+  docker exec restrata /bin/bash -c "grep -aE 'KV cache: [0-9]+ bytes|GDN_MMA|engine priority|nice' /data/strata.log 2>/dev/null | tail -n 6" 2>/dev/null || true
+  echo "  Ожидаемо: 'q8_0 KV cache: 544 bytes a row' = 2 KV-головы x 256 dim (геометрия Qwen3.6,"
+  echo "  совместима с STRATA_HIP_VALUE_SPLIT и STRATA_HIP_SPLIT_ATTEND)."
+  echo
+  echo "--- Переключатели, скомпилированные в этот бинар ---"
+  local found
+  found="$(docker exec restrata /bin/bash -c "strings /usr/local/bin/strata-poly 2>/dev/null | grep -E 'STRATA_HIP_VALUE_SPLIT|STRATA_HIP_SPLIT_ATTEND|STRATA_ROUTE_TAIL_SKIP|STRATA_ENGINE_NICE' | sort -u" 2>/dev/null || true)"
+  if [[ -n "${found}" ]]; then
+    echo "${found}" | sed 's/^/  [OK] /'
+  else
+    echo "  [!] Ни одного переключателя не найдено в бинар (strings пуст) — сообщите в issue."
+  fi
+  echo
+  echo "--- Значения переменных в контейнере ---"
+  docker exec restrata /bin/bash -c "env | grep -aE '^STRATA_(HIP_VALUE_SPLIT|HIP_SPLIT_ATTEND|ROUTE_TAIL_SKIP|ENGINE_NICE)=' | sort" 2>/dev/null || true
+  echo
+  echo "--- Скорость последних запросов (берите 2-3-й после старта: первый - прогрев) ---"
+  docker exec restrata /bin/bash -c "grep -aE 'answering:|done: .* tok/s' /data/strata.log 2>/dev/null | tail -n 8" 2>/dev/null || true
+  echo
+  echo "  A/B-методика: меняйте ОДИН переключатель в .env -> ./manage.sh restart -> один и тот же"
+  echo "  длинный промпт (2-8К токенов) -> сравнивайте 'answering: ... tok/s' 2-го и 3-го запроса."
+}
+
 cmd_btrfs_fix() {
   local target_arg="${1:-}"
   prepare_uncompressed_dir "${MODELS_DIR}"
@@ -324,6 +353,7 @@ usage() {
   logs                   Поток логов сервера и движка (Ctrl+C для выхода)
   test                   Отправить проверочный запрос на генерацию кода на русском и замерить ток/с
   disk-check             Проверить VmLck, Btrfs и убедиться, что за время ответа с SSD читается 0 КиБ
+  perf-check              # сводка тюнинга: раскладка экспертов, staging, переключатели, скорость
   btrfs-check            Проверить флаги +C (NODATACOW), compression=none и экстенты в /home/admin/models
   btrfs-fix [Файл.gguf]  Выставить +C на папки и переписать сжатые .gguf без сжатия (cp --reflink=never)
   models                 Показать скачанные .gguf в папке моделей и текущую активную модель
@@ -343,6 +373,7 @@ case "${ACTION}" in
   logs)        compose_cmd logs -f --tail=100 ;;
   test)        cmd_test ;;
   disk-check)  cmd_disk_check ;;
+  perf-check)  cmd_perf_check ;;
   btrfs-check) cmd_btrfs_check ;;
   btrfs-fix)   cmd_btrfs_fix "${1:-}" ;;
   models)      cmd_models ;;

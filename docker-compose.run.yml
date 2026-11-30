@@ -77,15 +77,15 @@ services:
       STRATA_IDLE_UNLOAD: "${STRATA_IDLE_UNLOAD:-}"
       STRATA_WATCHDOG_S: "${STRATA_WATCHDOG_S:-300}"
 
-      # --- Тюнинг gfx906 (см. INSTALL.md §9; все значения берутся из .env) ---
-      # FP16 prompt-GEMM: prefill +11-14% (точность KL ~0.005, decode не меняется):
-      STRATA_HIP_PROMPT_F16: "${STRATA_HIP_PROMPT_F16:-1}"
-      # QSA query-swizzle: выход байт-в-байт идентичен, attention-компонента +14.6%:
-      STRATA_GFX906_ATTN_QUERY_SWIZZLE: "${STRATA_GFX906_ATTN_QUERY_SWIZZLE:-1}"
-      # Разбиение value-редукции для геометрии Qwen3.6 (D256/GQA8, длинный контекст):
+      # --- Тюнинг strata-poly на gfx906 (см. INSTALL.md §9; значения из .env) ---
+      # Value-split (flash-decoding value-редукции): точная геометрия Qwen3.6 — dim 256,
+      # 16 голов / 2 KV (группа 8), полные attention-слои без sliding window, >= 12288 ключей:
       STRATA_HIP_VALUE_SPLIT: "${STRATA_HIP_VALUE_SPLIT:-1}"
-      # Экспериментальный вариант reduce (проверьте A/B на своём CPU):
-      STRATA_GFX906_ATTN_REDUCE12: "${STRATA_GFX906_ATTN_REDUCE12:-0}"
+      # Split-attend (opt-in, выключен): flash-decoding всей attention до q8_0-кэша при >= 4096
+      # ключей — включайте под свой A/B (./manage.sh perf-check до/после):
+      STRATA_HIP_SPLIT_ATTEND: "${STRATA_HIP_SPLIT_ATTEND:-0}"
+      # Пропуск «хвостовых» CPU-экспертов (decode +~2% на одной MI50, чуть меняет ответы):
+      STRATA_ROUTE_TAIL_SKIP: "${STRATA_ROUTE_TAIL_SKIP:-0}"
       # На сервере без рабочего стола движку не нужно уступать CPU (nice +5 по умолчанию):
       STRATA_ENGINE_NICE: "${STRATA_ENGINE_NICE:-0}"
 
