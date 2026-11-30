@@ -14,8 +14,9 @@ HIP-кодоген под gfx906 идёт на CPU (offload-arch).
 
 > ⚠️ Исходная инструкция, на базе которой собран этот репозиторий, содержала ошибки, из-за которых
 > сборка не поднималась. Исправления (см. `Dockerfile` и `gfx906-restrata.patch`):
-> - флаг сборки `-DSTRATA_HIP=ON` → **`-DSTRATA_HIP_GFX906=ON`** (опциона `STRATA_HIP` нет);
-> - убраны ручные `-DCMAKE_C/CXX_COMPILER` и `-DCMAKE_HIP_FLAGS` (ломали `enable_language(HIP)`);
+> - автоматическое клонирование закреплённого коммита `simplexai-labs/PolyStrata` внутри multi-stage `Dockerfile` (если `./engine` отсутствует в контексте);
+> - флаг сборки `-DSTRATA_HIP=ON` → **`-DSTRATA_HIP_GFX906=ON -DSTRATA_ENABLE_HIP=OFF -DSTRATA_PORTABLE=ON`** с явным ROCm LLVM clang/clang++ из `/opt/rocm/llvm/bin`;
+> - разблокировка таргета `strata-poly` для `STRATA_HIP_GFX906` (wave64) и недостающих HIP/hipBLAS/VMM совместимых обёрток в `gfx906-restrata.patch`;
 > - запуск на ROCm 10.1 требует `HSA_USERPTR_FOR_PAGED_MEM=0` и `HSA_SVM_FOR_PAGED_MEM=0`;
 > - веса для 16 ГБ HBM2 — **UD-IQ3_XXS (13.2 ГБ)**, а не «UD-Q3_K_XL/Q4_K_M 14–16 ГБ» (таких нет);
 > - реалистичная скорость на одной MI50 (Tiel UD-IQ3_XXS) — **~33–46 ток/с**, а не 55–68.
@@ -25,12 +26,12 @@ HIP-кодоген под gfx906 идёт на CPU (offload-arch).
 ## Структура
 
 ```
-Dockerfile                     # сборка внутри mixa3607/rocm-gfx906:10.1-complete; бинарь -> /usr/local/bin/restrata
-gfx906-restrata.patch          # бонус: native v_dot4_i32_i8 в image/DIT-пути (опционален)
+Dockerfile                     # multi-stage сборка поверх mixa3607/rocm-gfx906:10.1-complete; бинарь -> /usr/local/bin/restrata
+gfx906-restrata.patch          # патч совместимости strata-poly с wave64 gfx906 (CMake, hip_compat shims, v_dot4_i32_i8)
 strata-tiel.json               # исправленный конфиг (backend hip + env-свитчи gfx906)
 build.sh                       # локальная сборка через Docker
 docker-compose.run.yml         # запуск собранного образа на хосте с MI50
-.github/workflows/build.yml    # CI: собрать и запушить в Docker Hub
+.github/workflows/build.yml    # CI: собрать, проверить бинарь и запушить в Docker Hub
 ```
 
 ---
@@ -105,8 +106,10 @@ hf download peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF \
 
 ## Патч (`gfx906-restrata.patch`)
 
-Бонус, не обязательный для сборки: добавляет нативный `v_dot4_i32_i8` в
-`strata::hip_compat::dp4a()` (путь `src/image/dit/qi21_kernels.cu`). Основной
-decode-путь dot4 для gfx906 уже закрыт в `strata_hip.h` (`__gfx906__` →
-`__builtin_amdgcn_sdot4`), поэтому патч влияет только на image/DIT-энкодер.
-Применяется автоматически в `Dockerfile`.
+Обязательный патч поверх закреплённого коммита `simplexai-labs/PolyStrata`:
+- включает сборку таргета `strata-poly` при `-DSTRATA_HIP_GFX906=ON` (компиляция `src/poly/*.cu` как HIP без NVIDIA PTX/CUDA driver);
+- дополняет `engine/include/strata/platform/hip_compat/` обёртками `cuda.h` (HIP VMM), `cublas_v2.h`, `strata_hip.h` (wave64-безопасные 32-lane `__all_sync`/`__any_sync`/`__ballot_sync`, атрибуты устройств, 2D-копии, графы);
+- переводит `src/poly/*` и `peer_experts.cpp` на AMD/HIP-пути при `STRATA_HIP_GFX906` (без RDNA wave32-специфичных ядер);
+- добавляет нативный `v_dot4_i32_i8` (`__builtin_amdgcn_sdot4`) для `__gfx906__` в `strata::hip_compat::dp4a()`.
+
+Строго проверяется и применяется автоматически в `Dockerfile` (`git apply --check` + `git apply`).

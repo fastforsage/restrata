@@ -1,60 +1,179 @@
 # Dockerfile — сборка restrata для AMD gfx906 (MI50 / MI60 / Radeon VII, wave64)
-# поверх патченного ROCm 10.1 от mixa3607.
+# поверх патченного ROCm 10.1 от mixa3607 (mixa3607/rocm-gfx906:10.1-complete).
 #
-# restrata = "re-" (rebuilt / retrofitted / revived) + Strata: PolyStrata-движок,
-# пересобранный под устаревшую Vega 20 (gfx906). Уважение к авторам Strata/PolyStrata
-# сохранено — мы собираем их таргет `strata-poly`, а готовый бинарь в образе
-# перекидываем в `restrata`.
-#
-# Исправления против исходной инструкции:
-#   - -DSTRATA_HIP=ON  ->  -DSTRATA_HIP_GFX906=ON  (такого опциона STRATA_HIP нет)
-#   - убраны ручные -DCMAKE_C/CXX_COMPILER и -DCMAKE_HIP_FLAGS (ломают enable_language(HIP))
-#   - Docker Hub build: образ наследует HIP-тулчейн из базы, компиляция gfx906 идёт на CPU (GPU не нужен)
-FROM mixa3607/rocm-gfx906:10.1-complete
+# restrata = "re-" (rebuilt / retrofitted / revived) + Strata: движок PolyStrata
+# (таргет `strata-poly`), пересобранный под Vega 20 (gfx906, wave64) и установленный
+# в финальном образе как `/usr/local/bin/restrata` (плюс симлинк `strata-poly`).
+# Для сборки GPU не нужен — HIP offload-кодоген под gfx906 выполняется на CPU.
 
-ENV DEBIAN_FRONTEND=noninteractive
-ENV ROCM_PATH=/opt/rocm
-ENV PATH="${ROCM_PATH}/bin:${PATH}"
+ARG BASE_IMAGE=mixa3607/rocm-gfx906:10.1-complete
 
-# GPU_MAX_HW_QUEUES=1 — стабильность на GCN.
-# HSA_USERPTR_FOR_PAGED_MEM / HSA_SVM_FOR_PAGED_MEM = 0 — ОБЯЗАТЕЛЬНО на ROCm 10.1 (gfx906),
-# иначе движок ведёт себя некорректно.
-# HSA_OVERRIDE_GFX_VERSION не нужен на самой MI50 (она и так gfx906); оставлен закомментированным.
-ENV GPU_MAX_HW_QUEUES=1
-ENV HSA_USERPTR_FOR_PAGED_MEM=0
-ENV HSA_SVM_FOR_PAGED_MEM=0
-# ENV HSA_OVERRIDE_GFX_VERSION=9.0.6
+# ---------------------------------------------------------------------------
+# Stage 1: builder — клонирование PolyStrata, патч gfx906 и компиляция strata-poly
+# ---------------------------------------------------------------------------
+FROM ${BASE_IMAGE} AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    ROCM_PATH=/opt/rocm \
+    HIP_PATH=/opt/rocm \
+    HIP_PLATFORM=amd \
+    PATH="/opt/rocm/bin:/opt/rocm/llvm/bin:${PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
+    ca-certificates \
     cmake \
-    ninja-build \
     git \
-    patch \
-    python3 \
-    python3-pip \
-    python3-venv \
+    libatomic1 \
     libcurl4-openssl-dev \
+    libgomp1 \
+    ninja-build \
+    patch \
+    pkg-config \
+    python3 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
-COPY . .
+COPY . /workspace/
 
-# Бонус-патч: native v_dot4_i32_i8 в image/DIT-пути на gfx906 (intrinsics.hpp).
-# Не обязателен для сборки; игнорируется, если уже применён/неприменим.
-RUN git apply gfx906-restrata.patch 2>/dev/null || patch -p1 < gfx906-restrata.patch 2>/dev/null || echo "gfx906 patch: skipped (already applied or n/a)"
+ARG POLYSTRATA_REPO=https://github.com/simplexai-labs/PolyStrata.git
+ARG POLYSTRATA_COMMIT=42e489d145aaf4430b54f2c58679be27d45faf17
+ARG BUILD_JOBS=
 
-# Сборка движка strata-poly (таргет PolyStrata) под архитектуру gfx906 (wave64).
-# Тулчейн cmake/backends/hip.cmake сам ставит CMAKE_HIP_ARCHITECTURES=gfx906, STRATA_HIP_GFX906=1
-# и находит hipcc/clang из /opt/rocm.
-RUN cmake -S engine -B build-poly -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DSTRATA_HIP_GFX906=ON \
-    -DCMAKE_HIP_ARCHITECTURES=gfx906 \
-    && cmake --build build-poly --target strata-poly -j"$(nproc)"
+# Если контекст сборки содержит только обёртку restrata (как в GitHub Actions),
+# подтягиваем закреплённый коммит upstream PolyStrata; затем строго применяем патч gfx906.
+RUN set -eux; \
+    if [ ! -d /workspace/engine ]; then \
+      git init /tmp/polystrata-src; \
+      git -C /tmp/polystrata-src remote add origin "${POLYSTRATA_REPO}"; \
+      git -C /tmp/polystrata-src fetch --depth 1 origin "${POLYSTRATA_COMMIT}"; \
+      git -C /tmp/polystrata-src checkout --detach FETCH_HEAD; \
+      rm -rf /tmp/polystrata-src/.git; \
+      cp -a --update=none /tmp/polystrata-src/. /workspace/ 2>/dev/null || cp -a /tmp/polystrata-src/. /workspace/; \
+      rm -rf /tmp/polystrata-src; \
+    fi; \
+    if ! git apply --reverse --check /workspace/gfx906-restrata.patch >/dev/null 2>&1; then \
+      git apply --check /workspace/gfx906-restrata.patch; \
+      git apply /workspace/gfx906-restrata.patch; \
+    fi
 
-# Перекидываем собранный бинарь PolyStrata в restrata (бренд проекта).
-RUN mv /workspace/build-poly/strata-poly /usr/local/bin/restrata && chmod +x /usr/local/bin/restrata
+# Сборка strata-poly под gfx906 (wave64 compat layer: STRATA_HIP_GFX906=ON, STRATA_ENABLE_HIP=OFF).
+# STRATA_PORTABLE=ON исключает -march=native хоста сборки, чтобы бинарь работал на любом x86-64 AVX2 CPU.
+RUN set -eux; \
+    BITCODE_FLAG=""; \
+    for bc in "${ROCM_PATH}/lib/llvm/amdgcn/bitcode" "${ROCM_PATH}/amdgcn/bitcode"; do \
+      if [ -d "${bc}" ]; then \
+        BITCODE_FLAG="--rocm-path=${ROCM_PATH} --rocm-device-lib-path=${bc}"; \
+        break; \
+      fi; \
+    done; \
+    JOBS="${BUILD_JOBS:-$(nproc)}"; \
+    cmake -S /workspace/engine -B /workspace/build-poly -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_COMPILER="${ROCM_PATH}/llvm/bin/clang" \
+      -DCMAKE_CXX_COMPILER="${ROCM_PATH}/llvm/bin/clang++" \
+      -DCMAKE_HIP_COMPILER="${ROCM_PATH}/llvm/bin/clang++" \
+      -DCMAKE_HIP_COMPILER_ROCM_ROOT="${ROCM_PATH}" \
+      -DCMAKE_PREFIX_PATH="${ROCM_PATH}" \
+      -DCMAKE_HIP_ARCHITECTURES="gfx906" \
+      -DCMAKE_C_FLAGS="-w" \
+      -DCMAKE_CXX_FLAGS="-w" \
+      -DCMAKE_HIP_FLAGS="${BITCODE_FLAG} -w" \
+      -DSTRATA_PORTABLE=ON \
+      -DSTRATA_HIP_GFX906=ON \
+      -DSTRATA_ENABLE_HIP=OFF \
+      -DSTRATA_BUILD_INKLING=OFF \
+      -DSTRATA_BUILD_HY4=OFF \
+      -DSTRATA_BUILD_TESTS=OFF; \
+    cmake --build /workspace/build-poly --target strata-poly --parallel "${JOBS}" -- -k 0; \
+    test -x /workspace/build-poly/strata-poly
 
-# Бинарь: /usr/local/bin/restrata
-# Для запуска на хосте без Docker: docker create --name t <img> && docker cp t:/usr/local/bin/restrata ./restrata && docker rm t
+# Подготавливаем runtime-дерево terminal/ без исходников C++ и объектных файлов сборки.
+RUN set -eux; \
+    mkdir -p /stage/workspace/engine/third_party; \
+    if [ -d /workspace/terminal ]; then \
+      cp -a /workspace/terminal /stage/workspace/terminal; \
+    fi; \
+    for f in polystrata.py setup.sh strata-tiel.json; do \
+      if [ -f "/workspace/${f}" ]; then \
+        cp -a "/workspace/${f}" "/stage/workspace/${f}"; \
+      fi; \
+    done; \
+    if [ -d /workspace/terminal ] && [ -f /workspace/strata-tiel.json ]; then \
+      cp -a /workspace/strata-tiel.json /stage/workspace/terminal/strata-tiel.json; \
+    fi; \
+    if [ -d /workspace/engine/third_party/strata-gguf-py ]; then \
+      cp -a /workspace/engine/third_party/strata-gguf-py /stage/workspace/engine/third_party/strata-gguf-py; \
+    fi
+
+# ---------------------------------------------------------------------------
+# Stage 2: runtime — чистый образ без гигабайтов build-артефактов
+# ---------------------------------------------------------------------------
+FROM ${BASE_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    ROCM_PATH=/opt/rocm \
+    PATH="/opt/rocm/bin:${PATH}" \
+    LD_LIBRARY_PATH="/opt/rocm/lib" \
+    GPU_MAX_HW_QUEUES=1 \
+    HSA_USERPTR_FOR_PAGED_MEM=0 \
+    HSA_SVM_FOR_PAGED_MEM=0 \
+    PYTHONUNBUFFERED=1 \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    libatomic1 \
+    libdrm-amdgpu1 \
+    libdrm2 \
+    libelf1t64 \
+    libgomp1 \
+    libnuma1 \
+    libpci3 \
+    libtinfo6 \
+    python3 \
+    python3-pip \
+    python3-venv \
+    tini \
+    zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+
+COPY --from=builder /stage/workspace/ /workspace/
+COPY --from=builder /workspace/build-poly/strata-poly /usr/local/bin/restrata
+
+RUN set -eux; \
+    chmod 0755 /usr/local/bin/restrata; \
+    ln -sf /usr/local/bin/restrata /usr/local/bin/strata-poly; \
+    if [ -d /workspace/terminal ]; then \
+      mkdir -p /workspace/terminal/engine; \
+      ln -sf /usr/local/bin/restrata /workspace/terminal/engine/strata-poly; \
+      if [ -f /workspace/terminal/requirements.txt ]; then \
+        python3 -m venv /workspace/.venv; \
+        /workspace/.venv/bin/pip install --no-cache-dir -r /workspace/terminal/requirements.txt; \
+      fi; \
+    fi
+
+# Smoke-проверка во время сборки (без GPU): все shared-библиотеки разрешаются,
+# а бинарь стартует и печатает usage без падения.
+RUN set -eux; \
+    LD_LIBRARY_PATH="/opt/rocm/lib" ldd /usr/local/bin/restrata; \
+    miss="$(LD_LIBRARY_PATH=/opt/rocm/lib ldd /usr/local/bin/restrata | grep 'not found' | grep -v -E 'libcuda\.so|libnvidia|libhsa-runtime64|libdrm_amdgpu' || true)"; \
+    if [ -n "${miss}" ]; then \
+      echo "Unresolved shared libraries for /usr/local/bin/restrata:" >&2; \
+      echo "${miss}" >&2; \
+      exit 1; \
+    fi; \
+    set +e; \
+    help_out="$(LD_LIBRARY_PATH=/opt/rocm/lib /usr/local/bin/restrata --help 2>&1)"; \
+    help_rc=$?; \
+    set -e; \
+    echo "${help_out}" | head -n 20; \
+    if [ "${help_rc}" -ne 0 ] && [ "${help_rc}" -ne 2 ]; then \
+      echo "Unexpected exit code ${help_rc} from /usr/local/bin/restrata --help" >&2; \
+      exit 1; \
+    fi; \
+    echo "${help_out}" | grep -qi "usage:"
