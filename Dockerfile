@@ -85,7 +85,7 @@ RUN set -eux; \
       -DSTRATA_BUILD_INKLING=OFF \
       -DSTRATA_BUILD_HY4=OFF \
       -DSTRATA_BUILD_TESTS=OFF; \
-    cmake --build /workspace/build-poly --target strata-poly --parallel "${JOBS}"; \
+    cmake --build /workspace/build-poly --target strata-poly --parallel "${JOBS}" -- -k 0; \
     test -x /workspace/build-poly/strata-poly
 
 # Подготавливаем runtime-дерево terminal/ без исходников C++ и объектных файлов сборки.

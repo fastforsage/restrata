@@ -109,10 +109,25 @@ jobs:
           PRIMARY_TAG: ${{ steps.meta.outputs.primary_tag }}
           SHA_TAG: ${{ steps.meta.outputs.sha_tag }}
         run: |
+          set +e
           if [ -n "${SHA_TAG}" ]; then
-            docker build --progress=plain -f ./Dockerfile -t "${PRIMARY_TAG}" -t "${SHA_TAG}" .
+            docker build --progress=plain -f ./Dockerfile -t "${PRIMARY_TAG}" -t "${SHA_TAG}" . 2>&1 | tee /tmp/docker-build.log
+            rc=${PIPESTATUS[0]}
           else
-            docker build --progress=plain -f ./Dockerfile -t "${PRIMARY_TAG}" .
+            docker build --progress=plain -f ./Dockerfile -t "${PRIMARY_TAG}" . 2>&1 | tee /tmp/docker-build.log
+            rc=${PIPESTATUS[0]}
+          fi
+          set -e
+          if [ "${rc}" -ne 0 ]; then
+            python3 - <<'PY'
+          import pathlib
+          log = pathlib.Path("/tmp/docker-build.log").read_text(errors="replace").splitlines()
+          errs = [l for l in log if any(k in l for k in ("error:", "Error:", "FAILED:", "undefined symbol", "ld.lld:", "CMake Error"))]
+          summary = "\n".join(errs[-80:] + ["--- LOG TAIL ---"] + log[-120:])[-12000:]
+          enc = summary.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print(f"::error title=Docker build failure details::{enc}")
+          PY
+            exit "${rc}"
           fi
 
       - name: Smoke-test container binary
