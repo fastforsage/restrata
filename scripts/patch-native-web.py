@@ -65,6 +65,11 @@ REQUESTS_VIEW_NEW = (
     '    <div id="requests-off" style="display:none" hidden></div>\n'
 )
 
+# Скролл внутри вкладок: у родного веба body{overflow:hidden}, а скролл включён белым
+# списком в app.css (`.view--monitor, .view--about, ... { overflow-y: auto }`). Наша
+# вкладка Настроек в этот список не входит — без этого правила она обрезается по высоте.
+RESTATA_CSS = '<style id="restrata-css">#view-settings{overflow-y:auto}</style>\n'
+
 LOCALE_DEFAULTS = {  # ключ -> (значение для ru-локали, значение для остальных)
     "tab.settings": ("Настройки", "Settings"),
     "tab.requests": ("Запросы", "Requests"),
@@ -149,6 +154,10 @@ def patch_index(html: str, done: list[str]) -> str:
     if "PolyStrata's" in html:
         html = html.replace("PolyStrata's", f"{BRAND}'s")
         _step(done, "index.html: упоминания PolyStrata's -> ReStrata's")
+    # --- стиль для скролла новой вкладки (родной app.css белистит только свои view-классы) ---
+    if RESTATA_CSS not in html and "</head>" in html:
+        html = html.replace("</head>", RESTATA_CSS + "</head>", 1)
+        _step(done, "index.html: скролл вкладки Настройки (#view-settings)")
     # --- кнопка вкладки Settings в навигации ---
     if 'data-tab="settings"' not in html:
         anchor = html.find('<button class="st-tab" role="tab" id="tab-btn-about"')
