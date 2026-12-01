@@ -497,7 +497,7 @@ cmd_switch() {
       ;;
   esac
   echo "[manage] Перезапуск контейнера restrata с новой моделью..."
-  compose_cmd up -d --force-recreate
+  compose_cmd up -d --force-recreate --remove-orphans
   echo "[manage] Готово! Следить за загрузкой: ./manage.sh logs"
 }
 
@@ -530,9 +530,9 @@ shift || true
 
 case "${ACTION}" in
   status)      cmd_status ;;
-  start)       compose_cmd up -d && cmd_status ;;
+  start)       compose_cmd up -d --remove-orphans && cmd_status ;;
   stop)        compose_cmd stop ;;
-  restart)     compose_cmd up -d --force-recreate ;;
+  restart)     compose_cmd up -d --force-recreate --remove-orphans ;;
   pull)        compose_cmd pull ;;
   logs)        compose_cmd logs -f --tail=100 ;;
   test)        cmd_test ;;
