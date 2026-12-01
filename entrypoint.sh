@@ -232,51 +232,29 @@ if idle_unload:
 
 print(f"[restrata] Старт сервера PolyStrata на 0.0.0.0:{PORT} с моделью {model_path.name}", flush=True)
 
-# Писатель /data/metrics.json для sidecar metrics-agent (дашборд на :8087):
-# раз в 5 секунд читает из /data/strata.log раскладку экспертов, hit rate,
-# скорость последних ответов и из /proc — VmLck/VmRSS/VmSwap движка.
-writer = f'''
-import json, re, time, pathlib
-LOG = pathlib.Path("{cfg["log"] if isinstance(cfg.get("log"), str) else "/data/strata.log"}")
-OUT = pathlib.Path("/data/metrics.json")
-def one(pat, cast=float, flags=0):
-    m = re.findall(pat, tail, flags)
-    return cast(m[-1]) if m else None
-while True:
+# Единая панель :8087 и её писатель — В ЭТОМ ЖЕ контейнере (sidecar-контейнера нет).
+# Файлы приходят из compose-монтов (/workspace/metrics-writer.py, /opt/metrics-agent.py)
+# или запечены в образ; при отсутствии панель не стартует, сервер работает как раньше.
+for name, script, extra in (
+    ("metrics-writer", "/workspace/metrics-writer.py", {
+        "STRATA_METRICS_FILE": "/data/metrics.json",
+        "STRATA_LOG": str(cfg.get("log") if isinstance(cfg.get("log"), str) else "/data/strata.log"),
+        "STRATA_METRICS_MODEL": slug,
+        "STRATA_METRICS_CTX": str(globals().get("ctx", "") or ""),
+    }),
+    ("metrics-agent", "/opt/metrics-agent.py", {
+        "METRICS_PORT": "8087",
+        "STRATA_INTERNAL_URL": f"http://127.0.0.1:{PORT}",
+        "STRATA_METRICS_FILE": "/data/metrics.json",
+    }),
+):
+    if not pathlib.Path(script).is_file():
+        print(f"[restrata] {name}: {script} не найден — панель будет без него", flush=True)
+        continue
     try:
-        tail = LOG.read_text(errors="ignore")[-60000:]
-        data = {{
-            "loaded": ("ready:" in tail) or ("loaded: true" in tail),
-            "model": "{slug}",
-            "max_context": int({ctx} or 0),
-            "engine_nice": one(r"nice \\+(\\d+)") or 0,
-            "load_s": one(r"loaded in ([0-9.]+) s"),
-        }}
-        m = re.findall(r"(\\d+) of (\\d+) routed experts in VRAM", tail)
-        if m:
-            v, t = map(int, m[-1]); data["experts"] = {{"vram": v, "total": t, "ram": t - v, "disk": 0}}
-        lk = one(r"([0-9.]+) GiB of experts outside VRAM locked in RAM")
-        if lk and "experts" in data: data["experts"]["ram"] = int(float(lk) * 0 + data["experts"]["ram"])
-        m = re.findall(r"done: (\\d+) tokens in (\\d+) s \\(([0-9.]+) tok/s\\).*?expert cache ([0-9.]+)% hit", tail)
-        if m:
-            data["decode_tps"] = float(m[-1][2]); data["expert_hit_pct"] = float(m[-1][3])
-        pid = None
-        for p in pathlib.Path("/proc").iterdir():
-            if p.name.isdigit():
-                try:
-                    if "strata-poly" in (p / "cmdline").read_bytes().decode(errors="ignore").split("\\x00")[0] or p.name and open(p / "comm").read().strip() == "strata-poly":
-                        pid = p.name; break
-                except OSError:
-                    pass
-        if pid:
-            st = (pathlib.Path(f"/proc/{{pid}}/status")).read_text(errors="ignore")
-            for key, out in (("VmLck", "vmlck_gib"), ("VmRSS", "vmrss_gib"), ("VmSwap", "vmswap_gib")):
-                mm = re.search(rf"{{key}}:\\s+(\\d+) kB", st)
-                if mm: data[out] = round(int(mm.group(1)) / 1048576, 2)
-        OUT.write_text(json.dumps(data))
-    except Exception:
-        pass
-    time.sleep(5)
-'''
-srv_cmd = [PY, "-u", "-c", writer + "\nimport runpy, sys; sys.argv = " + repr(srv_cmd[1:]) + "; runpy.run_path(" + repr(srv_cmd[0]) + ", run_name=\"__main__\")"]
+        subprocess.Popen([PY, script], env={**os.environ, **extra})
+        print(f"[restrata] {name} запущен" + (" на :8087 (панель /)" if name == "metrics-agent" else ""), flush=True)
+    except OSError as exc:
+        print(f"[restrata] {name} не запущен ({exc})", flush=True)
+
 os.execv(PY, srv_cmd)
