@@ -232,29 +232,19 @@ if idle_unload:
 
 print(f"[restrata] Старт сервера PolyStrata на 0.0.0.0:{PORT} с моделью {model_path.name}", flush=True)
 
-# Единая панель :8087 и её писатель — В ЭТОМ ЖЕ контейнере (sidecar-контейнера нет).
-# Файлы приходят из compose-монтов (/workspace/metrics-writer.py, /opt/metrics-agent.py)
-# или запечены в образ; при отсутствии панель не стартует, сервер работает как раньше.
-for name, script, extra in (
-    ("metrics-writer", "/workspace/metrics-writer.py", {
-        "STRATA_METRICS_FILE": "/data/metrics.json",
-        "STRATA_LOG": str(cfg.get("log") if isinstance(cfg.get("log"), str) else "/data/strata.log"),
-        "STRATA_METRICS_MODEL": slug,
-        "STRATA_METRICS_CTX": str(globals().get("ctx", "") or ""),
-    }),
-    ("metrics-agent", "/opt/metrics-agent.py", {
-        "METRICS_PORT": "8087",
-        "STRATA_INTERNAL_URL": f"http://127.0.0.1:{PORT}",
-        "STRATA_METRICS_FILE": "/data/metrics.json",
-    }),
-):
-    if not pathlib.Path(script).is_file():
-        print(f"[restrata] {name}: {script} не найден — панель будет без него", flush=True)
-        continue
-    try:
-        subprocess.Popen([PY, script], env={**os.environ, **extra})
-        print(f"[restrata] {name} запущен" + (" на :8087 (панель /)" if name == "metrics-agent" else ""), flush=True)
-    except OSError as exc:
-        print(f"[restrata] {name} не запущен ({exc})", flush=True)
+# Живые данные панели (встроена в родной веб :8085): один процесс-писатель
+# рядом с сервером; файлы панели приходят из образа или монтов compose.
+writer_env = {
+    "STRATA_PANEL_JSON": "/workspace/terminal/serve/web/panel-data.js",
+    "STRATA_LOG": str(cfg.get("log") if isinstance(cfg.get("log"), str) else "/data/strata.log"),
+    "STRATA_METRICS_MODEL": slug,
+}
+if "ctx" in dir():
+    writer_env["STRATA_METRICS_CTX"] = str(ctx)
+try:
+    subprocess.Popen([PY, "/workspace/metrics-writer.py"], env={**os.environ, **writer_env})
+    print("[restrata] metrics-writer запущен (панель родного веба обновляется каждые 2 с)", flush=True)
+except OSError as exc:
+    print(f"[restrata] metrics-writer не запущен ({exc})", flush=True)
 
 os.execv(PY, srv_cmd)

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Демо-бэкенд restrata для превью веб-панели :8087 без запущенного сервера.
+"""Демо-бэкенд restrata для проверки клиентов API и панели без запущенного сервера.
 
 Форматы ответов повторяют нативные эндпоинты PolyStrata (по исходникам serve/):
   /health, /metrics (live/engine/hardware/hardware_static/requests),
-  /v1/status, /api/requests (+?id=), /api/expert-heat, /api/models.
+  /v1/status, /api/requests (+?id=), /api/expert-heat, /api/models,
+  POST /v1/images/generations, /api/models/load|unload.
 
-Запуск:
-  python3 dev/demo-restrata.py &                # :8088 (env DEMO_PORT)
-  STRATA_URL=http://127.0.0.1:8088 STRATA_DEMO=1 python3 metrics-agent.py
-Открыть http://127.0.0.1:8087 — панель с живыми демо-данными.
+Запуск:  python3 dev/demo-restrata.py          # :8088 (env DEMO_PORT)
+Превью панели «Система» (web-native/):
+  STRATA_PANEL_JSON=./web-native/panel-data.js STRATA_PANEL_PERIOD_S=2 \
+    STRATA_LOG=/dev/null python3 scripts/metrics-writer.py &   # пишет panel-data.js
+  (cd web-native && python3 -m http.server 8093)               # открыть :8093
 Состояние циклится: idle (12 c) -> reading (5 c) -> generating (остальное).
 """
 from __future__ import annotations

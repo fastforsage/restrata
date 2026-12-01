@@ -145,10 +145,8 @@ WORKDIR /workspace
 COPY --from=builder /stage/workspace/ /workspace/
 COPY --from=builder /workspace/build-poly/strata-poly /usr/local/bin/restrata
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
-# Единая панель :8087 (agent + dashboard + писатель) — в том же контейнере, без sidecar:
+# Живые данные панели родного веба (встраивается manage.sh web-patch):
 COPY scripts/metrics-writer.py /workspace/metrics-writer.py
-COPY metrics-agent.py /opt/metrics-agent.py
-COPY dashboard.html /web/dashboard.html
 
 RUN set -eux; \
     chmod 0755 /usr/local/bin/restrata /usr/local/bin/restrata-entrypoint; \

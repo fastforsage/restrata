@@ -1,0 +1,12 @@
+# Встраивание панели restrata в РОДНОЙ веб :8085.
+# Подключается manage.sh АВТОМАТИЧЕСКИ, только когда ./web-native/index.html
+# существует (его создаёт ./manage.sh web-patch / start / restart, извлекая
+# serve/web из образа и вшивая тег panel.js). Без web-native/ compose работает
+# как раньше — родная страница образа без изменений.
+#
+# Монтирование каталога (rw): metrics-writer внутри контейнера обновляет
+# web-native/panel-data.js — родной сервер раздаёт его как /web/panel-data.js.
+services:
+  restrata:
+    volumes:
+      - ./web-native:/workspace/terminal/serve/web

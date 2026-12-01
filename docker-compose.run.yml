@@ -35,7 +35,6 @@ services:
 
     ports:
       - "${STRATA_BIND_HOST:-0.0.0.0}:${STRATA_PORT:-8085}:${STRATA_PORT:-8085}"
-      - "${METRICS_BIND_HOST:-0.0.0.0}:${METRICS_PORT:-8087}:8087"   # единая панель (тот же контейнер)
 
     environment:
       # --- Обязательные переменные для патченного ROCm 10.1 (gfx906) ---
@@ -98,8 +97,6 @@ services:
       - "${DATA_DIR:-~/models/.strata/data}:/data"
       - "${CONFIGS_DIR:-~/models/.strata/configs}:/work"
       - ./scripts/metrics-writer.py:/workspace/metrics-writer.py:ro
-      - ./metrics-agent.py:/opt/metrics-agent.py:ro
-      - ./dashboard.html:/web/dashboard.html:ro
 
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${STRATA_PORT:-8085}/health >/dev/null || exit 1"]
@@ -313,18 +310,19 @@ services:
 
         print(f"[restrata] Старт сервера PolyStrata на 0.0.0.0:{PORT} с моделью {model_path.name}", flush=True)
 
-        # Единая панель :8087 и её писатель — В ЭТОМ ЖЕ контейнере; оба процесса
-        # запускаются до exec и переживают его как дети server.py:
-        for name, script, env_extra in (
-            ("metrics-writer", "/workspace/metrics-writer.py", {"STRATA_METRICS_FILE": "/data/metrics.json", "STRATA_LOG": str(cfg.get("log") or "/data/strata.log"), "STRATA_METRICS_MODEL": str(cfg.get("model_name") or slug)}),
-            ("metrics-agent", "/opt/metrics-agent.py", {"METRICS_PORT": "8087", "STRATA_INTERNAL_URL": f"http://127.0.0.1:{PORT}", "STRATA_METRICS_FILE": "/data/metrics.json"}),
-        ):
-            if not cfg_env and name == "metrics-writer":
-                env_extra["STRATA_METRICS_CTX"] = ctx
-            try:
-                subprocess.Popen([PY, script], env={**os.environ, **env_extra})
-                print(f"[restrata] {name} запущен" + (" на :8087 (панель /)" if name == "metrics-agent" else ""), flush=True)
-            except OSError as exc:
-                print(f"[restrata] {name} не запущен ({exc})", flush=True)
+        # Писатель живых данных панели (встроена в родной веб :8085) — один
+        # вспомогательный процесс в контейнере, переживает exec как ребёнок сервера.
+        writer_env = {
+            "STRATA_PANEL_JSON": "/workspace/terminal/serve/web/panel-data.js",
+            "STRATA_LOG": str(cfg.get("log") or "/data/strata.log"),
+            "STRATA_METRICS_MODEL": str(cfg.get("model_name") or slug),
+        }
+        if not cfg_env:
+            writer_env["STRATA_METRICS_CTX"] = ctx
+        try:
+            subprocess.Popen([PY, "/workspace/metrics-writer.py"], env={**os.environ, **writer_env})
+            print("[restrata] metrics-writer запущен (панель родного веба обновляется каждые 2 с)", flush=True)
+        except OSError as exc:
+            print(f"[restrata] metrics-writer не запущен ({exc}) — панель без живых данных", flush=True)
 
         os.execv(PY, srv_cmd)
