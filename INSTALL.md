@@ -659,3 +659,9 @@ STRATA_INTERNAL_URL=http://127.0.0.1:8088 STRATA_DEMO=1 python3 metrics-agent.py
 При `STRATA_DEMO=1` агент подставляет синтетические GPU/турбину/диски/экспертов вместо sysfs
 (полезно для проверки UI и скринкастов; в compose эта переменная НЕ задаётся — боевой агент
 читает только реальное железо).
+
+Статистику движка для вкладки «Система» пишет `scripts/metrics-writer.py`: его запускает
+bootstrap сервиса restrata (compose) или entrypoint.sh образа; он раз в 5 с парсит хвост
+`/data/strata.log` (эксперты/ток/с/hit) и /proc strata-poly (VmLck/VmRSS/VmSwap) и атомарно
+перезаписывает /data/metrics.json. Проверка compose-файлов (дубликаты ключей = ошибка):
+`python3 dev/check-compose.py docker-compose.run.yml`.
