@@ -227,33 +227,54 @@ cmd_btrfs_check() {
   print_btrfs_diagnostics "${MODELS_DIR}" "${DATA_DIR}"
 }
 
-cmd_perf_check() {
-  echo "=== Сводка тюнинга strata-poly на gfx906 (из лога движка /data/strata.log) ==="
-  echo "--- Загрузка и раскладка экспертов (VRAM / RAM / диск) ---"
-  docker exec restrata /bin/bash -c "grep -aE 'loaded in|routed experts in VRAM|locked in RAM|from disk|staging buffer|expert cache [0-9]' /data/strata.log 2>/dev/null | tail -n 12" 2>/dev/null || true
-  echo
-  echo "--- Геометрия модели и буферов ---"
-  docker exec restrata /bin/bash -c "grep -aE 'KV cache: [0-9]+ bytes|GDN_MMA|engine priority|nice' /data/strata.log 2>/dev/null | tail -n 6" 2>/dev/null || true
-  echo "  Ожидаемо: 'q8_0 KV cache: 544 bytes a row' = 2 KV-головы x 256 dim (геометрия Qwen3.6,"
-  echo "  совместима с STRATA_HIP_VALUE_SPLIT и STRATA_HIP_SPLIT_ATTEND)."
-  echo
-  echo "--- Переключатели, скомпилированные в этот бинар ---"
-  local found
-  found="$(docker exec restrata /bin/bash -c "strings /usr/local/bin/strata-poly 2>/dev/null | grep -E 'STRATA_HIP_VALUE_SPLIT|STRATA_HIP_SPLIT_ATTEND|STRATA_ROUTE_TAIL_SKIP|STRATA_ENGINE_NICE' | sort -u" 2>/dev/null || true)"
-  if [[ -n "${found}" ]]; then
-    echo "${found}" | sed 's/^/  [OK] /'
-  else
-    echo "  [!] Ни одного переключателя не найдено в бинар (strings пуст) — сообщите в issue."
+cmd_cuda_check() {
+  echo "=== Проверка отсутствия CUDA-остатков (движок должен быть чистым HIP/ROCm) ==="
+  if ! docker inspect -f '{{.State.Running}}' restrata 2>/dev/null | grep -q true; then
+    echo "  Контейнер restrata не запущен (./manage.sh start)."
+    return 0
   fi
+
+  echo "--- Динамические зависимости бинаря (CUDA/NVML быть НЕ должно) ---"
+  docker exec restrata ldd /usr/local/bin/restrata 2>/dev/null | sed 's/^/  /'
+
+  local cuda_libs cu_syms hip_syms loaded
+  cuda_libs="$(docker exec restrata sh -c "ldd /usr/local/bin/restrata 2>/dev/null | grep -icE 'libcuda|libnvidia|libnv'" || echo 0)"
+  if [[ "${cuda_libs}" == "0" ]]; then
+    echo "  [OK] Ни одной CUDA/NVIDIA библиотеки не слинковано — весь GPU-путь идёт через HIP/ROCm."
+  else
+    echo "  [!] Найдены CUDA-библиотеки в зависимостях! Пришлите вывод выше в issue."
+  fi
+
   echo
-  echo "--- Значения переменных в контейнере ---"
-  docker exec restrata /bin/bash -c "env | grep -aE '^STRATA_(HIP_VALUE_SPLIT|HIP_SPLIT_ATTEND|ROUTE_TAIL_SKIP|ENGINE_NICE)=' | sort" 2>/dev/null || true
+  echo "--- HIP/ROCm библиотеки, которые движок реально загрузил в память ---"
+  loaded="$(docker exec restrata sh -c 'pid=$(pgrep -x restrata | head -1); [ -n "$pid" ] || pid=$(pgrep -x strata-poly | head -1); if [ -n "$pid" ]; then awk "{print \$6}" /proc/$pid/maps 2>/dev/null | grep -aoE "lib(hip|roc)[a-z0-9_.-]*\.so[0-9.]*" | sort -u; fi' 2>/dev/null || true)"
+  if [[ -n "${loaded}" ]]; then
+    echo "${loaded}" | sed 's/^/  loaded: /'
+  else
+    echo "  (движок сейчас не считает — запустите ./manage.sh test и повторите)"
+  fi
+
   echo
-  echo "--- Скорость последних запросов (берите 2-3-й после старта: первый - прогрев) ---"
-  docker exec restrata /bin/bash -c "grep -aE 'answering:|done: .* tok/s' /data/strata.log 2>/dev/null | tail -n 8" 2>/dev/null || true
+  echo "--- Неразрешённые CUDA-символы в бинаре (должно быть 0: шим заменяет имена при компиляции) ---"
+  cu_syms="$(docker exec restrata sh -c "nm -D /usr/local/bin/restrata 2>/dev/null | grep -cE ' U (cu[A-Z]|cuda)'" || echo 0)"
+  hip_syms="$(docker exec restrata sh -c "nm -D /usr/local/bin/restrata 2>/dev/null | grep -cE ' U hip'" || echo 0)"
+  echo "  неразрешённых CUDA-символов: ${cu_syms} (ожидаемо 0)"
+  echo "  HIP-символов: ${hip_syms} (ожидаемо > 0)"
+  if [[ "${cu_syms}" == "0" ]]; then
+    echo "  [OK] 'CUDA-слой' скомпилирован в чистый HIP: hip_compat-заголовки заменяют cu*/cuda* имена"
+    echo "       ещё на этапе компиляции — в рантайме нет переходников и накладных расходов."
+  fi
+
   echo
-  echo "  A/B-методика: меняйте ОДИН переключатель в .env -> ./manage.sh restart -> один и тот же"
-  echo "  длинный промпт (2-8К токенов) -> сравнивайте 'answering: ... tok/s' 2-го и 3-го запроса."
+  echo "--- ROCm-переменные окружения (специальные для gfx906) ---"
+  docker exec restrata sh -c "env | grep -aE '^(HSA_|GPU_MAX|LD_LIBRARY)' | sort" 2>/dev/null | sed 's/^/  /'
+
+  echo
+  echo "--- VMM-флаги шима (единственное, где compat-слой меняет поведение) ---"
+  echo "  STRATA_VMM_NO_PROMPT_LEND / STRATA_VMM_EQUAL_PIECES задаются в hip_compat/cuda.h при сборке."
+  echo "  Эксперимент: переменная окружения STRATA_VMM_EQUAL_PIECES=0 может отдать VRAM выровненных"
+  echo "  кусков expert-кэша под резидентных экспертов. Если в ./manage.sh perf-check строка"
+  echo "  'N of 10496 routed experts in VRAM' вырастет — оставьте; движок упадёт — уберите."
 }
 
 cmd_btrfs_fix() {
@@ -354,6 +375,7 @@ usage() {
   test                   Отправить проверочный запрос на генерацию кода на русском и замерить ток/с
   disk-check             Проверить VmLck, Btrfs и убедиться, что за время ответа с SSD читается 0 КиБ
   perf-check              # сводка тюнинга: раскладка экспертов, staging, переключатели, скорость
+  cuda-check              # проверить отсутствие CUDA-остатков в бинаре (чистый HIP/ROCm)
   btrfs-check            Проверить флаги +C (NODATACOW), compression=none и экстенты в /home/admin/models
   btrfs-fix [Файл.gguf]  Выставить +C на папки и переписать сжатые .gguf без сжатия (cp --reflink=never)
   models                 Показать скачанные .gguf в папке моделей и текущую активную модель
@@ -374,6 +396,7 @@ case "${ACTION}" in
   test)        cmd_test ;;
   disk-check)  cmd_disk_check ;;
   perf-check)  cmd_perf_check ;;
+  cuda-check)  cmd_cuda_check ;;
   btrfs-check) cmd_btrfs_check ;;
   btrfs-fix)   cmd_btrfs_fix "${1:-}" ;;
   models)      cmd_models ;;
