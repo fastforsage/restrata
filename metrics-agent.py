@@ -3,6 +3,9 @@
 
 Собирает (без root, читая sysfs/procfs через проброс устройств и volumes):
   * VRAM/температуры/питание AMD из /sys/class/drm/card*/device (файлы mem_info_vram_*, hwmon);
+  * вентиляторы: турбина GPU (amdgpu hwmon: fan1_input/pwm1/pwm1_enable) и чипы материнской
+    платы (nct6775/it87/... — нужны загруженные на ХОСТЕ модули ядра, иначе их не видно)
+    из /sys/class/hwmon (как node_exporter — без привилегий);
   * CPU/RAM хоста из /proc/meminfo, loadavg;
   * метрики диска (как в OCCT Disk Test): IOPS, MiB/s, %util, await по /proc/diskstats;
   * VmLck/VmRSS strata-poly — запрошены через HTTP у контейнера restrata не требуется: используем
@@ -25,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("METRICS_PORT", "8087"))
 STRATA_URL = os.environ.get("STRATA_INTERNAL_URL", "http://restrata:8085")
 METRICS_FILE = os.environ.get("STRATA_METRICS_FILE", "/data/metrics.json")
+HWMON_ROOT = os.environ.get("STRATA_HWMON_ROOT", "/sys/class/hwmon")  # для тестов
 DISK_INTERVAL_S = 2.0
 
 # ---------------------------------------------------------------- diskstats
@@ -139,6 +143,73 @@ def host_cpu_ram():
     }
 
 
+# ---------------------------------------------------------------- fans (gpu + board hwmon)
+def _read_int(root: str, name: str):
+    try:
+        with open(os.path.join(root, name), encoding="utf-8") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _hwmon_entries(hf: str):
+    """fanN_input + pwmN + pwmN_enable одного hwmon-чипа, спаренные по номеру."""
+    fans = {}
+    try:
+        names = sorted(os.listdir(hf))
+    except OSError:
+        return []
+    for n in names:
+        m = re.fullmatch(r"(fan\d+)_input", n)
+        if m:
+            fans.setdefault(m.group(1), {})["rpm"] = _read_int(hf, n)
+    for n in names:
+        m = re.fullmatch(r"(pwm\d+)", n)
+        if m:
+            fan = "fan" + m.group(1)[3:]  # pwm1 <-> fan1
+            fans.setdefault(fan, {})
+            fans[fan]["pwm"] = _read_int(hf, n)
+            en = _read_int(hf, n + "_enable")
+            fans[fan]["mode"] = {0: "off", 1: "manual"}.get(en, "auto" if en is not None else None)
+    out = []
+    for label in sorted(fans):
+        d = fans[label]
+        d["fan"] = label
+        out.append(d)
+    return out
+
+
+def fan_survey():
+    """Вентиляторы хоста. GPU = hwmon с device->drm symlink (amdgpu); остальное = материнка.
+
+    Чипы платы появляются ТОЛЬКО если на хосте загружены модули ядра (nct6775, it87,
+    ipmi...): sysfs показывает тот же вид, что и хост. Без модуля RPM материнки из
+    контейнера не вытащить — это ограничение ядра, не контейнера.
+    """
+    gpu, board = [], []
+    if not os.path.isdir(HWMON_ROOT):
+        return {"gpu": gpu, "board": board}
+    for hw in sorted(os.listdir(HWMON_ROOT), key=lambda s: (len(s), s)):
+        hf = os.path.join(HWMON_ROOT, hw)
+        chip = ""
+        try:
+            with open(os.path.join(hf, "name"), encoding="utf-8") as f:
+                chip = f.read().strip()
+        except OSError:
+            pass
+        entries = _hwmon_entries(hf)
+        if not entries:
+            continue  # coretemp/k10temp — без вентиляторов
+        is_gpu = os.path.exists(os.path.join(hf, "device")) and "drm" in os.path.realpath(
+            os.path.join(hf, "device"))
+        row = {"chip": chip or hw, "hwmon": hw, "fans": entries}
+        if is_gpu:
+            gpu.append(row)
+        else:
+            board.append(row)
+    return {"gpu": gpu, "board": board}
+
+
 # ---------------------------------------------------------------- strata status + engine file
 def strata_status():
     """Читает /data/metrics.json, который restrata-контейнер обновляет (vmLck и др.)."""
@@ -175,6 +246,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ts": time.time(),
                 "uptime_s": round(time.time() - T0),
                 "gpu": gpu_cards(),
+                "fans": fan_survey(),
                 "host": host_cpu_ram(),
                 "disks": rates.step(),
                 "strata": strata_status(),

@@ -67,6 +67,8 @@
   <div class="grid cols-4" style="margin-top:14px">
     <div class="card"><h3>VRAM MI50</h3><div class="value" id="gpu-vram">—</div>
       <div class="bar"><i id="gpu-bar" style="width:0%"></i></div><div class="sub" id="gpu-sub">—</div></div>
+    <div class="card"><h3>Турбина GPU</h3><div class="value" id="gpu-fan">—</div>
+      <div class="sub" id="gpu-fan-sub">RPM · PWM · режим</div></div>
     <div class="card"><h3>Залочено в RAM (mlock)</h3><div class="value" id="host-ram-lck">—</div><div class="sub" id="host-ram-lck-sub">эксперты вне VRAM</div></div>
     <div class="card"><h3>RAM хоста</h3><div class="value" id="host-ram">—</div>
       <div class="bar"><i id="host-ram-bar" style="width:0%"></i></div><div class="sub" id="host-ram-sub">—</div></div>
@@ -84,6 +86,15 @@
       <h3>Движок и сервис</h3>
       <table><tbody id="svc-rows"></tbody></table>
       <div class="sub" style="margin-top:8px">Данные: /health + /v1/status restrata и host-метрики этого агента.</div>
+    </div>
+  </div>
+
+  <div class="grid cols-2" style="margin-top:14px">
+    <div class="card">
+      <h3>Вентиляторы платы</h3>
+      <table><thead><tr><th>Чип</th><th>Канал</th><th>RPM</th><th>PWM</th><th>Режим</th></tr></thead>
+      <tbody id="board-fan-rows"><tr class="dim"><td colspan="5">ожидаю данные…</td></tr></tbody></table>
+      <div class="sub" style="margin-top:8px">Чипы Super I/O (nct6775/it87) видны только если их модуль ядра загружен на хосте — опрос: <b>./manage.sh fan-status</b>. Управление оборотами делается на хосте (INSTALL §13.3–13.4), не в контейнере.</div>
     </div>
   </div>
 </main>
@@ -110,6 +121,18 @@ function render(m) {
     $("gpu-vram").innerHTML = `${g.vram_used_gib.toFixed(2)}<small>/ ${g.vram_total_gib.toFixed(2)} GiB</small>`;
     const pct = 100 * g.vram_used_gib / g.vram_total_gib; setBar($("gpu-bar"), pct);
     $("gpu-sub").textContent = `${j(g.temp_c)}°C` + (g.power_w ? ` · ${j(g.power_w)} W` : "") + ` · ${pct.toFixed(0)}% занято`;
+  }
+  // fans
+  const fg = ((m.fans || {}).gpu || [])[0];
+  if (fg) {
+    const f = (fg.fans || [])[0] || {};
+    const fpct = f.pwm === undefined || f.pwm === null ? null : Math.round(100 * f.pwm / 255);
+    $("gpu-fan").innerHTML = f.rpm ? `${f.rpm}<small>RPM</small>` : (fpct === null ? "—" : fpct + "<small>%</small>");
+    const modeTxt = f.mode === "manual" ? "ручной" : f.mode === "auto" ? "авто (VBIOS)" : f.mode === "off" ? "выключен" : "режим неизвестен";
+    $("gpu-fan-sub").textContent = (fpct === null ? "" : fpct + "% PWM · ") + modeTxt + ` · ${fg.chip}`;
+  } else {
+    $("gpu-fan").textContent = "—";
+    $("gpu-fan-sub").textContent = "hwmon без pwm/fan — пассивная карта или VBIOS без fan-таблицы";
   }
   // host ram
   const h = m.host || {};
@@ -149,12 +172,20 @@ function render(m) {
     const hot = d.util_pct > 80;
     return `<tr${hot ? ' style="color:var(--warn)"' : ""}><td>${d.dev}</td><td>${d.r_mibs} МиБ/с</td><td>${d.w_mibs} МиБ/с</td><td>${d.r_iops} / ${d.w_iops}</td><td>${d.util_pct}%</td></tr>`;
   }).join("") : '<tr class="dim"><td colspan="5">простой — диск не читается (цель: так и должно быть при генерации)</td></tr>';
+  // board fans
+  const bf = (m.fans || {}).board || [];
+  $("board-fan-rows").innerHTML = bf.length ? bf.map(c => (c.fans || []).map(f =>
+    `<tr><td>${c.chip}</td><td>${f.fan}</td><td>${j(f.rpm)}</td><td>${f.pwm === undefined || f.pwm === null ? "—" : Math.round(100 * f.pwm / 255) + "%"}</td><td>${f.mode === "manual" ? "ручной" : f.mode === "auto" ? "авто" : f.mode || "—"}</td></tr>`
+  ).join("")).join("") : '<tr class="dim"><td colspan="5">чипы вентиляторов не найдены — на хосте: sudo sensors-detect и подгрузка nct6775/it87 (INSTALL §13.3)</td></tr>';
   // alerts
   const al = [];
   if ((s.vmswap_gib || 0) > 0.1) al.push("Движок свопится: закройте приложения или уменьшите STRATA_CONV_CACHE_MIB.");
   const rdev = disks.find(d => d.r_mibs > 50);
   if (rdev && s.loaded) al.push(`Активное чтение диска (${rdev.dev} ${rdev.r_mibs} МиБ/с) при загруженной модели — проверьте --lock-experts и свободную RAM.`);
   if ((m.host || {}).ram_used_pct > 92) al.push("RAM хоста > 92%: риск OOM-killer для strata-poly.");
+  if (g.temp_c && g.temp_c >= 80) al.push(`GPU горячо: ${g.temp_c}°C (до троттлинга недалеко). Поднимите обороты: ./manage.sh fan-gpu 80, или поставьте кривую — INSTALL §13.2.`);
+  const gf = ((((m.fans || {}).gpu || [])[0] || {}).fans || [])[0] || {};
+  if (g.temp_c && g.temp_c >= 60 && gf.rpm === 0) al.push("Турбина GPU стоит (0 RPM) при высокой температуре — проверьте разъём вентилятора на плате карты (INSTALL §13.2).");
   $("alert").style.display = al.length ? "block" : "none";
   $("alert").innerHTML = al.map(a => "⚠ " + a).join("<br>");
   $("ts").textContent = "обновлено " + new Date().toLocaleTimeString("ru");

@@ -277,6 +277,146 @@ cmd_cuda_check() {
   echo "  'N of 10496 routed experts in VRAM' вырастет — оставьте; движок упадёт — уберите."
 }
 
+cmd_perf_check() {
+  echo "=== Сводка тюнинга strata-poly на gfx906 (из лога движка /data/strata.log) ==="
+  echo "--- Загрузка и раскладка экспертов (VRAM / RAM / диск) ---"
+  docker exec restrata /bin/bash -c "grep -aE 'loaded in|routed experts in VRAM|locked in RAM|from disk|staging buffer|expert cache [0-9]' /data/strata.log 2>/dev/null | tail -n 12" 2>/dev/null || true
+  echo
+  echo "--- Геометрия модели и буферов ---"
+  docker exec restrata /bin/bash -c "grep -aE 'KV cache: [0-9]+ bytes|GDN_MMA|engine priority|nice' /data/strata.log 2>/dev/null | tail -n 6" 2>/dev/null || true
+  echo "  Ожидаемо: 'q8_0 KV cache: 544 bytes a row' = 2 KV-головы x 256 dim (геометрия Qwen3.6,"
+  echo "  совместима с STRATA_HIP_VALUE_SPLIT и STRATA_HIP_SPLIT_ATTEND)."
+  echo
+  echo "--- Переключатели, скомпилированные в этот бинар ---"
+  local found
+  found="$(docker exec restrata /bin/bash -c "strings /usr/local/bin/strata-poly 2>/dev/null | grep -E 'STRATA_HIP_VALUE_SPLIT|STRATA_HIP_SPLIT_ATTEND|STRATA_ROUTE_TAIL_SKIP|STRATA_ENGINE_NICE' | sort -u" 2>/dev/null || true)"
+  if [[ -n "${found}" ]]; then
+    echo "${found}" | sed 's/^/  [OK] /'
+  else
+    echo "  [!] Ни одного переключателя не найдено в бинар (strings пуст) — сообщите в issue."
+  fi
+  echo
+  echo "--- Значения переменных в контейнере ---"
+  docker exec restrata /bin/bash -c "env | grep -aE '^STRATA_(HIP_VALUE_SPLIT|HIP_SPLIT_ATTEND|ROUTE_TAIL_SKIP|ENGINE_NICE)=' | sort" 2>/dev/null || true
+  echo
+  echo "--- Скорость последних запросов (берите 2-3-й после старта: первый - прогрев) ---"
+  docker exec restrata /bin/bash -c "grep -aE 'answering:|done: .* tok/s' /data/strata.log 2>/dev/null | tail -n 8" 2>/dev/null || true
+  echo
+  echo "  A/B-методика: меняйте ОДИН переключатель в .env -> ./manage.sh restart -> один и тот же"
+  echo "  длинный промпт (2-8К токенов) -> сравнивайте 'answering: ... tok/s' 2-го и 3-го запроса."
+}
+
+# ------------------------------------------------------------------ вентиляторы
+# sysfs читается из manage.sh напрямую на ХОСТЕ (скрипт и так запускается там);
+# запись pwm требует root — fan-gpu сам перезапускает себя через sudo.
+SYSFS_ROOT="${STRATA_SYSFS:-/sys}"
+
+gpu_hwmons() {
+  for card in "${SYSFS_ROOT}"/class/drm/card*; do
+    [ -d "${card}/device/hwmon" ] || continue
+    for hw in "${card}"/device/hwmon/hwmon*; do
+      [ -d "${hw}" ] && echo "${hw}"
+    done
+  done 2>/dev/null
+}
+
+hwmon_summary() {
+  local hw="$1" tag="$2" chip t pwm en rpm i
+  chip="$(cat "${hw}/name" 2>/dev/null || echo '?')"
+  echo "  [${tag}] ${chip} ($(readlink -f "${hw}" | xargs basename 2>/dev/null || echo "$hw"))"
+  t="$(cat "${hw}/temp1_input" 2>/dev/null || true)"
+  [[ -n "${t}" ]] && echo "      temp1: $((t / 1000))°C"
+  for i in 1 2 3 4 5; do
+    rpm="$(cat "${hw}/fan${i}_input" 2>/dev/null || true)"
+    pwm="$(cat "${hw}/pwm${i}" 2>/dev/null || true)"
+    en="$(cat "${hw}/pwm${i}_enable" 2>/dev/null || true)"
+    [[ -z "${rpm}" && -z "${pwm}" ]] && continue
+    local mode="?"
+    case "${en}" in 0) mode="off" ;; 1) mode="ручной" ;; 2|3|4|5) mode="авто" ;; *) mode="неизв." ;; esac
+    [[ -n "${rpm}" ]] && printf '      fan%s: %s RPM' "${i}" "${rpm}"
+    [[ -n "${pwm}" ]] && printf ' | pwm%s: %s (%d%%)' "${i}" "${pwm}" "$((pwm * 100 / 255))"
+    [[ -n "${rpm}" || -n "${pwm}" ]] && echo " | ${mode}"
+  done
+}
+
+cmd_fan_status() {
+  echo "=== Вентиляторы: GPU (amdgpu hwmon) и материнская плата (хост, ${SYSFS_ROOT}) ==="
+  local found_gpu=0
+  local hw
+  for hw in $(gpu_hwmons); do
+    found_gpu=1
+    hwmon_summary "${hw}" "GPU"
+  done
+  [[ "${found_gpu}" -eq 0 ]] && echo "  GPU: amdgpu hwmon не найден (карта не видна, драйвер не загружен?)"
+  echo
+  local bh bf have_board=0
+  for bh in "${SYSFS_ROOT}"/class/hwmon/hwmon*; do
+    [ -d "${bh}" ] || continue
+    bf="$(ls "${bh}" 2>/dev/null | grep -cE '^(fan[0-9]+_input|pwm[0-9]+)$' || true)"
+    [[ "${bf}" -eq 0 ]] && continue
+    case "$(cat "${bh}/name" 2>/dev/null)" in amdgpu) continue ;; esac
+    have_board=1
+    hwmon_summary "${bh}" "плата"
+  done
+  if [[ "${have_board}" -eq 0 ]]; then
+    echo "  Плата: чипы с fan/pwm не найдены. На хосте выполните: sudo apt install lm-sensors && sudo sensors-detect --auto"
+    echo "        и подгрузите нужный модуль (nct6775 / it87) — см. INSTALL.md §13.3."
+  fi
+  echo
+  if command -v ipmitool >/dev/null 2>&1; then
+    echo "--- IPMI/BMC (серверные платы): датчики вентиляторов ---"
+    ipmitool sensor 2>/dev/null | grep -iE 'fan|pwm' | sed 's/^/  /' || true
+  else
+    echo "--- IPMI: ipmitool не установлен (для серверных плат: sudo apt install ipmitool; INSTALL.md §13.4) ---"
+  fi
+  echo
+  echo "  Управление турбиной GPU: ./manage.sh fan-gpu 70   (0-100%, sudo не нужен — скрипт сам попросит)"
+  echo "  Вернуть авто-кривую VBIOS: ./manage.sh fan-gpu auto"
+}
+
+cmd_fan_gpu() {
+  local arg="${1:-}"
+  if [[ -z "${arg}" ]]; then
+    echo "Использование: ./manage.sh fan-gpu <0-100|auto>" >&2
+    return 1
+  fi
+  if [[ "${EUID}" -ne 0 && "${STRATA_FAN_NO_SUDO:-0}" != "1" ]]; then
+    exec sudo "$0" "$@"
+  fi
+  local hw pct v en any=0
+  for hw in $(gpu_hwmons); do
+    [[ -e "${hw}/pwm1" ]] || continue
+    any=1
+    if [[ "${arg}" == "auto" ]]; then
+      if echo 2 > "${hw}/pwm1_enable" 2>/dev/null; then
+        echo "  ${hw}: pwm1_enable=2 (авто-кривая VBIOS)"
+      else
+        echo "  ${hw}: НЕ удалось вернуть авто (${hw}/pwm1_enable запись отклонена)" >&2
+      fi
+    else
+      pct="${arg}"
+      if ! [[ "${pct}" =~ ^[0-9]+$ ]] || [[ "${pct}" -lt 0 ]] || [[ "${pct}" -gt 100 ]]; then
+        echo "Ожидался процент 0-100 или 'auto', получено: ${arg}" >&2
+        return 1
+      fi
+      v=$((pct * 255 / 100))
+      if echo 1 > "${hw}/pwm1_enable" 2>/dev/null && echo "${v}" > "${hw}/pwm1" 2>/dev/null; then
+        echo "  ${hw}: ручной режим, pwm1=${v} (~${pct}%)"
+      else
+        echo "  ${hw}: запись pwm отклонена ядром — у этого VBIOS нет fan-таблицы" >&2
+        echo "      (частый случай MI50: пассивная карта или стёртый VBIOS; см. INSTALL.md §13.2)" >&2
+      fi
+    fi
+  done
+  if [[ "${any}" -eq 0 ]]; then
+    echo "Ни один amdgpu hwmon не предоставил pwm1." >&2
+    echo "Если карта с турбиной — проверьте 'fan-status' и dmesg | grep -i amdgpu." >&2
+    echo "Если карта пассивная (без турбины) — управлять нечем: разъём fan на PCB не запаян," >&2
+    echo "любой самодельный вентилятор на нём получает 12 В напрямую (100%) — см. INSTALL.md §13.2." >&2
+    return 1
+  fi
+}
+
 cmd_btrfs_fix() {
   local target_arg="${1:-}"
   prepare_uncompressed_dir "${MODELS_DIR}"
@@ -374,8 +514,10 @@ usage() {
   logs                   Поток логов сервера и движка (Ctrl+C для выхода)
   test                   Отправить проверочный запрос на генерацию кода на русском и замерить ток/с
   disk-check             Проверить VmLck, Btrfs и убедиться, что за время ответа с SSD читается 0 КиБ
-  perf-check              # сводка тюнинга: раскладка экспертов, staging, переключатели, скорость
+  perf-check             # сводка тюнинга: раскладка экспертов, staging, переключатели, скорость
   cuda-check              # проверить отсутствие CUDA-остатков в бинаре (чистый HIP/ROCm)
+  fan-status              # обороты/температуры: турбина GPU + чипы вентиляторов платы
+  fan-gpu <0-100|auto>    # задать обороты турбины MI50 вручную / вернуть авто-кривую VBIOS
   btrfs-check            Проверить флаги +C (NODATACOW), compression=none и экстенты в /home/admin/models
   btrfs-fix [Файл.gguf]  Выставить +C на папки и переписать сжатые .gguf без сжатия (cp --reflink=never)
   models                 Показать скачанные .gguf в папке моделей и текущую активную модель
@@ -397,6 +539,8 @@ case "${ACTION}" in
   disk-check)  cmd_disk_check ;;
   perf-check)  cmd_perf_check ;;
   cuda-check)  cmd_cuda_check ;;
+  fan-status)  cmd_fan_status ;;
+  fan-gpu)     cmd_fan_gpu "$@" ;;
   btrfs-check) cmd_btrfs_check ;;
   btrfs-fix)   cmd_btrfs_fix "${1:-}" ;;
   models)      cmd_models ;;

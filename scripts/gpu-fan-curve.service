@@ -1,0 +1,16 @@
+[Unit]
+Description=Fan curve for AMD MI50 (amdgpu hwmon pwm1)
+After=multi-user.target
+Documentation=file:///opt/restrata/INSTALL.md
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/gpu-fan-curve.sh
+Restart=always
+RestartSec=5
+# Корректный останов возвращает авто-кривую VBIOS (trap в скрипте).
+KillSignal=SIGTERM
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
