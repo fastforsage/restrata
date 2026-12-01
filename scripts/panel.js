@@ -55,6 +55,7 @@
     ".rp .rp-triple .t{flex:1;background:rgba(128,128,128,.08);border-radius:8px;padding:5px 8px;text-align:center}",
     ".rp .rp-triple .v{font-size:15px;font-weight:700}",
     ".rp .rp-triple .k{font-size:9.5px;color:var(--muted,rgba(128,128,128,.8));text-transform:uppercase;letter-spacing:.05em}",
+    ".rp .rp-scale{display:flex;justify-content:space-between;font-size:9px;color:var(--muted,rgba(128,128,128,.8));margin-top:2px}",
     ".rp .rp-cores{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-top:8px}",
     ".rp .rp-cores .c{display:flex;flex-direction:column;align-items:center;gap:2px}",
     ".rp .rp-cores .c .b{width:100%;height:28px;border-radius:4px;background:rgba(16,177,129,.12);position:relative;overflow:hidden}",
@@ -102,13 +103,15 @@
   };
   ICON.fans = ICON.fan;
 
-  function sparkHTML(arr, color) {
+  function sparkHTML(arr, color, range) {
     if (!arr || arr.length < 2) return "";
-    var mx = Math.max.apply(null, arr), mn = Math.min.apply(null, arr);
+    /* range фиксирует шкалу (например [0,100] для °C): иначе min-max автоскейл
+       превращает шум ±1° целочисленного датчика в «полноростовую» волну */
+    var mx = range ? range[1] : Math.max.apply(null, arr), mn = range ? range[0] : Math.min.apply(null, arr);
     var W = 100, H = 36, pad = 2, pts = [];
     for (var i = 0; i < arr.length; i++) {
       var x = i * W / (arr.length - 1);
-      var y = H - pad - (arr[i] - mn) / (mx - mn || 1) * (H - 2 * pad);
+      var y = H - pad - (Math.min(mx, Math.max(mn, arr[i])) - mn) / (mx - mn || 1) * (H - 2 * pad);
       pts.push(x.toFixed(1) + "," + y.toFixed(1));
     }
     var line = pts.join(" ");
@@ -343,13 +346,13 @@
       + '<div class="rp-spark">' + sparkHTML(pushS("cpu", cpu.total_pct || 0), colorOf("teal")) + "</div>");
 
     /* GPU temp: edge (большое) + junction/mem плитками (как в LACT) */
-    var tj = g.temp2_c, tm = g.temp3_c;
-    var triple = '<div class="rp-triple"><div class="t"><div class="v">' + fmt(g.temp_c) + "°</div><div class=\"k\">edge</div></div>"
-      + (tj !== undefined ? '<div class="t"><div class="v">' + fmt(tj) + "°</div><div class=\"k\">junction</div></div>" : "")
-      + (tm !== undefined ? '<div class="t"><div class="v">' + fmt(tm) + "°</div><div class=\"k\">mem</div></div>" : "") + "</div>";
+    function tTile(v, k) { return '<div class="t"><div class="v">' + (v !== undefined ? fmt(v) + "°" : "—") + '</div><div class="k">' + k + "</div></div>"; }
+    var triple = '<div class="rp-triple">' + tTile(g.temp_c, "edge") + tTile(g.temp2_c, "junction") + tTile(g.temp3_c, "mem") + "</div>";
     var tEdge = g.temp_c !== undefined ? g.temp_c : (M && M.hardware && M.hardware.gpu_temp);
+    if (tEdge === undefined) tEdge = S.temp && S.temp.length ? S.temp[S.temp.length - 1] : undefined;
     set("rp-temp", '<div class="rp-big">' + fmt(tEdge) + "<small>°C</small></div>" + triple
-      + '<div class="rp-spark">' + sparkHTML(pushS("temp", tEdge || 0), colorOf("amber")) + "</div>");
+      + (tEdge !== undefined ? '<div class="rp-spark">' + sparkHTML(pushS("temp", tEdge), colorOf("amber"), [0, 100]) + "</div>"
+        + '<div class="rp-scale"><span>0°C</span><span>100°C</span></div>' : ""));
 
     /* PCIe из sysfs link (GPU-Z: 4.0 @ x16) */
     var pSpd = g.link_speed, pW = g.link_width, pGen = genOf(pSpd);
