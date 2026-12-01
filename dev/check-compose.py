@@ -40,8 +40,10 @@ def check(path: str) -> str:
     svcs = doc.get("services", {})
     problems = []
     for name, svc in svcs.items():
+        # override-файлы (docker-compose.web.yml и т.п.) дополняют базовый сервис — image там не нужен
+        override_only = "override" in path or path.endswith("web.yml")
         for required in ("image",):
-            if required not in svc:
+            if required not in svc and not override_only:
                 problems.append(f"{name}: нет {required}")
         cmd = svc.get("command")
         if isinstance(cmd, list) and cmd and isinstance(cmd[-1], str) and ".venv/bin/python" in cmd[0]:

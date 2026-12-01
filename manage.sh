@@ -7,18 +7,50 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="${REPO_ROOT}/docker-compose.run.yml"
+WEB_OVERRIDE_FILE="${REPO_ROOT}/docker-compose.web.yml"
+NATIVE_WEB_DIR="${REPO_ROOT}/web-native"
+IMAGE_NAME="fastforsage/restrata-gfx906:latest"
 ENV_FILE="${REPO_ROOT}/.env"
 
 # shellcheck source=scripts/btrfs-helper.sh
 source "${REPO_ROOT}/scripts/btrfs-helper.sh"
 
 compose_cmd() {
+  local files=(-f "${COMPOSE_FILE}")
+  # Встраивание панели в родной веб: override подключается, только когда
+  # web-native/ уже извлечён (manage.sh web-patch / start / restart делает это сам)
+  if [[ -f "${NATIVE_WEB_DIR}/index.html" && -f "${WEB_OVERRIDE_FILE}" ]]; then
+    files+=(-f "${WEB_OVERRIDE_FILE}")
+  fi
   if [[ -f "${ENV_FILE}" ]]; then
-    docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" "$@"
+    docker compose --env-file "${ENV_FILE}" "${files[@]}" "$@"
   else
-    docker compose -f "${COMPOSE_FILE}" "$@"
+    docker compose "${files[@]}" "$@"
   fi
 }
+
+# Извлечь serve/web из образа в ./web-native (если нет или образ обновился)
+# и вшить в родной index.html тег panel.js + положить panel.js/panel-data.js.
+ensure_native_web() {
+  local img
+  img="$(docker image inspect --format '{{.Id}}' "${IMAGE_NAME}" 2>/dev/null || true)"
+  if [[ -z "${img}" ]]; then
+    echo "[web-patch] образ ${IMAGE_NAME} не найден локально — встроим панель после docker pull"
+    return 0
+  fi
+  if [[ ! -f "${NATIVE_WEB_DIR}/index.html" || "${img}" != "$(cat "${NATIVE_WEB_DIR}/.image-id" 2>/dev/null)" ]]; then
+    echo "[web-patch] извлекаю serve/web из образа -> ${NATIVE_WEB_DIR#"${REPO_ROOT}"/}"
+    mkdir -p "${NATIVE_WEB_DIR}"
+    docker rm -f restrata-web-tmp >/dev/null 2>&1 || true
+    docker create --name restrata-web-tmp "${IMAGE_NAME}" >/dev/null
+    docker cp restrata-web-tmp:/workspace/terminal/serve/web/. "${NATIVE_WEB_DIR}/"
+    docker rm -f restrata-web-tmp >/dev/null
+    echo "${img}" > "${NATIVE_WEB_DIR}/.image-id"
+  fi
+  python3 "${REPO_ROOT}/scripts/patch-native-web.py" "${NATIVE_WEB_DIR}"
+}
+
+cmd_web_patch() { ensure_native_web; }
 
 PORT="$(read_env_var STRATA_PORT "${ENV_FILE}")"
 PORT="${PORT:-8085}"
@@ -518,6 +550,7 @@ usage() {
   cuda-check              # проверить отсутствие CUDA-остатков в бинаре (чистый HIP/ROCm)
   fan-status              # обороты/температуры: турбина GPU + чипы вентиляторов платы
   fan-gpu <0-100|auto>    # задать обороты турбины MI50 вручную / вернуть авто-кривую VBIOS
+  web-patch               # (пере)встроить панель «Система» в родной веб :8085 (после обновления образа)
   btrfs-check            Проверить флаги +C (NODATACOW), compression=none и экстенты в /home/admin/models
   btrfs-fix [Файл.gguf]  Выставить +C на папки и переписать сжатые .gguf без сжатия (cp --reflink=never)
   models                 Показать скачанные .gguf в папке моделей и текущую активную модель
@@ -530,9 +563,9 @@ shift || true
 
 case "${ACTION}" in
   status)      cmd_status ;;
-  start)       compose_cmd up -d --remove-orphans && cmd_status ;;
+  start)       ensure_native_web; compose_cmd up -d --remove-orphans && cmd_status ;;
   stop)        compose_cmd stop ;;
-  restart)     compose_cmd up -d --force-recreate --remove-orphans ;;
+  restart)     ensure_native_web; compose_cmd up -d --force-recreate --remove-orphans ;;
   pull)        compose_cmd pull ;;
   logs)        compose_cmd logs -f --tail=100 ;;
   test)        cmd_test ;;
@@ -540,6 +573,7 @@ case "${ACTION}" in
   perf-check)  cmd_perf_check ;;
   cuda-check)  cmd_cuda_check ;;
   fan-status)  cmd_fan_status ;;
+  web-patch)   cmd_web_patch ;;
   fan-gpu)     cmd_fan_gpu "$@" ;;
   btrfs-check) cmd_btrfs_check ;;
   btrfs-fix)   cmd_btrfs_fix "${1:-}" ;;

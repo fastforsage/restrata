@@ -495,11 +495,11 @@ git pull                                  # новые версии скрипт
 
 | Что | Контролирует | Где видно | Где управляется |
 |---|---|---|---|
-| Турбина MI50 | SMU карты (amdgpu hwmon) | дашборд :8087, `fan-status` | `./manage.sh fan-gpu`, кривая §13.2 |
-| Вентиляторы платы | Super I/O чип (nct6775/it87) или BMC | дашборд :8087, `fan-status` | **только хост**: fancontrol / IPMI §13.3–13.4 |
+| Турбина MI50 | SMU карты (amdgpu hwmon) | родной веб :8085 (блок «Система»), `fan-status` | `./manage.sh fan-gpu`, кривая §13.2 |
+| Вентиляторы платы | Super I/O чип (nct6775/it87) или BMC | родной веб :8085 (блок «Система»), `fan-status` | **только хост**: fancontrol / IPMI §13.3–13.4 |
 
 sysfs hwmon — общая для хоста и контейнера (это вид ядра, а не файловая система хоста), поэтому
-агент на :8087 видит все RPM без привилегий. Но **записывать** pwm из контейнера нельзя, а модули
+писатель в контейнере видит все RPM без привилегий (hwmon — общий вид ядра). Но **записывать** pwm из контейнера нельзя, а модули
 ядра подгружаются только на хосте — управление делается на хосте, мониторинг — в дашборде.
 
 ### 13.1 Что есть на вашей системе
@@ -574,7 +574,7 @@ sudo systemctl enable --now fancontrol
 
 В BIOS некоторых плат надо выставить режим разъёма **PWM** (4-pin) или **DC** (3-pin) — иначе
 вентилятор крутится на 100% и rpm не читается. После `modprobe` RPM появятся и в дашборде
-(:8087, «Вентиляторы платы») — агент их видит из контейнера без привилегий.
+(:8085, вкладка «О программе» → «Система») — данные видны из контейнера без привилегий.
 
 ### 13.4 Материнка серверная (BMC: Supermicro, ASRock Rack и т.п.)
 
@@ -629,54 +629,41 @@ OCCT (ocbase.com) закрыт: исходников нет. Его GitHub-ор�
 
 ---
 
-## 14. Единая веб-панель :8087 — один контейнер, один интерфейс
+## 14. Панель «Система» внутри родного веба :8085
 
-Панель — часть ОСНОВНОГО контейнера (второго контейнера нет): bootstrap запускает
-`metrics-agent.py` (:8087) и `metrics-writer.py` через `subprocess.Popen` перед
-`exec server.py`, оба процесса переживают exec как дети сервера. В compose публикуются
-оба порта: **:8085 — API для клиентов** (OpenAI/Anthropic), **:8087 — единая панель**.
+Отдельного веба/порта/контейнера НЕТ: блок «Система · restrata (MI50)» встроен в родную
+страницу PolyStrata (вкладка **«О программе»**) и раздаётся тем же сервером :8085.
+Кнопки родного веба («Выгрузить», выбор модели, темы) остаются как были.
+
+Как устроено:
 
 ```
-контейнер restrata (ОДИН)
-  bootstrap ──exec──▶ server.py :8085  (нативный веб + OpenAI/Anthropic API)
-      ├─ Popen metrics-writer.py : раз в 5 с → /data/metrics.json (статистика движка)
-      └─ Popen metrics-agent.py : :8087 — панель + метрики + прокси на 127.0.0.1:8085
+образ fastforsage/restrata-gfx906:latest
+  serve/web/  ──(manage.sh web-patch: извлечение + вшивка тега)──▶  ./web-native/  ──монт──▶ serve/web
+                                                                    + panel.js        → /web/panel.js
+  metrics-writer (в контейнере, один вспомогательный процесс) ──раз в 2 с──▶ /web/panel-data.js
+  server.py :8085 ── раздаёт и страницу, и оба файла как обычную статику
 ```
 
-Вкладки:
+- `./manage.sh start/restart` перед `compose up` сам извлекает `serve/web` из образа в
+  `./web-native/` (повторно при обновлении образа — по метке `.image-id`) и добавляет в
+  `index.html` один тег `<script src="web/panel.js">` (`scripts/patch-native-web.py`,
+  идемпотентно). Подключение — через `docker-compose.web.yml`, автоматически.
+- `scripts/metrics-writer.py` — единственный вспомогательный процесс внутри контейнера
+  (запускается bootstrap'ом, переживает exec как ребёнок server.py): раз в 2 с пишет
+  `panel-data.js` = `window.PANEL_DATA = {...}` — GPU (VRAM/°C/Вт), турбина и вентиляторы
+  платы (hwmon), диски (IOPS/МиБ-с/%util, методика OCCT Disk Test), RAM/loadavg, swap
+  движка, раскладка 10 496 экспертов, ток/с и expert cache hit из лога.
+- `scripts/panel.js` рисует карточки/таблицы/алерты в стиле родной темы. Данные забирает
+  перезагрузкой `web/panel-data.js` (родной сервер отдаёт `/web/*.js` — никаких прокси
+  и новых эндпоинтов).
 
-| Вкладка | Содержимое | Источник |
-|---|---|---|
-| **Система** | статус модели, decode-спарклайн, expert hit, раскладка 10 496 экспертов, VRAM/турбина/RAM/swap, диски (OCCT Disk Test: IOPS/MiB-s/%util), вентиляторы платы, алерты | `/api/metrics` агента |
-| **Монитор** | то же, что нативная вкладка «Монитор»: состояние модели, ток/с, GPU load/temp/power, заполнение контекста, эксперты в VRAM, последние запросы (prefill/decode/hit), кэш разговоров | `/proxy/metrics` → GET /metrics restrata |
-| **Requests** | полный API-монитор: список 100 последних запросов + детали (промпт, ответ, reasoning, тайминги load/queue/first-token) | `/proxy/requests` → /api/requests[?id=] |
-| **Эксперты** | раскладка VRAM/RAM, hit rate, тепловая карта /api/expert-heat | `/proxy/expert-heat` |
-| **Изображения** | генерация картинок — появляется, только если модель умеет (как в нативном вебе) | POST `/proxy/images` → /v1/images/generations |
-| **О программе** | модель, контекст, API, источники данных, ссылки | `/proxy/metrics` + статика |
-
-Управление моделью встроено в панель: пилюля состояния в шапке (idle/reading/generating/
-выгружена) + кнопка **«Выгрузить»**; во вкладке «О программе» — список установленных моделей
-(GET /api/models) с кнопками «Загрузить»/«Выгрузить» (POST /api/models/load|unload через прокси).
-
-Прокси агента — whitelist: GET только /health, /v1/status, /metrics, /api/requests,
-/api/expert-heat, /api/models; POST только /v1/images/generations, /api/models/load,
-/api/models/unload. Произвольные запросы через панель не проходят. У моделей-load/unload
-сервер сам требует JSON и отклоняет чужой Origin — CSRF через панель не открывается.
-
-Превью панели без сервера (демо-данные): в репо есть `dev/demo-restrata.py` — он отдаёт
-нативные форматы эндпоинтов с синтетикой, состояние циклится idle → reading → generating:
+После обновления образа (`./manage.sh pull`) панель пере-вшивается автоматически при
+следующем restart, либо вручную:
 
 ```bash
-python3 dev/demo-restrata.py &                                  # :8088
-STRATA_INTERNAL_URL=http://127.0.0.1:8088 STRATA_DEMO=1 python3 metrics-agent.py   # :8087
+./manage.sh web-patch      # извлечь serve/web из нового образа и обновить panel.js
+./manage.sh restart
 ```
 
-При `STRATA_DEMO=1` агент подставляет синтетические GPU/турбину/диски/экспертов вместо sysfs
-(полезно для проверки UI и скринкастов; в compose эта переменная НЕ задаётся — боевой агент
-читает только реальное железо).
-
-Статистику движка для вкладки «Система» пишет `scripts/metrics-writer.py`: его запускает
-bootstrap сервиса restrata (compose) или entrypoint.sh образа; он раз в 5 с парсит хвост
-`/data/strata.log` (эксперты/ток/с/hit) и /proc strata-poly (VmLck/VmRSS/VmSwap) и атомарно
-перезаписывает /data/metrics.json. Проверка compose-файлов (дубликаты ключей = ошибка):
-`python3 dev/check-compose.py docker-compose.run.yml`.
+Ручной запуск patcher'а (без docker): `python3 scripts/patch-native-web.py ./web-native`.

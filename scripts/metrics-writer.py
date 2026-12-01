@@ -1,12 +1,23 @@
 #!/usr/bin/env python3
-"""Писатель /data/metrics.json — данные вкладки «Система» дашборда :8087 о движке.
+"""Сборщик живых данных для встроенной панели родного веба (:8085).
 
-Запускается внутри контейнера restrata (docker-compose.run.yml bootstrap или
-entrypoint.sh образа) рядом с сервером: раз в 5 с читает хвост лога движка
-(эксперты в VRAM, ток/с, expert cache hit, время загрузки) и /proc процесса
-strata-poly (VmLck/VmRSS/VmSwap), затем атомарно перезаписывает JSON.
+ЕДИНСТВЕННЫЙ вспомогательный процесс в контейнере restrata (запускается bootstrap'ом,
+переживает exec как ребёнок server.py). Раз в 2 с собирает:
 
-Только чтение лога и /proc; единственная запись — сам /data/metrics.json.
+  * GPU: /sys/class/drm/card*/device — VRAM, температуры, питание (sysfs AMD);
+  * вентиляторы: amdgpu-турбина (fan1/pwm1/pwm1_enable) и чипы платы из /sys/class/hwmon;
+  * диски: /proc/diskstats -> r/w IOPS, МиБ/с, %util (методика OCCT Disk Test);
+  * хост: /proc/meminfo, loadavg;
+  * движок: хвост /data/strata.log (эксперты в VRAM, ток/с, expert cache hit,
+    время загрузки, nice) и /proc strata-poly (VmLck/VmRSS/VmSwap);
+
+и атомарно перезаписывает web/panel-data.js в служебном виде:
+
+    window.PANEL_DATA = {...};
+
+Родной сервер :8085 раздаёт serve/web/*.js как статику — вкладка «Система»
+(scripts/panel.js в родном index.html) забирает этот файл опросом <script>.
+Никаких новых портов, прокси и сервисов: один процесс, один файл.
 """
 from __future__ import annotations
 
@@ -16,11 +27,14 @@ import pathlib
 import re
 import time
 
-OUT = os.environ.get("STRATA_METRICS_FILE", "/data/metrics.json")
+DRM_ROOT = os.environ.get("STRATA_DRM_ROOT", "/sys/class/drm")      # для тестов
+HWMON_ROOT = os.environ.get("STRATA_HWMON_ROOT", "/sys/class/hwmon")  # для тестов
+PROC_ROOT = os.environ.get("STRATA_PROC_ROOT", "/proc")             # для тестов
+OUT = os.environ.get("STRATA_PANEL_JSON", "/workspace/terminal/serve/web/panel-data.js")
 LOG = os.environ.get("STRATA_LOG", "/data/strata.log")
 MODEL = os.environ.get("STRATA_METRICS_MODEL", "")
 MAXCTX = os.environ.get("STRATA_METRICS_CTX", "")
-PERIOD = float(os.environ.get("STRATA_METRICS_PERIOD_S", "5"))
+PERIOD = float(os.environ.get("STRATA_PANEL_PERIOD_S", "2"))
 
 RE_EXPERTS = re.compile(r"(\d+) of (\d+) routed experts in VRAM")
 RE_TPS = re.compile(r"done: .*?\(([0-9.]+) tok/s\)")
@@ -29,33 +43,171 @@ RE_LOADED = re.compile(r"loaded in ([0-9.]+) s")
 RE_NICE = re.compile(r"engine priority: nice \+(\d+)")
 
 
-def engine_status_path() -> pathlib.Path | None:
-    """PID процесса strata-poly по /proc/*/cmdline (движок — ребёнок сервера)."""
-    for p in pathlib.Path("/proc").iterdir():
-        if not p.name.isdigit():
+def _read_int(root: str, name: str):
+    try:
+        return int((pathlib.Path(root) / name).read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+# ------------------------------------------------------------------ GPU
+def gpu_cards() -> list:
+    cards = []
+    base = pathlib.Path(DRM_ROOT)
+    if not base.is_dir():
+        return cards
+    for name in sorted(p.name for p in base.iterdir()):
+        if not (name.startswith("card") and name[-1].isdigit()):
             continue
+        d = base / name / "device"
+        if not (d / "mem_info_vram_used").is_file():
+            continue
+        card = {
+            "card": name,
+            "vram_used_gib": round(_read_int(d, "mem_info_vram_used") / 1073741824, 2),
+            "vram_total_gib": round((_read_int(d, "mem_info_vram_total") or 0) / 1073741824, 2),
+        }
+        hw = d / "hwmon"
+        if hw.is_dir():
+            for entry in sorted(hw.iterdir()):
+                t = _read_int(entry, "temp1_input")
+                if t is not None and t >= 0:
+                    card["temp_c"] = round(t / 1000)
+                p = _read_int(entry, "power1_average")
+                if p is not None and p >= 0:
+                    card["power_w"] = round(p / 1e6, 1)
+                break
+        cards.append(card)
+    return cards
+
+
+# ------------------------------------------------------------------ вентиляторы
+def _hwmon_entries(hf: pathlib.Path) -> list:
+    fans: dict = {}
+    try:
+        names = sorted(p.name for p in hf.iterdir())
+    except OSError:
+        return []
+    for n in names:
+        m = re.fullmatch(r"(fan\d+)_input", n)
+        if m:
+            fans.setdefault(m.group(1), {})["rpm"] = _read_int(hf, n)
+    for n in names:
+        m = re.fullmatch(r"pwm(\d+)", n)
+        if m:
+            fan = "fan" + m.group(1)
+            fans.setdefault(fan, {})
+            fans[fan]["pwm"] = _read_int(hf, n)
+            en = _read_int(hf, n + "_enable")
+            fans[fan]["mode"] = {0: "off", 1: "manual"}.get(en, "auto" if en is not None else None)
+    out = []
+    for label in sorted(fans):
+        d = fans[label]
+        d["fan"] = label
+        out.append(d)
+    return out
+
+
+def fan_survey() -> dict:
+    gpu, board = [], []
+    if not pathlib.Path(HWMON_ROOT).is_dir():
+        return {"gpu": gpu, "board": board}
+    for hw in sorted(pathlib.Path(HWMON_ROOT).iterdir(), key=lambda p: (len(p.name), p.name)):
+        chip = ""
         try:
-            cmd = (p / "cmdline").read_bytes().decode(errors="replace")
+            chip = (hw / "name").read_text().strip()
         except OSError:
+            pass
+        entries = _hwmon_entries(hw)
+        if not entries:
             continue
-        if "strata-poly" in cmd:
-            return p / "status"
-    return None
+        is_gpu = "drm" in os.path.realpath(hw / "device") if (hw / "device").exists() else False
+        row = {"chip": chip or hw.name, "hwmon": hw.name, "fans": entries}
+        (gpu if is_gpu else board).append(row)
+    return {"gpu": gpu, "board": board}
 
 
-def snapshot() -> dict:
-    d: dict = {
-        "model": MODEL, "max_context": None, "loaded": False, "load_s": None,
-        "experts": None, "decode_tps": None, "expert_hit_pct": None,
-        "engine_nice": None, "vmlck_gib": None, "vmrss_gib": None, "vmswap_gib": None,
+# ------------------------------------------------------------------ хост
+def host_cpu_ram() -> dict:
+    mem = {}
+    try:
+        for line in (pathlib.Path(PROC_ROOT) / "meminfo").read_text().splitlines():
+            k, _, tail = line.partition(":")
+            mem[k.strip()] = int(tail.strip().split()[0]) * 1024
+    except (OSError, ValueError):
+        return {}
+    load = ""
+    try:
+        load = " ".join((pathlib.Path(PROC_ROOT) / "loadavg").read_text().split()[:3])
+    except OSError:
+        pass
+    total, avail = mem.get("MemTotal", 0), mem.get("MemAvailable", 0)
+    return {
+        "ram_total_gib": round(total / 1073741824, 1),
+        "ram_avail_gib": round(avail / 1073741824, 1),
+        "ram_used_pct": round(100 * (total - avail) / total, 1) if total else 0,
+        "loadavg": load,
     }
+
+
+# ------------------------------------------------------------------ диски
+def snapshot_diskstats():
+    out = {}
+    try:
+        for line in (pathlib.Path(PROC_ROOT) / "diskstats").read_text().splitlines():
+            p = line.split()
+            if len(p) < 19:
+                continue
+            name = p[2]
+            if name.startswith(("loop", "ram", "sr", "dm-", "zram")):
+                continue
+            out[name] = (int(p[3]), int(p[5]), int(p[7]), int(p[9]), int(p[12]) if len(p) > 12 else 0)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+class DiskRates:
+    def __init__(self):
+        self.prev = snapshot_diskstats()
+        self.t_prev = time.monotonic()
+
+    def step(self) -> list:
+        now, t = snapshot_diskstats(), time.monotonic()
+        dt = max(t - self.t_prev, 1e-6)
+        self.t_prev = t
+        rows = []
+        for dev, cur in now.items():
+            old = self.prev.get(dev)
+            if old is None:
+                continue
+            dr, dsr, dw, dsw, dticks = (c - o for c, o in zip(cur, old))
+            r_iops, w_iops = dr / dt, dw / dt
+            r_mibs, w_mibs = dsr * 512 / dt / 1048576, dsw * 512 / dt / 1048576
+            util = min(dticks / dt / 10.0, 100.0)
+            if r_iops < 0.01 and w_iops < 0.01 and r_mibs < 0.01 and w_mibs < 0.01:
+                continue
+            rows.append({"dev": dev, "r_iops": round(r_iops, 1), "w_iops": round(w_iops, 1),
+                         "r_mibs": round(r_mibs, 1), "w_mibs": round(w_mibs, 1), "util_pct": round(util, 1)})
+        self.prev = now
+        rows.sort(key=lambda r: (r["util_pct"], r["r_mibs"] + r["w_mibs"]), reverse=True)
+        return rows[:6]
+
+
+# ------------------------------------------------------------------ движок
+def engine_snapshot() -> dict:
+    d: dict = {"loaded": False, "load_s": None, "experts": None, "decode_tps": None,
+               "expert_hit_pct": None, "engine_nice": None,
+               "vmlck_gib": None, "vmrss_gib": None, "vmswap_gib": None}
+    if MODEL:
+        d["model"] = MODEL
     if MAXCTX.isdigit():
         d["max_context"] = int(MAXCTX)
     try:
         lines = pathlib.Path(LOG).read_text(errors="replace").splitlines()[-200:]
     except OSError:
         lines = []
-    for ln in reversed(lines):  # новые строки в конце — берём последние вхождения
+    for ln in reversed(lines):
         if d["decode_tps"] is None:
             m = RE_TPS.search(ln)
             if m:
@@ -78,29 +230,47 @@ def snapshot() -> dict:
             m = RE_NICE.search(ln)
             if m:
                 d["engine_nice"] = float(m.group(1))
-    st = engine_status_path()
-    if st:
+    proc = pathlib.Path(PROC_ROOT)
+    for p in proc.iterdir():
+        if not p.name.isdigit():
+            continue
         try:
-            for ln in st.read_text(errors="replace").splitlines():
+            if "strata-poly" not in (p / "cmdline").read_bytes().decode(errors="replace"):
+                continue
+        except OSError:
+            continue
+        try:
+            for ln in (p / "status").read_text(errors="replace").splitlines():
                 if ln.startswith("VmLck:"):
                     d["vmlck_gib"] = round(int(ln.split()[1]) / 1048576, 2)
                 elif ln.startswith("VmRSS:"):
                     d["vmrss_gib"] = round(int(ln.split()[1]) / 1048576, 2)
                 elif ln.startswith("VmSwap:"):
                     d["vmswap_gib"] = round(int(ln.split()[1]) / 1048576, 2)
-        except OSError:
+        except (OSError, ValueError):
             pass
+        break
     return d
 
 
+rates = DiskRates()
+
 if __name__ == "__main__":
-    print(f"[metrics-writer] {OUT} каждые {PERIOD:.0f} с из {LOG}", flush=True)
+    print(f"[metrics-writer] {OUT} каждые {PERIOD:.0f} с (панель родного веба :8085)", flush=True)
     while True:
         try:
-            snap = snapshot()
+            payload = {
+                "ts": int(time.time()),
+                "gpu": gpu_cards(),
+                "fans": fan_survey(),
+                "host": host_cpu_ram(),
+                "disks": rates.step(),
+                "strata": engine_snapshot(),
+            }
+            body = "window.PANEL_DATA = " + json.dumps(payload, ensure_ascii=False) + ";\n"
             tmp = OUT + ".tmp"
-            pathlib.Path(tmp).write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, OUT)  # атомарно: агент не увидит полузаписанный JSON
-        except Exception as exc:  # не умираем: лог/диск могли временно пропасть
+            pathlib.Path(tmp).write_text(body, encoding="utf-8")
+            os.replace(tmp, OUT)
+        except Exception as exc:
             print(f"[metrics-writer] {exc}", flush=True)
         time.sleep(PERIOD)
