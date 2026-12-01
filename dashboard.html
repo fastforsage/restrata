@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>restrata — системная панель</title>
+<style>
+  :root{
+    --bg:#0d1117; --surface:#161b22; --surface2:#1d2330; --line:#2d333b;
+    --ink:#e6edf3; --muted:#8b949e; --accent:#4493f8; --ok:#3fb950; --warn:#d29922; --danger:#f85149;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{height:64px;padding:0 28px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:5}
+  .brand{font-size:19px;font-weight:700;letter-spacing:-.4px}
+  .brand a{color:inherit;text-decoration:none}
+  .brand .tagline{font-size:12px;font-weight:400;color:var(--muted);margin-left:12px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:8px}
+  .dot.ok{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+  .dot.warn{background:var(--warn)}
+  .dot.err{background:var(--danger)}
+  main{max-width:1500px;margin:0 auto;padding:24px 28px}
+  .grid{display:grid;gap:14px}
+  .cols-4{grid-template-columns:repeat(4,1fr)}
+  .cols-3{grid-template-columns:repeat(3,1fr)}
+  .cols-2{grid-template-columns:repeat(2,1fr)}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-width:0}
+  .card h3{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.9px;color:var(--muted);font-weight:600}
+  .value{font-size:26px;font-weight:550;line-height:1.25;font-variant-numeric:tabular-nums}
+  .value small{font-size:13px;color:var(--muted);font-weight:400;margin-left:4px}
+  .sub{font-size:12px;color:var(--muted);margin-top:4px;min-height:15px}
+  .bar{height:7px;border-radius:4px;background:var(--surface2);margin-top:10px;overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:4px;background:var(--accent);transition:width .6s}
+  .bar i.warn{background:var(--warn)} .bar i.danger{background:var(--danger)}
+  table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;font-weight:600}
+  td{font:13px var(--mono)}
+  tr.dim td{color:var(--muted)}
+  .spark{display:flex;align-items:flex-end;gap:2px;height:42px;margin-top:8px}
+  .spark i{flex:1;background:var(--accent);opacity:.75;border-radius:2px 2px 0 0;min-height:2px}
+  .alert{margin:14px 0;padding:10px 14px;border-radius:10px;background:#f851491a;color:var(--danger);border:1px solid #f8514944;display:none}
+  footer{max-width:1500px;margin:0 auto;padding:8px 28px 24px;color:var(--muted);font-size:12px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  footer a{color:var(--accent);text-decoration:none}
+  @media(max-width:1100px){.cols-4{grid-template-columns:repeat(2,1fr)}.cols-3{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:640px){main{padding:16px}.cols-4,.cols-3,.cols-2{grid-template-columns:1fr}.brand .tagline{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><a href="/" id="restrata-link">restrata<span class="tagline">— системная панель MI50</span></a></div>
+  <div><span class="dot" id="conn-dot"></span><span id="conn-text" style="color:var(--muted)">подключение…</span></div>
+</header>
+<main>
+  <div class="alert" id="alert"></div>
+
+  <div class="grid cols-4">
+    <div class="card"><h3>Статус модели</h3><div class="value" id="st-loaded">—</div><div class="sub" id="st-model">—</div></div>
+    <div class="card"><h3>Скорость decode (окно)</h3><div class="value" id="st-tps">—<small>ток/с</small></div>
+      <div class="spark" id="tps-spark"></div><div class="sub" id="st-tps-sub">среднее за последние замеры</div></div>
+    <div class="card"><h3>Эксперт-кэш VRAM</h3><div class="value" id="st-hit">—</div><div class="sub" id="st-hit-sub">hit rate последних ответов</div></div>
+    <div class="card"><h3>Эксперты VRAM / RAM / диск</h3><div class="value" id="st-experts">—</div>
+      <div class="bar"><i id="exp-bar" style="width:0%"></i></div><div class="sub" id="st-experts-sub">заполнение 10 496 слотов</div></div>
+  </div>
+
+  <div class="grid cols-4" style="margin-top:14px">
+    <div class="card"><h3>VRAM MI50</h3><div class="value" id="gpu-vram">—</div>
+      <div class="bar"><i id="gpu-bar" style="width:0%"></i></div><div class="sub" id="gpu-sub">—</div></div>
+    <div class="card"><h3>Залочено в RAM (mlock)</h3><div class="value" id="host-ram-lck">—</div><div class="sub" id="host-ram-lck-sub">эксперты вне VRAM</div></div>
+    <div class="card"><h3>RAM хоста</h3><div class="value" id="host-ram">—</div>
+      <div class="bar"><i id="host-ram-bar" style="width:0%"></i></div><div class="sub" id="host-ram-sub">—</div></div>
+    <div class="card"><h3>Swap</h3><div class="value" id="host-swap">—</div><div class="sub" id="host-swap-sub">свопинг = просадка decode</div></div>
+  </div>
+
+  <div class="grid cols-2" style="margin-top:14px">
+    <div class="card">
+      <h3>Диски: IOPS / пропускная способность / %util (окно 2 с)</h3>
+      <table><thead><tr><th>Устройство</th><th>Чтение</th><th>Запись</th><th>IOPS (R/W)</th><th>%util</th></tr></thead>
+      <tbody id="disk-rows"><tr class="dim"><td colspan="5">ожидаю первый интервал…</td></tr></tbody></table>
+      <div class="sub" style="margin-top:8px">Чтение весов при генерации должно быть ~0. Утилизация &gt;80% с большим await — узкое место (как в OCCT Disk Test: util, IOPS, MiB/s).</div>
+    </div>
+    <div class="card">
+      <h3>Движок и сервис</h3>
+      <table><tbody id="svc-rows"></tbody></table>
+      <div class="sub" style="margin-top:8px">Данные: /health + /v1/status restrata и host-метрики этого агента.</div>
+    </div>
+  </div>
+</main>
+<footer>
+  <div>обновление раз в 2 с · агент: <a href="/api/metrics" target="_blank">/api/metrics</a> · <a id="monitor-link" href="http://127.0.0.1:8085/api-monitor" target="_blank">монитор запросов restrata ↗</a></div>
+  <div id="ts">—</div>
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+const j = v => (v === undefined || v === null) ? "—" : v;
+const sparkData = [];
+function setBar(el, pct) { el.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  el.className = pct > 92 ? "danger" : pct > 80 ? "warn" : ""; }
+async function jget(url, timeoutMs = 4000) {
+  const c = new AbortController(); const t = setTimeout(() => c.abort(), timeoutMs);
+  try { const r = await fetch(url, {cache: "no-store", signal: c.signal}); clearTimeout(t);
+        if (!r.ok) throw new Error("HTTP " + r.status); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+function render(m) {
+  // gpu
+  const g = (m.gpu || [])[0] || {};
+  if (g.vram_total_gib) {
+    $("gpu-vram").innerHTML = `${g.vram_used_gib.toFixed(2)}<small>/ ${g.vram_total_gib.toFixed(2)} GiB</small>`;
+    const pct = 100 * g.vram_used_gib / g.vram_total_gib; setBar($("gpu-bar"), pct);
+    $("gpu-sub").textContent = `${j(g.temp_c)}°C` + (g.power_w ? ` · ${j(g.power_w)} W` : "") + ` · ${pct.toFixed(0)}% занято`;
+  }
+  // host ram
+  const h = m.host || {};
+  $("host-ram").innerHTML = `${j(h.ram_avail_gib)}<small>GiB свободно</small>`;
+  setBar($("host-ram-bar"), j(h.ram_used_pct));
+  $("host-ram-sub").textContent = `всего ${j(h.ram_total_gib)} GiB · load ${j(h.loadavg)}`;
+  // strata sidecar metrics (писатель в restrata)
+  const s = m.strata || {};
+  $("st-loaded").textContent = s.loaded === undefined ? "—" : (s.loaded ? "загружена" : "не загружена");
+  $("st-model").textContent = s.model || "—";
+  const e = s.experts || {};
+  $("st-experts").innerHTML = j(e.vram) + `<small>/ ${j(e.ram)} / ${j(e.disk)}</small>`;
+  if (e.vram && e.total) setBar($("exp-bar"), 100 * e.vram / e.total);
+  $("st-experts-sub").textContent = `в VRAM / в RAM (mlock) / на диске · всего ${j(e.total)}`;
+  $("host-ram-lck").innerHTML = s.vmlck_gib === undefined ? "—" : `${j(s.vmlck_gib)}<small>GiB</small>`;
+  $("host-ram-lck-sub").textContent = s.vmrss_gib ? `VmRSS ${s.vmrss_gib} GiB · VmSwap ${j(s.vmswap_gib)} GiB` : "—";
+  const tps = s.decode_tps;
+  if (tps) {
+    sparkData.push(tps); if (sparkData.length > 40) sparkData.shift();
+    $("st-tps").innerHTML = `${tps.toFixed(1)}<small>ток/с</small>`;
+    const mx = Math.max(...sparkData, 1);
+    $("tps-spark").innerHTML = sparkData.map(v => `<i style="height:${Math.max(4, 100*v/mx)}%"></i>`).join("");
+    $("st-tps-sub").textContent = `пик ${Math.max(...sparkData).toFixed(1)} · мин ${Math.min(...sparkData).toFixed(1)} · n=${sparkData.length}`;
+  }
+  $("st-hit").textContent = s.expert_hit_pct ? s.expert_hit_pct.toFixed(1) + "%" : "—";
+  $("st-hit-sub").textContent = s.expert_hit_note || "из лога движка";
+  $("svc-rows").innerHTML = [
+    ["Загрузка модели", s.load_s ? s.load_s.toFixed(1) + " с" : "—"],
+    ["Контекст", s.max_context ? Number(s.max_context).toLocaleString("ru") + " ток." : "—"],
+    ["APU/iGPU nice", s.engine_nice === undefined ? "—" : (s.engine_nice ? "nice +" + s.engine_nice : "выключен")],
+    ["Uptime агента", Math.floor((m.uptime_s || 0) / 60) + " мин"],
+    ["Load average", j(h.loadavg)],
+  ].map(r => `<tr><td>${r[0]}</td><td>${j(r[1])}</td></tr>`).join("");
+  // disks
+  const disks = m.disks || [];
+  $("disk-rows").innerHTML = disks.length ? disks.map(d => {
+    const hot = d.util_pct > 80;
+    return `<tr${hot ? ' style="color:var(--warn)"' : ""}><td>${d.dev}</td><td>${d.r_mibs} МиБ/с</td><td>${d.w_mibs} МиБ/с</td><td>${d.r_iops} / ${d.w_iops}</td><td>${d.util_pct}%</td></tr>`;
+  }).join("") : '<tr class="dim"><td colspan="5">простой — диск не читается (цель: так и должно быть при генерации)</td></tr>';
+  // alerts
+  const al = [];
+  if ((s.vmswap_gib || 0) > 0.1) al.push("Движок свопится: закройте приложения или уменьшите STRATA_CONV_CACHE_MIB.");
+  const rdev = disks.find(d => d.r_mibs > 50);
+  if (rdev && s.loaded) al.push(`Активное чтение диска (${rdev.dev} ${rdev.r_mibs} МиБ/с) при загруженной модели — проверьте --lock-experts и свободную RAM.`);
+  if ((m.host || {}).ram_used_pct > 92) al.push("RAM хоста > 92%: риск OOM-killer для strata-poly.");
+  $("alert").style.display = al.length ? "block" : "none";
+  $("alert").innerHTML = al.map(a => "⚠ " + a).join("<br>");
+  $("ts").textContent = "обновлено " + new Date().toLocaleTimeString("ru");
+  $("conn-dot").className = "dot ok"; $("conn-text").textContent = "в сети";
+}
+async function tick() {
+  try {
+    const m = await jget("/api/metrics");
+    render(m);
+  } catch (e) {
+    $("conn-dot").className = "dot err"; $("conn-text").textContent = "агент недоступен: " + e.message;
+  }
+}
+// ссылку на монитор строим от текущего origin хоста (порт 8085 рядом с 8087)
+try {
+  const u = new URL(location.href); u.port = "8085"; u.pathname = "/api-monitor";
+  $("monitor-link").href = u.href; $("restrata-link").href = u.origin;
+} catch (e) {}
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>
