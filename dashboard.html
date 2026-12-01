@@ -68,6 +68,11 @@
     <div class="card"><h3>VRAM MI50</h3><div class="value" id="gpu-vram">—</div>
       <div class="bar"><i id="gpu-bar" style="width:0%"></i></div><div class="sub" id="gpu-sub">—</div></div>
     <div class="card"><h3>Турбина GPU</h3><div class="value" id="gpu-fan">—</div>
+      <div class="spark" id="fan-temp-spark"></div>
+      <div class="sub" id="fan-temp-sub">температура, окно —</div>
+      <div class="spark" id="fan-rpm-spark"></div>
+      <div class="sub" id="fan-rpm-sub">обороты, окно —</div>
+      <div class="sub" style="margin-top:6px"><a id="fan-csv" href="#">скачать отчёт CSV</a> (журнал с открытия страницы)</div>
       <div class="sub" id="gpu-fan-sub">RPM · PWM · режим</div></div>
     <div class="card"><h3>Залочено в RAM (mlock)</h3><div class="value" id="host-ram-lck">—</div><div class="sub" id="host-ram-lck-sub">эксперты вне VRAM</div></div>
     <div class="card"><h3>RAM хоста</h3><div class="value" id="host-ram">—</div>
@@ -106,6 +111,7 @@
 const $ = id => document.getElementById(id);
 const j = v => (v === undefined || v === null) ? "—" : v;
 const sparkData = [];
+const fanLog = [];   // журнал турбины с открытия страницы: {t, temp, rpm, pwm} — источник CSV-отчёта
 function setBar(el, pct) { el.style.width = Math.max(0, Math.min(100, pct)) + "%";
   el.className = pct > 92 ? "danger" : pct > 80 ? "warn" : ""; }
 async function jget(url, timeoutMs = 4000) {
@@ -130,6 +136,23 @@ function render(m) {
     $("gpu-fan").innerHTML = f.rpm ? `${f.rpm}<small>RPM</small>` : (fpct === null ? "—" : fpct + "<small>%</small>");
     const modeTxt = f.mode === "manual" ? "ручной" : f.mode === "auto" ? "авто (VBIOS)" : f.mode === "off" ? "выключен" : "режим неизвестен";
     $("gpu-fan-sub").textContent = (fpct === null ? "" : fpct + "% PWM · ") + modeTxt + ` · ${fg.chip}`;
+    // OCCT-стиль: графики температуры/оборотов во время нагрузки + журнал для отчёта
+    fanLog.push({ t: Date.now(), temp: g.temp_c ?? null, rpm: f.rpm ?? null, pwm: f.pwm ?? null });
+    if (fanLog.length > 600) fanLog.shift();           // ~20 мин при опросе 2 с
+    const temps = fanLog.map(x => x.temp).filter(v => v !== null);
+    const rpms = fanLog.map(x => x.rpm).filter(v => v !== null);
+    if (temps.length) {
+      const tmax = Math.max(...temps, 90);
+      $("fan-temp-spark").innerHTML = temps.map(v =>
+        `<i style="height:${Math.max(4, 100 * v / tmax)}%;${v >= 84 ? "background:#e5534b;opacity:1" : v >= 75 ? "background:#d29922" : ""}"></i>`).join("");
+      $("fan-temp-sub").textContent = `температура: мин ${Math.min(...temps)}°C · макс ${Math.max(...temps)}°C (красный ≥84)`;
+    }
+    if (rpms.length) {
+      const rmax = Math.max(...rpms, 1);
+      $("fan-rpm-spark").innerHTML = rpms.map(v =>
+        `<i style="height:${Math.max(4, 100 * v / rmax)}%"></i>`).join("");
+      $("fan-rpm-sub").textContent = `обороты: мин ${Math.min(...rpms)} · макс ${Math.max(...rpms)} RPM`;
+    }
   } else {
     $("gpu-fan").textContent = "—";
     $("gpu-fan-sub").textContent = "hwmon без pwm/fan — пассивная карта или VBIOS без fan-таблицы";
@@ -183,7 +206,8 @@ function render(m) {
   const rdev = disks.find(d => d.r_mibs > 50);
   if (rdev && s.loaded) al.push(`Активное чтение диска (${rdev.dev} ${rdev.r_mibs} МиБ/с) при загруженной модели — проверьте --lock-experts и свободную RAM.`);
   if ((m.host || {}).ram_used_pct > 92) al.push("RAM хоста > 92%: риск OOM-killer для strata-poly.");
-  if (g.temp_c && g.temp_c >= 80) al.push(`GPU горячо: ${g.temp_c}°C (до троттлинга недалеко). Поднимите обороты: ./manage.sh fan-gpu 80, или поставьте кривую — INSTALL §13.2.`);
+  if (g.temp_c && g.temp_c >= 84) al.push(`GPU ${g.temp_c}°C — критический диапазон (порог в стиле OCCT). Остановите нагрузку; после остывания проверьте кривую: ./manage.sh fan-gpu 80 или INSTALL §13.2.`);
+  else if (g.temp_c && g.temp_c >= 80) al.push(`GPU горячо: ${g.temp_c}°C (до троттлинга недалеко). Поднимите обороты: ./manage.sh fan-gpu 80, или поставьте кривую — INSTALL §13.2.`);
   const gf = ((((m.fans || {}).gpu || [])[0] || {}).fans || [])[0] || {};
   if (g.temp_c && g.temp_c >= 60 && gf.rpm === 0) al.push("Турбина GPU стоит (0 RPM) при высокой температуре — проверьте разъём вентилятора на плате карты (INSTALL §13.2).");
   $("alert").style.display = al.length ? "block" : "none";
@@ -204,6 +228,19 @@ try {
   const u = new URL(location.href); u.port = "8085"; u.pathname = "/api-monitor";
   $("monitor-link").href = u.href; $("restrata-link").href = u.origin;
 } catch (e) {}
+// экспорт журнала турбины в CSV (аналог тестового отчёта OCCT)
+$("fan-csv").onclick = () => {
+  const rows = ["time;temp_c;fan_rpm;pwm_raw;pwm_pct"];
+  for (const x of fanLog) rows.push([
+    new Date(x.t).toLocaleTimeString("ru"), x.temp ?? "", x.rpm ?? "", x.pwm ?? "",
+    x.pwm === null || x.pwm === undefined ? "" : Math.round(100 * x.pwm / 255),
+  ].join(";"));
+  const blob = new Blob(["\ufeff" + rows.join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "restrata-fans-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".csv";
+  a.click(); URL.revokeObjectURL(a.href);
+};
 tick(); setInterval(tick, 2000);
 </script>
 </body>
