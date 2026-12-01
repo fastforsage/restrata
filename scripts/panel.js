@@ -227,7 +227,8 @@
       + '<div class="rp-track"><i id="rp-state-bar"></i></div>'
       + '<div style="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">'
       + '<button class="rp-mode" id="rp-compact" style="cursor:pointer">Компактно: вкл</button>'
-      + '<span class="rp-sub" id="rp-comp-note"></span></div></div>'
+      + '<span class="rp-sub" id="rp-comp-note"></span>'
+      + '<span class="rp-sub" id="rp-mstate" style="color:#d29922;display:none"></span></div></div>'
       + '<div class="rp-grid">'
       + sect("Движок")
       + cardW("speed", "", '<h3>Скорость</h3><div id="rp-speed" style="display:flex;justify-content:space-between"><div><div class="rp-big">—</div><div class="rp-sub">Decode</div></div><div style="text-align:right"><div class="rp-big">—</div><div class="rp-sub">Prefill</div></div></div>')
@@ -472,14 +473,37 @@
     }).join("") : '<div class="rp-alert ok">✓ Всё в норме — температуры и обороты в пределах, диски спокойны.</div>');
   }
 
-  function render() { renderMetrics(M); renderPanel(D); }
+  function render() {
+    try { renderMetrics(M); } catch (e) { console.error("restrata: renderMetrics:", e); mstate("ошибка рендера live-метрик: " + ((e && e.message) || e)); }
+    try { renderPanel(D); } catch (e2) { console.error("restrata: renderPanel:", e2); }
+  }
 
+  /* API-ключ — то же хранилище, что у родного веба (Настройки → ключ);
+     перечитываем перед каждым опросом: сохранили в Настройках — панель подхватит без перезагрузки */
+  function apiKeyOf() {
+    try { var k = sessionStorage.getItem("strata.monitor.key"); if (k) return k; } catch (e) {}
+    try { return JSON.parse(localStorage.getItem("strata.apikey") || '""') || ""; } catch (e) { return ""; }
+  }
+  function mstate(msg) {
+    var t = el("rp-mstate");
+    if (t) { t.innerHTML = msg || ""; t.style.display = msg ? "" : "none"; }
+  }
+  var mPolling = false;
   function pollMetrics() {
-    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 4000);
-    fetch("metrics", { cache: "no-store", signal: ctl.signal })
+    if (mPolling) return;                      // сервер медленный — не копим запросы
+    mPolling = true;
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 8000);
+    var hdrs = {}, k = apiKeyOf();
+    if (k) hdrs["Authorization"] = "Bearer " + k;
+    fetch("metrics", { cache: "no-store", signal: ctl.signal, headers: hdrs })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function (x) { clearTimeout(t); M = x; render(); })
-      .catch(function () { clearTimeout(t); });
+      .then(function (x) { clearTimeout(t); mPolling = false; M = x; mstate(""); render(); })
+      .catch(function (e) {
+        clearTimeout(t); mPolling = false;
+        var m = (e && e.name === "AbortError") ? "сервер не ответил за 8 с (нагрузка?)" : ((e && e.message) || String(e));
+        mstate("live-метрики недоступны: " + m + (String(m).indexOf("401") >= 0
+          ? ' — сервер запущен с API-ключом: сохраните его во вкладке «Настройки», панель подхватит без перезагрузки' : ""));
+      });
   }
   function pollPanel() {
     var sc = document.createElement("script");
