@@ -78,7 +78,7 @@ RUN set -eux; \
       -DCMAKE_HIP_ARCHITECTURES="gfx906" \
       -DCMAKE_C_FLAGS="-w" \
       -DCMAKE_CXX_FLAGS="-w" \
-      -DCMAKE_HIP_FLAGS="${BITCODE_FLAG} -w" \
+      -DCMAKE_HIP_FLAGS="${BITCODE_FLAG} -mllvm -amdgpu-sched-strategy=max-ilp -w" \
       -DSTRATA_PORTABLE=ON \
       -DSTRATA_HIP_GFX906=ON \
       -DSTRATA_ENABLE_HIP=OFF \

@@ -384,6 +384,45 @@ echo 'STRATA_HIP_SPLIT_ATTEND=1' >> .env && ./manage.sh restart                 
 
 **Альтернатива пересборке уже сегодня**: держать оба контейнера (§10) и промпт-тяжёлые задачи (первичное чтение больших файлов агентом) гнать через A/B-движок на порту 8086 — его prefill-стек с таблицами уже собран и измерен.
 
+### 9.8. Экосистема mixa3607: разгон HBM2, лимитов и дешёвая пересборка с `max-ilp`
+
+Форк/экосистема [mixa3607/ML-gfx906](https://github.com/mixa3607/ML-gfx906) (мы строимся на их ROCm 10.1) — ещё три реальных рычага, без единой строки патчей в движке:
+
+**1) Разгон HBM2-контроллера (`amdmemtweak`) — главный бесплатный резерв decode.**
+Официальные примеры профилей в репо: сток `Uclk=1000 МГц, ref=3900`, memory-OC профиль — **`Uclk=1180 МГц` (+18% полосы HBM2), rcdrd 16→13, rc 45→44, rp 16→15, rfc 340, rfcpb 100, ref 4500**. У вас 95% чтений экспертов идёт из HBM2 (эксперт-кэш) + KV + attention — всё это memory-bound, ускорение памяти бьёт прямо в ток/с. Сообщество отмечало до 15–20% на Vega-классе.
+
+```bash
+# ставим пакеты из APT-репо gfx906 (Ubuntu 24.04):
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://s3.arkprojects.space/apt-gfx906/ubuntu/gpg -o /etc/apt/keyrings/apt-gfx906.asc
+sudo chmod a+r /etc/apt/keyrings/apt-gfx906.asc
+echo "Types: deb
+URIs: https://s3.arkprojects.space/apt-gfx906/ubuntu
+Suites: $(. /etc/os-release && echo $VERSION_CODENAME)
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/apt-gfx906.asc" | sudo tee /etc/apt/sources.list.d/gfx906.sources
+sudo apt-get update && sudo apt-get install -y amd-memory-tweak amd-tuning rocm-bandwidth-test
+
+# смотрим сток и применяем OC-профиль mixa (VBIOS 113-D1631700-111):
+amdmemtweak --current
+sudo amdmemtweak --rcdrd 13 --rc 44 --rp 15 --rfcpb 100 --rfc 340 --ref 4500
+# замер полосы до/после: rocm-bandwidth-test   (нестабильность = чёрные экраны/артефакты, откат ребутом)
+```
+Тайминги и Uclk живут до перезагрузки — для постоянного применения есть `amd-tuning` (YAML-профили UPP+таймингов, примеры в `/usr/share/amd-tuning/examples/`).
+
+**2) Лимит питания и частоты (UPP через `amd-tuning`).**
+Сток MI50 = **225 Вт, SCLK до 1725 МГц** (в сток-профиле mixa: `SmallPowerLimit1/2=225, BoostPowerLimit=225, FreqTableGfx/8=1725, TdcLimitGfx=330`). Проверьте, что ваша карта (часто майнинговая, с урезанным VBIOS) не зажата на 150–180 Вт и 1400 МГц: `sudo rocm-smi --showpower --showclocks` **под нагрузкой** (стартуйте замер и смотрите второй консолью). Если зажата — `sudo rocm-smi --setpoweroverdrive 225 --device 1` или профиль `amd-tuning`. Prefill (GEMM-bound) реагирует на это почти линейно.
+
+**3) Пересборка restrata с `max-ilp` — дешёвый вариант «варианта 4».**
+Официальная сборка Strata у mixa добавляет LLVM-флаг планировщика: `STRATA_CMAKE_HIP_FLAGS="-mllvm -amdgpu-sched-strategy=max-ilp"`. GCN5 (Vega 20) исполняет скалярные и векторные инструкции в разных очередях — планировщик с максимальным ILP лучше заполняет обе очереди в dp4a/MMQ-ядрах poly. Я добавил этот флаг в `Dockerfile` restrata: следующий образ CI (`fastforsage/restrata-gfx906`) будет собран с ним; сравните prefill/decode старого и нового образа на том же тесте. Это заменяет дорогой rocBLAS-план §9.7 как «шаг 1»: ноль риска по точности (только порядок планирования инструкций, не FP).
+
+**4) Третьи точки A/B (если хочется выжать всё):**
+- **llama.cpp-gfx906** от mixa (образы `llama.cpp-gfx906:<ver>-rocm-10.1`, есть `-mxxm` вариант) — llama.cpp умеет `--n-gpu-layers` + вынос MoE на CPU (`--cpu-moe`); на 16 ГБ + 32 ГБ RAM может дать другой профиль decode. Тот же Ornith GGUF, `llama-bench` для чистых цифр.
+- **vega20-metrics-exporter** (Prometheus) — следить за clock/power/throttle под нагрузкой во время A/B, чтобы числа были честные.
+
+Чего **не** делать: Hy4-Flash (mixa собирает его для gfx906) — это другое семейство (Qwen3.8-Flash-Next, ~10 ток/с decode на 2×MI50), к нашему qwen35moe отношения не имеет.
+
 ---
 
 ## 10. A/B-тест: основной движок Strata (образ xxdoman/strata-mi50)
