@@ -132,17 +132,23 @@
     }).join("");
   }
 
+  var missCount = 0;
   function poll() {
     var sc = document.createElement("script");
     sc.src = "web/panel-data.js?t=" + Date.now();
     sc.onload = function () {
       sc.parentNode.removeChild(sc);
-      if (window.PANEL_DATA && window.PANEL_DATA.ts !== (data && data.ts)) {
-        data = window.PANEL_DATA;
-        render(data);
+      if (window.PANEL_DATA) {
+        missCount = 0;
+        if (window.PANEL_DATA.ts !== (data && data.ts)) { data = window.PANEL_DATA; render(data); }
+      } else if (++missCount === 3) {
+        setSub("rp-fan-sub", "данных нет: /web/panel-data.js пуст — writer не запущен?");
       }
     };
-    sc.onerror = function () { sc.parentNode.removeChild(sc); };
+    sc.onerror = function () {
+      sc.parentNode.removeChild(sc);
+      if (++missCount === 3) setSub("rp-fan-sub", "данных нет: /web/panel-data.js не отдается сервером");
+    };
     document.body.appendChild(sc);
   }
 
