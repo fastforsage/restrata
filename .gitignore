@@ -1,22 +1,2 @@
-# Build artifacts
-build-poly/
-build/
-strata-poly
-*.o
-*.so
-
-# Local clones
-PolyStrata/
-
-# Weights / model data (never commit)
-gguf/
-data/
-models/
-*.gguf
-
-# Local environment overrides (may contain API tokens)
-.env
-
-# OS / editor
-.DS_Store
-*.swp
+__pycache__/
+*.pyc
