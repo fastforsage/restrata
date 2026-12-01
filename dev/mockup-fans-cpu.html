@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Макет: турбина по PWM % + CPU по ядрам (LACT-стиль)</title>
+<style>
+  :root{
+    --bg:#f5f5f6; --card:#ffffff; --line:rgba(15,23,42,.09); --text:#111827; --muted:#6b7280;
+    --green:#10b981; --teal:#14b8a6; --amber:#f59e0b; --blue:#3b82f6; --red:#ef4444; --violet:#8b5cf6;
+    --shadow:0 1px 2px rgba(16,24,40,.05); --pale-green:#10b9811a; --pale-amber:#f59e0b1a; --pale-blue:#3b82f61a; --pale-violet:#8b5cf61a;
+  }
+  [data-theme="dark"]{
+    --bg:#0d1117; --card:#161b22; --line:rgba(240,246,252,.12); --text:#e6edf3; --muted:#8b949e;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;transition:background .25s,color .25s}
+  header{display:flex;align-items:center;gap:16px;padding:14px 28px}
+  .brand{font-weight:800;font-size:19px;letter-spacing:-.02em}
+  .tabs{display:flex;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px}
+  .tabs button{border:0;background:transparent;color:var(--muted);padding:7px 16px;border-radius:9px;font:600 13px system-ui;cursor:pointer}
+  .tabs button.on{background:var(--bg);color:var(--text);box-shadow:var(--shadow)}
+  .hright{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .pill{display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border:1px solid var(--line);border-radius:999px;background:var(--card);font-size:13px;color:var(--muted)}
+  .pill .dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+  .hbtn{padding:7px 15px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);font:600 13px system-ui;cursor:pointer}
+  .hbtn.ghost{border:0;background:transparent;font-size:16px}
+  main{max-width:1240px;margin:0 auto;padding:6px 28px 48px}
+  .note{background:var(--card);border:1px dashed var(--line);border-radius:14px;padding:12px 18px;margin:14px 0;font-size:13px;color:var(--muted)}
+  .note b{color:var(--text)}
+  .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:16px 18px;display:flex;flex-direction:column}
+  .card .ttl{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);margin-bottom:10px}
+  .card .ttl svg{width:14px;height:14px;stroke:var(--muted);fill:none;stroke-width:1.6;stroke-linecap:round;flex:none}
+  .card .big{font-size:30px;font-weight:700;letter-spacing:-.02em;line-height:1.05}
+  .card .big small{font-size:14px;font-weight:500;color:var(--muted);margin-left:5px}
+  .card .big.mid{font-size:22px}
+  .card .sub{font-size:12px;color:var(--muted);margin-top:7px}
+  .card .spark{margin-top:auto;padding-top:12px}
+  .card .spark svg{width:100%;height:36px;display:block}
+  .card .lvl{margin-top:12px;height:30px;border-radius:8px;background:var(--pale-green);position:relative;overflow:hidden}
+  .card .lvl i{position:absolute;left:0;top:0;bottom:0;background:var(--green);opacity:.85;border-radius:8px;transition:width .5s}
+  .card .lvl.amber{background:var(--pale-amber)}.card .lvl.amber i{background:var(--amber)}
+  .card .lvl.blue{background:var(--pale-blue)}.card .lvl.blue i{background:var(--blue)}
+  .card .lvl.violet{background:var(--pale-violet)}.card .lvl.violet i{background:var(--violet)}
+  .card.w3{grid-column:span 3}.card.w2{grid-column:span 2}.card.w4{grid-column:span 4}.card.w6{grid-column:span 6}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:4px 8px 8px}
+  td{padding:7px 8px;border-top:1px solid var(--line)}
+  th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
+  tr.hot td{color:var(--amber)}
+  .mode{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line);color:var(--muted)}
+  .mode.manual{color:var(--blue);border-color:var(--blue)}
+  .alert{padding:10px 14px;border-radius:12px;font-size:13px;margin-bottom:8px}
+  .alert.warn{background:var(--pale-amber);color:var(--amber)}
+  .alert.bad{background:#ef44441a;color:var(--red)}
+  .alert.ok{background:var(--pale-green);color:var(--green)}
+  .foot{margin-top:16px;font-size:12px;color:var(--muted)}
+  /* --- новое: турбина --- */
+  .fanrow{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .fanrow .pct{font-size:30px;font-weight:700;letter-spacing:-.02em}
+  .fanrow .pct small{font-size:14px;font-weight:500;color:var(--muted);margin-left:3px}
+  .fanrow .rpm{font-size:13px;color:var(--muted)}
+  .fanrow .rpm.dead{text-decoration:none;border-bottom:1px dotted var(--muted)}
+  /* кривая оборотов: t°C -> %, точка = сейчас */
+  .curve{margin-top:10px}
+  .curve svg{width:100%;height:64px;display:block}
+  /* --- новое: CPU по ядрам --- */
+  .cores{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-top:10px}
+  .cores .c{display:flex;flex-direction:column;align-items:center;gap:2px}
+  .cores .c .b{width:100%;height:34px;border-radius:4px;background:var(--pale-green);position:relative;overflow:hidden}
+  .cores .c .b i{position:absolute;left:0;right:0;bottom:0;background:var(--green);border-radius:4px;transition:height .4s}
+  .cores .c.hot .b{background:var(--pale-amber)}.cores .c.hot .b i{background:var(--amber)}
+  .cores .c .n{font-size:9px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .cores .c .l{font-size:9px;color:var(--muted);opacity:.7}
+  .triple{display:flex;gap:10px;margin-top:8px}
+  .triple .t{flex:1;background:var(--bg);border-radius:8px;padding:6px 9px;text-align:center}
+  .triple .t .v{font-size:15px;font-weight:700}
+  .triple .t .k{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+  @media(max-width:1100px){.grid{grid-template-columns:repeat(2,1fr)}.card.w2,.card.w3,.card.w4,.card.w6{grid-column:span 2}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">PolyStrata</div>
+  <nav class="tabs"><button class="on">Монитор</button><button>Requests</button><button>О программе</button></nav>
+  <div class="hright">
+    <span class="pill"><span class="dot"></span>Ожидание</span>
+    <button class="hbtn">Выгрузить</button>
+    <button class="hbtn ghost" id="theme" title="Светлая/тёмная">☾</button>
+  </div>
+</header>
+<main>
+  <div class="note"><b>Что меняется по вашему фидбеку:</b> ① Турбина показывает <b>процент вентилятора</b> (PWM — то, что крутится и видно в LACT), RPM вторично — ваш тахометр читает 0 (это видно и в LACT: «0 RPM (9%)»); добавлена <b>кривая оборотов</b> с текущей точкой (как в LACT, но read-only). ② CPU — <b>нагрузка по ядрам</b> (16 потоков, как в HWiNFO). ③ amdgpu-hwmon больше не путается с «платой» — из-за этого турбина была «—». ④ GPU temp — тройка edge/junction/mem (LACT), Power остаётся с лимитом 190 Вт. ⑤ PCIe берётся из sysfs link (Gen4 x16, как в GPU-Z).</div>
+
+  <div class="grid">
+    <!-- ряд 1 -->
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/></svg>Скорость</div>
+      <div style="display:flex;gap:12px"><div style="flex:1"><div class="big">—</div><div class="sub">Decode</div></div>
+      <div style="flex:1;text-align:right"><div class="big">—</div><div class="sub">Prefill</div></div></div>
+      <div class="spark" id="s-dec"></div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>GPU load</div>
+      <div class="big"><span id="v-gpu">3</span><small>%</small></div><div class="sub">AMD Radeon (Pro VII)</div>
+      <div class="spark" id="s-gpu"></div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><rect x="5" y="6" width="14" height="13" rx="2"/><path d="M8 6V3M12 6V3M16 6V3"/></svg>VRAM</div>
+      <div class="big">15,8<small>/ 16 GiB</small></div><div class="sub">6 624 экспертов в VRAM</div>
+      <div class="lvl"><i style="width:96%"></i></div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><path d="M10 4v4M14 4v4M12 4a6 6 0 016 6c0 3-2 4-2 7h-8c0-3-2-4-2-7a6 6 0 016-6zM10 21h4"/></svg>GPU temp</div>
+      <div class="big"><span id="v-temp">56</span><small>°C</small></div>
+      <div class="triple">
+        <div class="t"><div class="v" id="t-edge">56°</div><div class="k">edge</div></div>
+        <div class="t"><div class="v" id="t-junc">58°</div><div class="k">junction</div></div>
+        <div class="t"><div class="v" id="t-mem">48°</div><div class="k">mem</div></div>
+      </div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>Power</div>
+      <div class="big"><span id="v-pow">113</span><small>Вт</small></div><div class="sub">лимит 190 Вт</div>
+      <div class="spark" id="s-pow"></div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><path d="M7 7l-4 5 4 5M17 7l4 5-4 5M12 3v18"/></svg>PCIe</div>
+      <div class="big mid">Gen4 <small>x16</small></div>
+      <div class="sub" id="v-pcie">16.0 GT/s · 103 ГБ/с теор.</div>
+      <div class="sub" style="opacity:.75">sysfs current_link (GPU-Z: 4.0 @ 4.0)</div>
+    </div>
+
+    <!-- ряд 2: главные изменения -->
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4"/><path d="M12 9.6c0-3-1-5.6 1.6-7 2.4 1 2.6 4.4.4 6.4M14.3 13c2.7 1.5 5.4 1.6 6 .4-.8-2.5-4-3.2-6.6-1.6M10 14.4c-2.6 1.6-3.7 4-2.6 5.6 2.5.4 4.6-2.4 4.6-5.4M10.4 11c-2.9-.3-5.3.8-5.7 2.6 1.9 1.8 5 1 6.6-1.6"/></svg>Турбина GPU</div>
+      <div class="fanrow">
+        <span class="pct"><span id="v-fanpct">27</span><small>%</small></span>
+        <span class="rpm dead" id="v-fanrpm">RPM: тахо 0 (не отвечает)</span>
+      </div>
+      <div class="sub" id="v-fansub"><span class="mode">авто</span> · amdgpu · обороты = PWM (что и в LACT)</div>
+      <div class="curve" id="fan-curve"></div>
+      <div class="sub" style="margin-top:6px">точка на кривой = сейчас (56°C → 27%). Кривая задаётся в §13.2: <b>STRATA_GPU_FAN_CURVE</b></div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 3v18"/></svg>Эксперты</div>
+      <div class="big">6 624<small>/ 10 496</small></div>
+      <div class="sub">3 872 в RAM (mlock) · hit 95,7%</div>
+      <div class="lvl"><i style="width:63%"></i></div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="M21 15l-5-5-6 6"/></svg>CPU</div>
+      <div class="big"><span id="v-cpu">4</span><small>%</small></div>
+      <div class="sub">AMD Ryzen 7 7700 · 8 ядер / 16 потоков</div>
+      <div class="cores" id="cores"></div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h4M22 10v4"/></svg>RAM хоста</div>
+      <div class="big">16,2<small>GiB своб.</small></div>
+      <div class="sub">из 32 GiB · load 0,35 0,56 0,69</div>
+      <div class="lvl blue"><i style="width:49%"></i></div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h4M22 10v4"/></svg>Swap движка</div>
+      <div class="big">0,00<small>GiB</small></div>
+      <div class="sub">VmSwap · mlock 8,2 GiB</div>
+      <div class="lvl"><i style="width:0%"></i></div>
+    </div>
+    <div class="card"><div class="ttl"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Диск (read)</div>
+      <div class="big"><span id="v-disk">0,8</span><small>МиБ/с</small></div>
+      <div class="sub">запись 0,3 МиБ/с · цель при генерации ~0</div>
+      <div class="spark" id="s-disk"></div>
+    </div>
+
+    <!-- ряд 3 -->
+    <div class="card w2"><div class="ttl"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 4"/></svg>Контекст</div>
+      <div class="spark" style="margin-top:4px"><div style="display:flex;gap:18px;align-items:center">
+        <svg viewBox="0 0 42 42" style="width:110px;height:110px"><circle r="15.9" cx="21" cy="21" fill="none" stroke="rgba(128,128,128,.2)" stroke-width="5"/>
+        <text x="21" y="20" text-anchor="middle" font-size="7" font-weight="700" fill="currentColor">0%</text>
+        <text x="21" y="27" text-anchor="middle" font-size="3.4" fill="var(--muted)">0 / 131K</text></svg>
+        <div style="flex:1;font-size:12.5px">
+          <div style="display:flex;justify-content:space-between;padding:2px 0;color:var(--muted)"><span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--green);margin-right:7px"></span>Cached</span><b style="color:var(--text)">0</b></div>
+          <div style="display:flex;justify-content:space-between;padding:2px 0;color:var(--muted)"><span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#0d9488;margin-right:7px"></span>Reading</span><b style="color:var(--text)">0</b></div>
+          <div style="display:flex;justify-content:space-between;padding:2px 0;color:var(--muted)"><span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--blue);margin-right:7px"></span>Answer</span><b style="color:var(--text)">0</b></div>
+          <div style="display:flex;justify-content:space-between;padding:2px 0;color:var(--muted)"><span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:rgba(128,128,128,.35);margin-right:7px"></span>Free</span><b style="color:var(--text)">131 072</b></div>
+        </div>
+      </div></div>
+    </div>
+    <div class="card w4"><div class="ttl"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg>Диски · per-device (IOPS / МиБ·с⁻¹ / %util, окно 2 с)</div>
+      <table><thead><tr><th>Устройство</th><th class="num">Чтение</th><th class="num">Запись</th><th class="num">IOPS (Ч/З)</th><th class="num">%util</th></tr></thead>
+      <tbody><tr><td>nvme0n1</td><td class="num">0,8 МиБ/с</td><td class="num">0,3 МиБ/с</td><td class="num">36 / 29</td><td class="num">4,0%</td></tr></tbody></table>
+      <div class="sub">Чтение весов при генерации должно быть ~0. Устойчиво &gt;80% util — узкое место (методика OCCT Disk Test).</div>
+    </div>
+    <div class="card w3"><div class="ttl"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4"/><path d="M12 9.6c0-3-1-5.6 1.6-7 2.4 1 2.6 4.4.4 6.4M14.3 13c2.7 1.5 5.4 1.6 6 .4-.8-2.5-4-3.2-6.6-1.6M10 14.4c-2.6 1.6-3.7 4-2.6 5.6 2.5.4 4.6-2.4 4.6-5.4M10.4 11c-2.9-.3-5.3.8-5.7 2.6 1.9 1.8 5 1 6.6-1.6"/></svg>Вентиляторы платы (hwmon)</div>
+      <table><thead><tr><th>Чип</th><th>Канал</th><th class="num">Обороты</th><th class="num">RPM</th><th>Режим</th></tr></thead>
+      <tbody>
+        <tr><td>nct6775</td><td>fan1</td><td class="num" id="bf1-pct">25%</td><td class="num">1 180</td><td><span class="mode">авто</span></td></tr>
+        <tr><td>nct6775</td><td>fan2</td><td class="num">50%</td><td class="num">950</td><td><span class="mode manual">кривая</span></td></tr>
+      </tbody></table>
+      <div class="sub">amdgpu-канал теперь в карточке «Турбина GPU» (раньше ошибочно попадал сюда).</div>
+    </div>
+    <div class="card w3"><div class="ttl"><svg viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3zM12 10v5M12 18v.5"/></svg>Алерты системы</div>
+      <div class="alert ok">✓ Всё в норме — температуры и обороты в пределах, диски спокойны.</div>
+      <div class="sub">Пороги: junction ≥80° warn, ≥84° crit; своп движка &gt;0,1 GiB; чтение весов при генерации.</div>
+    </div>
+    <div class="card w6"><div class="ttl"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Недавние запросы</div>
+      <table><thead><tr><th>Время</th><th>Статус</th><th>Промпт</th><th class="num">Reused</th><th class="num">Output</th><th class="num">Decode т/с</th><th class="num">Длит.</th></tr></thead>
+      <tbody><tr><td colspan="7" style="color:var(--muted)">Запросов пока нет</td></tr></tbody></table>
+    </div>
+  </div>
+  <div class="foot">Макет 2 · LACT-стиль: турбина = PWM % + кривая оборотов с текущей точкой; CPU = по ядрам; temp = edge/junction/mem; PCIe = sysfs link. Реализация: metrics-writer добавит cpu_cores_pct, temp2/3, pwm% уже есть, current_link_speed/width из sysfs; классификация amdgpu hwmon фиксится по имени чипа.</div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const fmt = (n, d=0) => n.toLocaleString("ru-RU", {minimumFractionDigits:d, maximumFractionDigits:d});
+function spark(el, data, color) {
+  if (data.length < 2) { el.innerHTML = ""; return; }
+  const mx = Math.max(...data, 1e-9), mn = Math.min(...data);
+  const W = 100, H = 36, pad = 2;
+  const pts = data.map((v, i) => (i * W / (data.length - 1)).toFixed(1) + "," + (H - pad - (v - mn) / (mx - mn || 1) * (H - 2 * pad)).toFixed(1)).join(" ");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polygon points="${pts} ${W},${H} 0,${H}" fill="${color}" opacity=".12"/><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6"/></svg>`;
+}
+function getCss(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim();}
+
+/* --- кривая оборотов (настраивается в §13.2; точки из STRATA_GPU_FAN_CURVE) --- */
+const CURVE = [[40,25],[55,32],[65,45],[75,65],[82,100]];
+function curvePct(t) {
+  if (t <= CURVE[0][0]) return CURVE[0][1];
+  for (let i = 0; i < CURVE.length - 1; i++) {
+    const [t0, p0] = CURVE[i], [t1, p1] = CURVE[i + 1];
+    if (t >= t0 && t <= t1) return Math.round(p0 + (p1 - p0) * (t - t0) / (t1 - t0));
+  }
+  return CURVE[CURVE.length - 1][1];
+}
+function drawCurve(temp) {
+  const W = 100, H = 64, x = t => (t - 30) / (90 - 30) * W, y = p => H - 4 - p / 100 * (H - 10);
+  const pts = CURVE.map(([t, p]) => `${x(t).toFixed(1)},${y(p).toFixed(1)}`).join(" ");
+  const cur = `${x(temp).toFixed(1)},${y(curvePct(temp)).toFixed(1)}`;
+  $("fan-curve").innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <line x1="0" y1="${H-4}" x2="${W}" y2="${H-4}" stroke="var(--line)"/>
+    <polyline points="${pts}" fill="none" stroke="var(--teal)" stroke-width="1.8"/>
+    <circle cx="${cur.split(",")[0]}" cy="${cur.split(",")[1]}" r="3" fill="var(--green)"/>
+  </svg>
+  <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted)"><span>30°</span><span>60°</span><span>90°</span></div>`;
+}
+
+/* --- CPU по ядрам: сетка 16 потоков --- */
+const coreEls = [];
+(function initCores(){
+  const box = $("cores");
+  for (let i = 0; i < 16; i++) {
+    const d = document.createElement("div"); d.className = "c";
+    d.innerHTML = `<div class="b"><i style="height:0%"></i></div><div class="l">c${i}</div><div class="n">0%</div>`;
+    box.appendChild(d); coreEls.push(d);
+  }
+})();
+function setCore(i, pct) {
+  const d = coreEls[i];
+  d.querySelector("i").style.height = Math.min(100, pct) + "%";
+  d.querySelector(".n").textContent = Math.round(pct) + "%";
+  d.classList.toggle("hot", pct > 80);
+}
+
+/* --- живой цикл idle -> reading -> generating --- */
+const T0 = Date.now(), CYCLE = 42;
+const S = { dec: [], gpu: [], pow: [], disk: [] };
+let genCoreSeed = [];
+for (let i = 0; i < 16; i++) genCoreSeed.push(0.4 + Math.random() * 0.9);
+
+function tick() {
+  const t = ((Date.now() - T0) / 1000) % CYCLE;
+  const st = t < 12 ? "idle" : t < 16 ? "reading" : "generating";
+  const busy = st !== "idle", gen = st === "generating";
+  const p = gen ? t - 16 : t - 12;
+  const heat = gen ? Math.min(1, p / 10) : Math.max(0, 1 - p / 8);
+  const temp = Math.round(40 + heat * 26 + 2 * Math.sin(Date.now() / 5000));
+  const junc = Math.round(temp + 2 + heat * 4), mem = Math.round(temp + heat * 6);
+  const pow = Math.round(20 + heat * 160 + 6 * Math.sin(Date.now() / 3300));
+  const fan = Math.round(9 + heat * 78);                       // PWM % — главный показатель турбины
+  const rpm = Math.round(fan * 28.5);                          // на его карте тахо 0; покажем формулу-фантом? нет: RPM = 0 если тахо мёртв
+  const gpuL = gen ? 93 + 5 * Math.sin(Date.now() / 700) : 3;
+  const disk = st === "reading" ? 700 + 180 * Math.sin(p * 9) : gen ? 1.2 : 0.6 + 0.4 * Math.abs(Math.sin(Date.now() / 2600));
+  const tok = 47 + 8 * Math.sin(Date.now() / 2100);
+
+  $("t-edge").textContent = temp + "°"; $("t-junc").textContent = junc + "°"; $("t-mem").textContent = mem + "°";
+  $("v-temp").textContent = temp; $("v-pow").textContent = pow;
+  $("v-gpu").textContent = fmt(gpuL);
+  $("v-fanpct").textContent = fan;
+  $("v-fanrpm").innerHTML = "RPM: тахо 0 (не отвечает)";
+  $("v-fansub").innerHTML = `<span class="mode ${heat > .3 ? "manual" : ""}">${heat > .3 ? "кривая" : "авто"}</span> · amdgpu · цель кривой ${curvePct(temp)}%`;
+  drawCurve(temp);
+  $("v-disk").textContent = fmt(disk, 1);
+  $("bf1-pct").textContent = Math.round(25 + heat * 10) + "%";
+
+  /* CPU: idle — равномерный шум; generating — worker-нити на первых ядрах */
+  let total = 0;
+  for (let i = 0; i < 16; i++) {
+    let v = st === "idle" ? 1 + Math.random() * 3
+      : gen ? (i < 11 ? Math.min(100, 45 * genCoreSeed[i] * (0.8 + 0.4 * Math.sin(Date.now() / 900 + i))) : 2 + Math.random() * 4)
+      : 3 + Math.random() * 6;
+    setCore(i, v); total += v;
+  }
+  $("v-cpu").textContent = Math.round(total / 16);
+
+  spark($("s-gpu"), (() => { S.gpu.push(gpuL); if (S.gpu.length > 40) S.gpu.shift(); return S.gpu; })(), getCss("--teal"));
+  spark($("s-pow"), (() => { S.pow.push(pow); if (S.pow.length > 40) S.pow.shift(); return S.pow; })(), getCss("--green"));
+  spark($("s-disk"), (() => { S.disk.push(disk); if (S.disk.length > 40) S.disk.shift(); return S.disk; })(), getCss("--blue"));
+  spark($("s-dec"), (() => { S.dec.push(gen ? tok : 0); if (S.dec.length > 40) S.dec.shift(); return S.dec; })(), getCss("--green"));
+}
+$("theme").onclick = () => document.documentElement.dataset.theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>
