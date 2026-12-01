@@ -224,7 +224,7 @@
       + '<div class="rp-sub">Пороги: GPU ≥80° warn, ≥84° crit; своп движка &gt;0,1 GiB; чтение весов при генерации.</div></div>'
       + '<div class="rp-card w6"><h3>' + ICON.req + " Недавние запросы</h3>"
       + '<table><thead><tr><th>Время</th><th>Статус</th><th>Промпт</th><th class="num">Reused</th><th class="num">Output</th><th class="num">Decode т/с</th><th class="num">Длит.</th></tr></thead><tbody id="rp-reqs"></tbody></table>'
-      + '<div class="rp-sub">Полные тексты и тайминги — нативный API-монитор: <a href="api-monitor" target="_blank" rel="noopener">/api-monitor</a>.</div></div>'
+      + '<div class="rp-sub">Полные тексты промптов/ответов и все тайминги — во вкладке «Запросы» (встроенный API-монитор).</div></div>'
       + "</div>"
       + '<div class="rp-sub" style="margin-top:12px">Датчики restrata: web/panel-data.js (metrics-writer в контейнере, каждые 2 с) · нативные метрики: GET /metrics · кривая турбины: ./manage.sh fan-gpu (INSTALL §13.2).</div>';
     view.appendChild(root);
@@ -432,9 +432,28 @@
     document.body.appendChild(sc);
   }
 
+  function tabRouter() {
+    /* generic-роутер вкладок: гарантия переключения и для добавленных нами
+       вкладок (Настройки), и если родной app.js когда-нибудь изменится */
+    var nav = document.querySelector(".st-tabs");
+    if (!nav || nav.dataset.rpRouter) return;
+    nav.dataset.rpRouter = "1";
+    nav.addEventListener("click", function (ev) {
+      var t = ev.target;
+      while (t && t !== nav && !(t.classList && t.classList.contains("st-tab"))) t = t.parentNode;
+      if (!t || t === nav) return;
+      var name = t.getAttribute("data-tab"), sec = name && el("view-" + name);
+      if (!sec) return;
+      var tabs = document.querySelectorAll(".st-tab"), views = document.querySelectorAll("main > section.view");
+      for (var i = 0; i < tabs.length; i++) tabs[i].setAttribute("aria-selected", String(tabs[i] === t));
+      for (var k = 0; k < views.length; k++) views[k].hidden = (views[k] !== sec);
+    });
+  }
+
   function init() {
     if (el("restrata-panel")) return;
     build();
+    tabRouter();
     pollMetrics(); pollPanel();
     setInterval(pollMetrics, POLL_MS);
     setInterval(pollPanel, POLL_MS);
