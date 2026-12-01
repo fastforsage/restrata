@@ -170,7 +170,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/expert-heat":
             self._send(expert_heat())
         elif path == "/api/models":
-            self._send({"models": [{"name": MODEL, "demo": True}]})
+            self._send({"models": [
+                {"id": MODEL, "status": "loaded", "demo": True},
+                {"id": "gemma-4-26b-a4b-iq4xs (demo)", "status": "unloaded", "demo": True},
+            ], "current": MODEL})
         else:
             self._send({"error": {"message": f"demo-бэкенд: {path} не реализован"}}, 404)
 
@@ -185,8 +188,17 @@ class Handler(BaseHTTPRequestHandler):
             prompt = str(req.get("prompt", ""))[:80]
             self._send({"data": [{"url": "/v1/images/files/demo-1.png"}],
                         "note": f"demo: картинка для «{prompt}» не генерируется", "demo": True})
+        elif self.path == "/api/models/unload":
+            self._send({"status": "unloaded", "demo": True})
+        elif self.path == "/api/models/load":
+            try:
+                req = json.loads(body.decode() or "{}")
+            except ValueError:
+                req = {}
+            name = str(req.get("model", "?"))
+            self._send({"status": "switching", "model": name, "demo": True})
         else:
-            self._send({"error": {"message": "demo-бэкенд: POST только /v1/images/generations"}}, 404)
+            self._send({"error": {"message": "demo-бэкенд: POST только /v1/images/generations, /api/models/load|unload"}}, 404)
 
 
 if __name__ == "__main__":

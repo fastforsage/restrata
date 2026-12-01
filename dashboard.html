@@ -123,7 +123,7 @@
   </nav>
   <div class="hright">
     <span class="pill" id="pill"><span class="pill-dot"></span><span id="pill-text">подключение…</span></span>
-    <a id="native-link" class="hbtn" href="#" title="Нативный веб restrata: выбор модели, Выгрузить, загрузка">веб :8085 ↗</a>
+    <button id="unload-btn" class="hbtn" type="button" title="Выгрузить модель из VRAM (освободить GPU)" disabled>Выгрузить</button>
     <span><span class="dot" id="conn-dot"></span><span id="conn-text" style="color:var(--muted)">подключение…</span></span>
   </div>
 </header>
@@ -303,12 +303,21 @@
   <section id="view-about" hidden>
     <div class="grid cols-2">
       <div class="card">
+        <h3>Управление моделью</h3>
+        <div class="sub" style="margin-bottom:8px">Установленные модели — из GET /api/models. «Загрузить» переключает движок на выбранную (занимает пару минут), «Выгрузить» освобождает VRAM.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <select id="ctl-model" class="st-input" style="flex:1;min-width:220px"><option>—</option></select>
+          <button id="ctl-load" class="hbtn" type="button" disabled>Загрузить</button>
+          <button id="ctl-unload" class="hbtn" type="button" disabled>Выгрузить</button>
+        </div>
+        <div class="sub" id="ctl-status" style="margin-top:8px">—</div>
+      </div>
+      <div class="card">
         <h3>Что это</h3>
-        <p style="margin:6px 0">Единая панель restrata: системные метрики хоста и GPU + вкладки нативного веба PolyStrata
-        (Монитор, Requests, Эксперты, Изображения), собранные на одном порту.</p>
+        <p style="margin:6px 0">Единая панель restrata в одном контейнере: системные метрики хоста и GPU + вкладки
+        нативного веба PolyStrata (Монитор, Requests, Эксперты, Изображения) и управление моделью.</p>
         <table><tbody id="about-rows"></tbody></table>
-        <div class="sub" style="margin-top:8px">Панель только читает: действия (выбор модели, «Выгрузить», слоты разговоров)
-          — в <a id="about-native" href="#" style="color:var(--accent)">нативном вебе :8085</a>.</div>
+        <div class="sub" style="margin-top:8px">OpenAI/Anthropic API для клиентов живёт на :8085 (/v1/chat/completions, /v1/messages) — это тот же контейнер.</div>
       </div>
       <div class="card">
         <h3>Источники данных</h3>
@@ -325,7 +334,7 @@
   </section>
 </main>
 <footer>
-  <div>обновление раз в 2 с · <a href="/api/metrics" target="_blank">/api/metrics</a> · <a href="/proxy/metrics" target="_blank">/proxy/metrics</a> · <a id="monitor-link" href="#" target="_blank">нативный API-монитор ↗</a></div>
+  <div>обновление раз в 2 с · <a href="/api/metrics" target="_blank">/api/metrics</a> · <a href="/proxy/metrics" target="_blank">/proxy/metrics</a> · API для клиентов: :8085/v1 (тот же контейнер)</div>
   <div id="ts">—</div>
 </footer>
 <script>
@@ -365,6 +374,7 @@ function showTab(name) {
   if (name === "requests") { refreshRequests(); if (!reqTimer) reqTimer = setInterval(refreshRequests, 3000); }
   else if (reqTimer) { clearInterval(reqTimer); reqTimer = null; }
   if (name === "experts") fetchHeat();
+  if (name === "about") refreshModels();
 }
 for (const b of document.querySelectorAll(".tabs button"))
   b.addEventListener("click", () => showTab(b.dataset.tab));
@@ -471,12 +481,15 @@ function renderMonitor() {
     $("mon-state").textContent = "сервер /metrics недоступен";
     $("mon-state").className = "badge unloaded";
     $("mon-req-rows").innerHTML = '<tr class="dim"><td colspan="9">нет ответа от restrata /metrics (прокси /proxy/metrics)</td></tr>';
+    $("unload-btn").disabled = true; $("ctl-unload").disabled = true;
     return;
   }
   const live = PM.live || {}, eng = PM.engine || {}, hw = PM.hardware || {}, st = PM.hardware_static || {};
   const state = live.state || (PM.engine ? "idle" : "unloaded");
   $("mon-state").textContent = STATE_RU[state] || state;
   $("mon-state").className = "badge " + state;
+  $("unload-btn").disabled = (state === "unloaded" || state === "error");
+  $("ctl-unload").disabled = (state === "unloaded");
   $("mon-phase").textContent = live.queued ? `в очереди: ${live.queued}` : (live.phase || (state === "generating" ? "стрим ответа" : "—"));
   $("mon-uptime").textContent = eng.model ? `${eng.model}` : "—";
   if (live.generated && live.max_tokens) {
@@ -644,13 +657,45 @@ async function tick() {
   renderMonitor();
   if (activeTab === "experts") renderExperts();
 }
-// ссылки на нативный веб строим от текущего hostname (порт 8085 рядом с 8087)
-try {
-  const u = new URL(location.href); u.port = "8085"; u.pathname = "/"; u.hash = "";
-  $("native-link").href = u.href; $("about-native").href = u.href;
-  const um = new URL(u.href); um.pathname = "/api-monitor";
-  $("monitor-link").href = um.href; $("restrata-link").href = u.href;
-} catch (e) {}
+// ---- управление моделью: единый интерфейс (POST через whitelist-прокси агента) ----
+async function postCtl(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, data };
+}
+const MSTATUS_RU = { loaded: "загружена", unloaded: "выгружена", loading: "загружается", unavailable: "недоступна" };
+async function refreshModels() {
+  try {
+    const mm = await jget("/proxy/models");
+    const list = (mm.models || []).map(m =>
+      `<option value="${m.id}"${m.id === mm.current ? " selected" : ""}>${m.id}${m.status ? " · " + (MSTATUS_RU[m.status] || m.status) : ""}</option>`).join("");
+    $("ctl-model").innerHTML = list || "<option>—</option>";
+    $("ctl-load").disabled = !list;
+    $("ctl-status").textContent = mm.current ? `текущая: ${mm.current}` : "модель не выбрана";
+  } catch (e) { $("ctl-status").textContent = "список моделей недоступен: " + e.message; }
+}
+async function ctlUnload() {
+  if (!confirm("Выгрузить модель из VRAM? Текущая генерация остановится.")) return;
+  $("ctl-status").textContent = "выгрузка…";
+  const r = await postCtl("/proxy/unload");
+  $("ctl-status").textContent = r.ok
+    ? "выгружена (следующий запрос или «Загрузить» запустит снова)"
+    : "ошибка " + r.status + ": " + ((r.data.error || {}).message || "?");
+  setTimeout(refreshModels, 1500);
+}
+$("unload-btn").onclick = ctlUnload;
+$("ctl-unload").onclick = ctlUnload;
+$("ctl-load").onclick = async () => {
+  const name = $("ctl-model").value;
+  if (!name || name === "—") return;
+  if (!confirm(`Переключить движок на «${name}»?`)) return;
+  $("ctl-status").textContent = `загрузка ${name}… (может занять пару минут)`;
+  const r = await postCtl("/proxy/models-load", { model: name });
+  $("ctl-status").textContent = r.ok
+    ? `переключение на ${name} запущено — следите за пилюлей в шапке`
+    : "ошибка " + r.status + ": " + ((r.data.error || {}).message || "?");
+  setTimeout(refreshModels, 2000);
+};
 // экспорт журнала турбины в CSV (аналог тестового отчёта OCCT)
 $("fan-csv").onclick = () => {
   const rows = ["time;temp_c;fan_rpm;pwm_raw;pwm_pct"];

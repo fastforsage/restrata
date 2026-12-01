@@ -35,6 +35,7 @@ services:
 
     ports:
       - "${STRATA_BIND_HOST:-0.0.0.0}:${STRATA_PORT:-8085}:${STRATA_PORT:-8085}"
+      - "${METRICS_BIND_HOST:-0.0.0.0}:${METRICS_PORT:-8087}:8087"   # единая панель (тот же контейнер)
 
     environment:
       # --- Обязательные переменные для патченного ROCm 10.1 (gfx906) ---
@@ -97,6 +98,8 @@ services:
       - "${DATA_DIR:-~/models/.strata/data}:/data"
       - "${CONFIGS_DIR:-~/models/.strata/configs}:/work"
       - ./scripts/metrics-writer.py:/workspace/metrics-writer.py:ro
+      - ./metrics-agent.py:/opt/metrics-agent.py:ro
+      - ./dashboard.html:/web/dashboard.html:ro
 
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${STRATA_PORT:-8085}/health >/dev/null || exit 1"]
@@ -310,43 +313,18 @@ services:
 
         print(f"[restrata] Старт сервера PolyStrata на 0.0.0.0:{PORT} с моделью {model_path.name}", flush=True)
 
-        # Писатель /data/metrics.json (вкладка «Система» дашборда :8087):
-        writer_env = {
-            "STRATA_METRICS_FILE": "/data/metrics.json",
-            "STRATA_LOG": str(cfg.get("log") or "/data/strata.log"),
-            "STRATA_METRICS_MODEL": str(cfg.get("model_name") or slug),
-        }
-        if not cfg_env:
-            writer_env["STRATA_METRICS_CTX"] = ctx
-        try:
-            subprocess.Popen([PY, "/workspace/metrics-writer.py"], env={**os.environ, **writer_env})
-            print("[restrata] metrics-writer запущен (обновление каждые 5 с)", flush=True)
-        except OSError as exc:
-            print(f"[restrata] metrics-writer не запущен ({exc}) — вкладка «Система» покажет GPU/диски без статистики движка", flush=True)
+        # Единая панель :8087 и её писатель — В ЭТОМ ЖЕ контейнере; оба процесса
+        # запускаются до exec и переживают его как дети server.py:
+        for name, script, env_extra in (
+            ("metrics-writer", "/workspace/metrics-writer.py", {"STRATA_METRICS_FILE": "/data/metrics.json", "STRATA_LOG": str(cfg.get("log") or "/data/strata.log"), "STRATA_METRICS_MODEL": str(cfg.get("model_name") or slug)}),
+            ("metrics-agent", "/opt/metrics-agent.py", {"METRICS_PORT": "8087", "STRATA_INTERNAL_URL": f"http://127.0.0.1:{PORT}", "STRATA_METRICS_FILE": "/data/metrics.json"}),
+        ):
+            if not cfg_env and name == "metrics-writer":
+                env_extra["STRATA_METRICS_CTX"] = ctx
+            try:
+                subprocess.Popen([PY, script], env={**os.environ, **env_extra})
+                print(f"[restrata] {name} запущен" + (" на :8087 (панель /)" if name == "metrics-agent" else ""), flush=True)
+            except OSError as exc:
+                print(f"[restrata] {name} не запущен ({exc})", flush=True)
 
         os.execv(PY, srv_cmd)
-
-  metrics:
-    image: fastforsage/restrata-gfx906:latest
-    container_name: restrata-metrics
-    restart: unless-stopped
-    depends_on: [restrata]
-    command: ["/bin/bash", "-lc", "python3 /opt/metrics-agent.py"]
-    ports:
-      - "${METRICS_BIND_HOST:-0.0.0.0}:${METRICS_PORT:-8087}:8087"
-    environment:
-      METRICS_PORT: "${METRICS_PORT:-8087}"
-      STRATA_METRICS_FILE: /data/metrics.json
-      # /sys AMA-карт и /proc хоста агент читает напрямую (без root):
-    devices:
-      - /dev/dri:/dev/dri
-    volumes:
-      - "${DATA_DIR:-~/models/.strata/data}:/data:ro"     # metrics.json от restrata
-      - ./metrics-agent.py:/opt/metrics-agent.py:ro
-      - ./dashboard.html:/web/dashboard.html:ro
-    networks: [default]
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${METRICS_PORT:-8087}/health >/dev/null || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3

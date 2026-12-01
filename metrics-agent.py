@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""metrics-agent: отдаёт /api/metrics с телеметрией ХОСТА для дашборда restrata.
+"""metrics-agent: телеметрия + единая веб-панель restrata (:8087), ОДИН КОНТЕЙНЕР.
 
-Собирает (без root, читая sysfs/procfs через проброс устройств и volumes):
+Живёт ВНУТРИ основного контейнера restrata рядом с сервером (bootstrap запускает его
+через subprocess.Popen перед exec server.py; процесс переживает exec как ребёнок
+сервера). Цель прокси — 127.0.0.1:8085, тот же netns.
+
+Собирает (без root, читая sysfs/procfs):
   * VRAM/температуры/питание AMD из /sys/class/drm/card*/device (файлы mem_info_vram_*, hwmon);
   * вентиляторы: турбина GPU (amdgpu hwmon: fan1_input/pwm1/pwm1_enable) и чипы материнской
     платы (nct6775/it87/... — нужны загруженные на ХОСТЕ модули ядра, иначе их не видно)
     из /sys/class/hwmon (как node_exporter — без привилегий);
   * CPU/RAM хоста из /proc/meminfo, loadavg;
-  * метрики диска (как в OCCT Disk Test): IOPS, MiB/s, %util, await по /proc/diskstats;
-  * /proxy/* — read-only прокси на задокументированные эндпоинты restrata (whitelist:
-    /health, /v1/status, /metrics, /api/requests, /api/expert-heat, /api/models) —
-    вкладки «Монитор»/«Requests»/«Эксперты» дашборда живут с одного порта :8087
-    и не требуют CORS/второго порта. POST проходит только /proxy/images (генерация картинок).
-  * VmLck/VmRSS strata-poly — запрошены через HTTP у контейнера restrata не требуется: используем
-    /proc хоста по pid-of-container через /proc/<pid>/status НЕ видно из контейнера agent'а;
-    поэтому agent читает их у docker REST-сокета НЕТ (не тащим). Вместо этого restrata сам
-    экспортирует VmLck в /data/metrics.json (manage.sh пишет раз в 5 с через monitor-writer).
-  * /health + /v1/status + /api/requests restrata (HTTP по имени restrata в общей сети).
+  * метрики диска (как в OCCT Disk Test): IOPS, MiB/s, %util по /proc/diskstats;
+  * статистику движка — /data/metrics.json, который пишет metrics-writer.py (рядом).
+  * /proxy/* — прокси на restrata (whitelist GET: /health, /v1/status, /metrics,
+    /api/requests, /api/expert-heat, /api/models) — вкладки «Монитор»/«Requests»/
+    «Эксперты» живут с одного порта :8087 без CORS.
+    POST проходит только: /v1/images/generations (генерация картинок),
+    /api/models/load и /api/models/unload (управление моделью из единого интерфейса;
+    у этих эндпоинтов сервер проверяет JSON + отсутствие чужого Origin — серверный
+    прокси без Origin проходит, CSRF не открывается).
 
-Дашборд (web/dashboard.html) забирает /api/metrics раз в 2 с.
-Только чтение; никаких записей и выполнения команд от запросов.
+Дашборд (dashboard.html) забирает /api/metrics и /proxy/* раз в 2 с.
 """
 from __future__ import annotations
 
@@ -31,14 +33,14 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("METRICS_PORT", "8087"))
-STRATA_URL = os.environ.get("STRATA_INTERNAL_URL", "http://restrata:8085")
+STRATA_URL = os.environ.get("STRATA_INTERNAL_URL", "http://127.0.0.1:8085")
 METRICS_FILE = os.environ.get("STRATA_METRICS_FILE", "/data/metrics.json")
 HWMON_ROOT = os.environ.get("STRATA_HWMON_ROOT", "/sys/class/hwmon")  # для тестов
 DRM_ROOT = os.environ.get("STRATA_DRM_ROOT", "/sys/class/drm")        # для тестов
 DASHBOARD_PATH = os.environ.get("STRATA_DASHBOARD", "/web/dashboard.html")
 DISK_INTERVAL_S = 2.0
 
-# read-only прокси на restrata: только эти пути, запрос с другими путями не проходит
+# прокси на restrata: GET только эти пути, запрос с другими путями не проходит
 PROXY_GET = {
     "/proxy/health": "/health",
     "/proxy/status": "/v1/status",
@@ -47,7 +49,11 @@ PROXY_GET = {
     "/proxy/expert-heat": "/api/expert-heat",
     "/proxy/models": "/api/models",
 }
-PROXY_POST = {"/proxy/images": "/v1/images/generations"}
+PROXY_POST = {
+    "/proxy/images": "/v1/images/generations",
+    "/proxy/models-load": "/api/models/load",      # {"model": "<name>"} — выбор модели
+    "/proxy/unload": "/api/models/unload",         # выгрузка модели из единого интерфейса
+}
 PROXY_CACHE_TTL = 1.0  # секунды: вкладки опрашивают раз в 2 с, restrata не дёргаем чаще
 DEMO = os.environ.get("STRATA_DEMO", "") == "1"  # синтетические данные вместо sysfs (превью UI)
 
