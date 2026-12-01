@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -48,6 +49,7 @@ PROXY_GET = {
 }
 PROXY_POST = {"/proxy/images": "/v1/images/generations"}
 PROXY_CACHE_TTL = 1.0  # секунды: вкладки опрашивают раз в 2 с, restrata не дёргаем чаще
+DEMO = os.environ.get("STRATA_DEMO", "") == "1"  # синтетические данные вместо sysfs (превью UI)
 
 # ---------------------------------------------------------------- diskstats
 def snapshot_diskstats():
@@ -240,6 +242,52 @@ def strata_status():
     return out
 
 
+# ---------------------------------------------------------------- demo (превью без железа)
+def _demo_gpu() -> list:
+    t = time.time()
+    return [{
+        "card": "card0",
+        "vram_used_gib": round(9.85 + 0.3 * math.sin(t / 23), 2),
+        "vram_total_gib": 16.0,
+        "temp_c": round(66 + 4 * math.sin(t / 17)),
+        "power_w": round(205 + 18 * math.sin(t / 11), 1),
+    }]
+
+
+def _demo_fans() -> dict:
+    t = time.time()
+    return {
+        "gpu": [{"chip": "amdgpu", "hwmon": "hwmon0", "fans": [
+            {"fan": "fan1", "rpm": int(4300 + 220 * math.sin(t / 13)), "pwm": 166, "mode": "manual"},
+        ]}],
+        "board": [{"chip": "nct6775", "hwmon": "hwmon1", "fans": [
+            {"fan": "fan1", "rpm": 1180, "pwm": 64, "mode": "auto"},
+            {"fan": "fan2", "rpm": 950, "pwm": 128, "mode": "manual"},
+        ]}],
+    }
+
+
+def _demo_disks() -> list:
+    t = time.time()
+    r = max(0.0, 0.6 + 0.5 * math.sin(t / 9))
+    return [
+        {"dev": "nvme0n1", "r_iops": round(r * 12, 1), "w_iops": 24.0, "r_mibs": round(r, 1), "w_mibs": 2.1, "util_pct": round(min(2 + r, 6), 1)},
+        {"dev": "sda", "r_iops": 0.2, "w_iops": 8.0, "r_mibs": 0.0, "w_mibs": 0.4, "util_pct": 0.3},
+    ]
+
+
+def _demo_strata() -> dict:
+    t = time.time()
+    return {
+        "loaded": True, "model": "ornith-1.5-35b (demo)", "max_context": 131072,
+        "engine_nice": 0.0, "load_s": 4.2,
+        "experts": {"vram": 5452, "total": 10496, "ram": 5044, "disk": 0},
+        "decode_tps": round(47 + 11 * math.sin(t / 15), 1),
+        "expert_hit_pct": round(95.2 + 0.5 * math.sin(t / 31), 1),
+        "vmlck_gib": 8.2, "vmrss_gib": 11.4, "vmswap_gib": 0.0,
+    }
+
+
 rates = DiskRates()
 T0 = time.time()
 
@@ -324,11 +372,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json({
                 "ts": time.time(),
                 "uptime_s": round(time.time() - T0),
-                "gpu": gpu_cards(),
-                "fans": fan_survey(),
+                "demo": DEMO,
+                "gpu": _demo_gpu() if DEMO else gpu_cards(),
+                "fans": _demo_fans() if DEMO else fan_survey(),
                 "host": host_cpu_ram(),
-                "disks": rates.step(),
-                "strata": strata_status(),
+                "disks": _demo_disks() if DEMO else rates.step(),
+                "strata": _demo_strata() if DEMO else strata_status(),
             })
         elif path == "/health":
             self._json({"status": "ok", "service": "restrata-metrics"})

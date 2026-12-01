@@ -462,7 +462,7 @@ function renderSystem() {
   $("alert").style.display = al.length ? "block" : "none";
   $("alert").innerHTML = al.map(a => "⚠ " + a).join("<br>");
   $("ts").textContent = "обновлено " + new Date().toLocaleTimeString("ru");
-  $("conn-dot").className = "dot ok"; $("conn-text").textContent = "в сети";
+  $("conn-dot").className = "dot ok"; $("conn-text").textContent = m.demo ? "в сети (демо-данные)" : "в сети";
 }
 
 /* ------------------------------------------------ Монитор (нативная вкладка) */
