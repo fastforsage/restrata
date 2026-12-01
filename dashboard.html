@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>restrata — системная панель</title>
+<title>restrata — панель MI50</title>
 <style>
   :root{
     --bg:#0d1117; --surface:#161b22; --surface2:#1d2330; --line:#2d333b;
@@ -12,15 +12,28 @@
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-  header{height:64px;padding:0 28px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:5}
-  .brand{font-size:19px;font-weight:700;letter-spacing:-.4px}
+  header{height:64px;padding:0 24px;display:flex;align-items:center;gap:18px;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:5}
+  .brand{font-size:19px;font-weight:700;letter-spacing:-.4px;white-space:nowrap}
   .brand a{color:inherit;text-decoration:none}
   .brand .tagline{font-size:12px;font-weight:400;color:var(--muted);margin-left:12px}
-  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:8px}
+  .tabs{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto}
+  .tabs button{border:1px solid transparent;background:transparent;color:var(--muted);padding:7px 12px;border-radius:9px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+  .tabs button:hover{color:var(--ink);background:var(--surface2)}
+  .tabs button[aria-selected="true"]{color:var(--accent);background:var(--surface2);border-color:var(--line)}
+  .hright{margin-left:auto;display:flex;align-items:center;gap:14px;white-space:nowrap}
+  .pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:var(--muted)}
+  .pill-dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+  .pill.ok .pill-dot{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+  .pill.busy .pill-dot{background:var(--warn);box-shadow:0 0 6px var(--warn)}
+  .pill.err .pill-dot{background:var(--danger)}
+  .hbtn{color:var(--accent);text-decoration:none;font-size:12px;border:1px solid var(--line);padding:5px 10px;border-radius:9px}
+  .hbtn:hover{border-color:var(--accent)}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:4px}
   .dot.ok{background:var(--ok);box-shadow:0 0 6px var(--ok)}
   .dot.warn{background:var(--warn)}
   .dot.err{background:var(--danger)}
   main{max-width:1500px;margin:0 auto;padding:24px 28px}
+  section[hidden]{display:none}
   .grid{display:grid;gap:14px}
   .cols-4{grid-template-columns:repeat(4,1fr)}
   .cols-3{grid-template-columns:repeat(3,1fr)}
@@ -41,87 +54,329 @@
   .spark{display:flex;align-items:flex-end;gap:2px;height:42px;margin-top:8px}
   .spark i{flex:1;background:var(--accent);opacity:.75;border-radius:2px 2px 0 0;min-height:2px}
   .alert{margin:14px 0;padding:10px 14px;border-radius:10px;background:#f851491a;color:var(--danger);border:1px solid #f8514944;display:none}
+  /* Монитор */
+  .badge{display:inline-block;font-size:12px;border-radius:7px;padding:3px 10px;border:1px solid var(--line);color:var(--muted)}
+  .badge.generating,.badge.reading,.badge.queued{color:var(--warn);background:#d2992222;border-color:#d2992244}
+  .badge.idle{color:var(--ok);background:#3fb95022;border-color:#3fb95044}
+  .badge.unloaded,.badge.error{color:var(--danger);background:#f8514922;border-color:#f8514944}
+  .progress{height:9px;border-radius:5px;background:var(--surface2);margin-top:10px;overflow:hidden}
+  .progress i{display:block;height:100%;background:var(--accent);transition:width .5s}
+  .mini{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:14px 0}
+  .mini .card{padding:12px 14px}
+  .mini .v{font-size:20px;font-weight:550;font-variant-numeric:tabular-nums}
+  .mini .v small{font-size:11px;color:var(--muted);font-weight:400;margin-left:3px}
+  .mini h4{margin:0 0 6px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;font-weight:600}
+  .ctx-row{display:flex;align-items:center;gap:10px;margin:7px 0;font-size:13px}
+  .ctx-row .key{width:11px;height:11px;border-radius:3px;background:var(--muted);flex:none}
+  .ctx-row .key.c{background:var(--ok)} .ctx-row .key.r{background:var(--warn)} .ctx-row .key.a{background:var(--accent)} .ctx-row .key.f{background:var(--surface2);border:1px solid var(--line)}
+  .ctx-row .val{margin-left:auto;font:12px var(--mono);color:var(--muted)}
+  /* Requests */
+  .workspace{display:grid;grid-template-columns:minmax(320px,36%) minmax(0,1fr);gap:0;border:1px solid var(--line);border-radius:13px;overflow:hidden;background:var(--surface);min-height:480px}
+  .reqlist{border-right:1px solid var(--line);max-height:640px;overflow:auto}
+  .req{display:block;width:100%;border:0;border-bottom:1px solid var(--line);padding:13px 16px;text-align:left;background:transparent;color:var(--ink);cursor:pointer;font:inherit}
+  .req:hover{background:var(--surface2)}
+  .req.sel{background:#4493f81f;box-shadow:inset 3px 0 var(--accent)}
+  .req .row{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted)}
+  .req .ep{font:12px var(--mono);margin:6px 0 4px;overflow-wrap:anywhere}
+  .tag{font-size:11px;border-radius:5px;padding:2px 7px;background:var(--surface2);color:var(--muted)}
+  .tag.completed{color:var(--ok);background:#3fb95022}
+  .tag.error,.tag.disconnected{color:var(--danger);background:#f8514922}
+  .tag.generating,.tag.queued,.tag.reading,.tag.loading{color:var(--warn);background:#d2992222}
+  .detail{padding:18px;min-width:0}
+  .facts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}
+  .fact{background:var(--bg);border-radius:8px;padding:9px 11px}
+  .fact span{font-size:11px;color:var(--muted);display:block}
+  .fact b{font-weight:500;font-size:15px;font-variant-numeric:tabular-nums}
+  .panes{display:flex;gap:5px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px}
+  .panes button{padding:6px 10px;border-color:transparent;background:transparent;color:var(--muted);font-size:13px}
+  .panes button[aria-selected="true"]{background:var(--surface2);color:var(--accent);border-color:var(--line)}
+  .panes #copy{margin-left:auto}
+  pre{margin:14px 0 0;padding:14px;background:var(--bg);border:1px solid var(--line);border-radius:9px;font:12px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto;min-height:140px}
+  .empty{padding:70px 24px;text-align:center;color:var(--muted)}
+  .empty strong{display:block;color:var(--ink);font-size:17px;margin-bottom:6px}
   footer{max-width:1500px;margin:0 auto;padding:8px 28px 24px;color:var(--muted);font-size:12px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
   footer a{color:var(--accent);text-decoration:none}
-  @media(max-width:1100px){.cols-4{grid-template-columns:repeat(2,1fr)}.cols-3{grid-template-columns:repeat(2,1fr)}}
-  @media(max-width:640px){main{padding:16px}.cols-4,.cols-3,.cols-2{grid-template-columns:1fr}.brand .tagline{display:none}}
+  button.act{border:1px solid var(--line);background:var(--surface2);color:var(--ink);border-radius:9px;padding:8px 14px;cursor:pointer;font:inherit}
+  button.act.primary{background:var(--accent);border-color:transparent;color:#fff}
+  input,select,textarea{color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
+  textarea{width:100%}
+  .imgrow{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:10px}
+  .imgrow label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:5px}
+  .imgres{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-top:14px}
+  .imgres img{width:100%;border-radius:10px;border:1px solid var(--line)}
+  details{margin-top:10px}
+  details summary{cursor:pointer;color:var(--accent);font-size:13px}
+  @media(max-width:1100px){.cols-4{grid-template-columns:repeat(2,1fr)}.cols-3{grid-template-columns:repeat(2,1fr)}.mini{grid-template-columns:repeat(3,1fr)}.workspace{grid-template-columns:1fr}.reqlist{border-right:0;border-bottom:1px solid var(--line);max-height:260px}.facts{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:640px){main{padding:16px}.cols-4,.cols-3,.cols-2{grid-template-columns:1fr}.mini{grid-template-columns:repeat(2,1fr)}.brand .tagline{display:none}.hright .hbtn{display:none}}
 </style>
 </head>
 <body>
 <header>
-  <div class="brand"><a href="/" id="restrata-link">restrata<span class="tagline">— системная панель MI50</span></a></div>
-  <div><span class="dot" id="conn-dot"></span><span id="conn-text" style="color:var(--muted)">подключение…</span></div>
+  <div class="brand"><a href="/" id="restrata-link">restrata<span class="tagline">— панель MI50</span></a></div>
+  <nav class="tabs" role="tablist" aria-label="Разделы">
+    <button data-tab="system" aria-selected="true">Система</button>
+    <button data-tab="monitor" aria-selected="false">Монитор</button>
+    <button data-tab="requests" aria-selected="false">Requests</button>
+    <button data-tab="experts" aria-selected="false">Эксперты</button>
+    <button data-tab="images" aria-selected="false" id="tab-images" hidden>Изображения</button>
+    <button data-tab="about" aria-selected="false">О программе</button>
+  </nav>
+  <div class="hright">
+    <span class="pill" id="pill"><span class="pill-dot"></span><span id="pill-text">подключение…</span></span>
+    <a id="native-link" class="hbtn" href="#" title="Нативный веб restrata: выбор модели, Выгрузить, загрузка">веб :8085 ↗</a>
+    <span><span class="dot" id="conn-dot"></span><span id="conn-text" style="color:var(--muted)">подключение…</span></span>
+  </div>
 </header>
 <main>
-  <div class="alert" id="alert"></div>
-
-  <div class="grid cols-4">
-    <div class="card"><h3>Статус модели</h3><div class="value" id="st-loaded">—</div><div class="sub" id="st-model">—</div></div>
-    <div class="card"><h3>Скорость decode (окно)</h3><div class="value" id="st-tps">—<small>ток/с</small></div>
-      <div class="spark" id="tps-spark"></div><div class="sub" id="st-tps-sub">среднее за последние замеры</div></div>
-    <div class="card"><h3>Эксперт-кэш VRAM</h3><div class="value" id="st-hit">—</div><div class="sub" id="st-hit-sub">hit rate последних ответов</div></div>
-    <div class="card"><h3>Эксперты VRAM / RAM / диск</h3><div class="value" id="st-experts">—</div>
-      <div class="bar"><i id="exp-bar" style="width:0%"></i></div><div class="sub" id="st-experts-sub">заполнение 10 496 слотов</div></div>
-  </div>
-
-  <div class="grid cols-4" style="margin-top:14px">
-    <div class="card"><h3>VRAM MI50</h3><div class="value" id="gpu-vram">—</div>
-      <div class="bar"><i id="gpu-bar" style="width:0%"></i></div><div class="sub" id="gpu-sub">—</div></div>
-    <div class="card"><h3>Турбина GPU</h3><div class="value" id="gpu-fan">—</div>
-      <div class="spark" id="fan-temp-spark"></div>
-      <div class="sub" id="fan-temp-sub">температура, окно —</div>
-      <div class="spark" id="fan-rpm-spark"></div>
-      <div class="sub" id="fan-rpm-sub">обороты, окно —</div>
-      <div class="sub" style="margin-top:6px"><a id="fan-csv" href="#">скачать отчёт CSV</a> (журнал с открытия страницы)</div>
-      <div class="sub" id="gpu-fan-sub">RPM · PWM · режим</div></div>
-    <div class="card"><h3>Залочено в RAM (mlock)</h3><div class="value" id="host-ram-lck">—</div><div class="sub" id="host-ram-lck-sub">эксперты вне VRAM</div></div>
-    <div class="card"><h3>RAM хоста</h3><div class="value" id="host-ram">—</div>
-      <div class="bar"><i id="host-ram-bar" style="width:0%"></i></div><div class="sub" id="host-ram-sub">—</div></div>
-    <div class="card"><h3>Swap</h3><div class="value" id="host-swap">—</div><div class="sub" id="host-swap-sub">свопинг = просадка decode</div></div>
-  </div>
-
-  <div class="grid cols-2" style="margin-top:14px">
-    <div class="card">
-      <h3>Диски: IOPS / пропускная способность / %util (окно 2 с)</h3>
-      <table><thead><tr><th>Устройство</th><th>Чтение</th><th>Запись</th><th>IOPS (R/W)</th><th>%util</th></tr></thead>
-      <tbody id="disk-rows"><tr class="dim"><td colspan="5">ожидаю первый интервал…</td></tr></tbody></table>
-      <div class="sub" style="margin-top:8px">Чтение весов при генерации должно быть ~0. Утилизация &gt;80% с большим await — узкое место (как в OCCT Disk Test: util, IOPS, MiB/s).</div>
+  <!-- ================================================== Система -->
+  <section id="view-system">
+    <div class="alert" id="alert"></div>
+    <div class="grid cols-4">
+      <div class="card"><h3>Статус модели</h3><div class="value" id="st-loaded">—</div><div class="sub" id="st-model">—</div></div>
+      <div class="card"><h3>Скорость decode (окно)</h3><div class="value" id="st-tps">—<small>ток/с</small></div>
+        <div class="spark" id="tps-spark"></div><div class="sub" id="st-tps-sub">среднее за последние замеры</div></div>
+      <div class="card"><h3>Эксперт-кэш VRAM</h3><div class="value" id="st-hit">—</div><div class="sub" id="st-hit-sub">hit rate последних ответов</div></div>
+      <div class="card"><h3>Эксперты VRAM / RAM / диск</h3><div class="value" id="st-experts">—</div>
+        <div class="bar"><i id="exp-bar" style="width:0%"></i></div><div class="sub" id="st-experts-sub">заполнение 10 496 слотов</div></div>
     </div>
-    <div class="card">
-      <h3>Движок и сервис</h3>
-      <table><tbody id="svc-rows"></tbody></table>
-      <div class="sub" style="margin-top:8px">Данные: /health + /v1/status restrata и host-метрики этого агента.</div>
+    <div class="grid cols-4" style="margin-top:14px">
+      <div class="card"><h3>VRAM MI50</h3><div class="value" id="gpu-vram">—</div>
+        <div class="bar"><i id="gpu-bar" style="width:0%"></i></div><div class="sub" id="gpu-sub">—</div></div>
+      <div class="card"><h3>Турбина GPU</h3><div class="value" id="gpu-fan">—</div>
+        <div class="spark" id="fan-temp-spark"></div>
+        <div class="sub" id="fan-temp-sub">температура, окно —</div>
+        <div class="spark" id="fan-rpm-spark"></div>
+        <div class="sub" id="fan-rpm-sub">обороты, окно —</div>
+        <div class="sub" style="margin-top:6px"><a id="fan-csv" href="#">скачать отчёт CSV</a> (журнал с открытия страницы)</div>
+        <div class="sub" id="gpu-fan-sub">RPM · PWM · режим</div></div>
+      <div class="card"><h3>Залочено в RAM (mlock)</h3><div class="value" id="host-ram-lck">—</div><div class="sub" id="host-ram-lck-sub">эксперты вне VRAM</div></div>
+      <div class="card"><h3>RAM хоста</h3><div class="value" id="host-ram">—</div>
+        <div class="bar"><i id="host-ram-bar" style="width:0%"></i></div><div class="sub" id="host-ram-sub">—</div></div>
+      <div class="card"><h3>Swap</h3><div class="value" id="host-swap">—</div><div class="sub" id="host-swap-sub">свопинг = просадка decode</div></div>
     </div>
-  </div>
+    <div class="grid cols-2" style="margin-top:14px">
+      <div class="card">
+        <h3>Диски: IOPS / пропускная способность / %util (окно 2 с)</h3>
+        <table><thead><tr><th>Устройство</th><th>Чтение</th><th>Запись</th><th>IOPS (R/W)</th><th>%util</th></tr></thead>
+        <tbody id="disk-rows"><tr class="dim"><td colspan="5">ожидаю первый интервал…</td></tr></tbody></table>
+        <div class="sub" style="margin-top:8px">Чтение весов при генерации должно быть ~0. Утилизация &gt;80% с большим await — узкое место (как в OCCT Disk Test: util, IOPS, MiB/s).</div>
+      </div>
+      <div class="card">
+        <h3>Движок и сервис</h3>
+        <table><tbody id="svc-rows"></tbody></table>
+        <div class="sub" style="margin-top:8px">Данные: /health + /v1/status restrata и host-метрики этого агента.</div>
+      </div>
+    </div>
+    <div class="grid cols-2" style="margin-top:14px">
+      <div class="card">
+        <h3>Вентиляторы платы</h3>
+        <table><thead><tr><th>Чип</th><th>Канал</th><th>RPM</th><th>PWM</th><th>Режим</th></tr></thead>
+        <tbody id="board-fan-rows"><tr class="dim"><td colspan="5">ожидаю данные…</td></tr></tbody></table>
+        <div class="sub" style="margin-top:8px">Чипы Super I/O (nct6775/it87) видны только если их модуль ядра загружен на хосте — опрос: <b>./manage.sh fan-status</b>. Управление оборотами делается на хосте (INSTALL §13.3–13.4), не в контейнере.</div>
+      </div>
+    </div>
+  </section>
 
-  <div class="grid cols-2" style="margin-top:14px">
+  <!-- ================================================== Монитор (нативная вкладка, данные /proxy/metrics) -->
+  <section id="view-monitor" hidden>
     <div class="card">
-      <h3>Вентиляторы платы</h3>
-      <table><thead><tr><th>Чип</th><th>Канал</th><th>RPM</th><th>PWM</th><th>Режим</th></tr></thead>
-      <tbody id="board-fan-rows"><tr class="dim"><td colspan="5">ожидаю данные…</td></tr></tbody></table>
-      <div class="sub" style="margin-top:8px">Чипы Super I/O (nct6775/it87) видны только если их модуль ядра загружен на хосте — опрос: <b>./manage.sh fan-status</b>. Управление оборотами делается на хосте (INSTALL §13.3–13.4), не в контейнере.</div>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <span class="badge" id="mon-state">подключение…</span>
+        <span style="color:var(--muted);font-size:13px" id="mon-phase">—</span>
+        <span style="margin-left:auto;color:var(--muted);font-size:12px" id="mon-uptime"></span>
+      </div>
+      <div class="progress"><i id="mon-progress" style="width:0%"></i></div>
+      <div class="sub" id="mon-progress-sub">—</div>
     </div>
-  </div>
+    <div class="mini" id="mon-mini">
+      <div class="card"><h4>Скорость</h4><div class="v" id="mon-tok">—</div></div>
+      <div class="card"><h4>GPU load</h4><div class="v" id="mon-gpuutil">—</div></div>
+      <div class="card"><h4>VRAM</h4><div class="v" id="mon-vram">—</div></div>
+      <div class="card"><h4>GPU temp</h4><div class="v" id="mon-temp">—</div></div>
+      <div class="card"><h4>Power</h4><div class="v" id="mon-power">—</div></div>
+      <div class="card"><h4>Диск (чтение)</h4><div class="v" id="mon-disk">—</div></div>
+    </div>
+    <div class="grid cols-2">
+      <div class="card">
+        <h3>Заполнение контекста</h3>
+        <div id="mon-ctx">
+          <div class="ctx-row"><span class="key c"></span><span>Кэшировано</span><span class="val" id="ctx-c">—</span></div>
+          <div class="ctx-row"><span class="key r"></span><span>Читается</span><span class="val" id="ctx-r">—</span></div>
+          <div class="ctx-row"><span class="key a"></span><span>Ответ</span><span class="val" id="ctx-a">—</span></div>
+          <div class="ctx-row"><span class="key f"></span><span>Свободно</span><span class="val" id="ctx-f">—</span></div>
+        </div>
+        <div class="bar-row" style="display:flex;justify-content:space-between;font-size:13px;margin-top:12px"><span>Эксперты в VRAM</span><span style="color:var(--muted)" id="mon-slots">—</span></div>
+        <div class="progress"><i id="mon-slots-bar" style="width:0%"></i></div>
+        <div class="bar-row" style="display:flex;justify-content:space-between;font-size:13px;margin-top:10px"><span>RAM системы</span><span style="color:var(--muted)" id="mon-ram">—</span></div>
+        <div class="progress"><i id="mon-ram-bar" style="width:0%"></i></div>
+        <div class="bar-row" style="display:flex;justify-content:space-between;font-size:13px;margin-top:10px"><span>Температура GPU</span><span style="color:var(--muted)" id="mon-temp2">—</span></div>
+        <div class="progress"><i id="mon-temp-bar" style="width:0%"></i></div>
+      </div>
+      <div class="card">
+        <h3>Кэш разговоров и итоги</h3>
+        <table><tbody id="mon-cc"></tbody></table>
+        <div class="sub" id="mon-totals" style="margin-top:10px">—</div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h3>Последние запросы</h3>
+      <div style="overflow-x:auto">
+      <table><thead><tr><th>Время</th><th>Статус</th><th>Prompt</th><th>Переисп.</th><th>Output</th><th>Prefill т/с</th><th>Decode т/с</th><th>Hit VRAM</th><th>Длит.</th></tr></thead>
+      <tbody id="mon-req-rows"><tr class="dim"><td colspan="9">ожидаю данные /metrics…</td></tr></tbody></table>
+      </div>
+      <div class="sub" style="margin-top:8px">Тот же источник, что у нативной вкладки «Монитор» (GET /metrics restrata, через read-only прокси агента). Полный список с промптами — вкладка Requests.</div>
+    </div>
+  </section>
+
+  <!-- ================================================== Requests (API-монитор, /proxy/requests) -->
+  <section id="view-requests" hidden>
+    <div class="workspace">
+      <div class="reqlist" id="req-list"><div class="empty">ожидаю данные…</div></div>
+      <div class="detail">
+        <div id="req-none" class="empty"><strong>Выберите запрос</strong>Слева появятся последние 100 запросов с их статусами и таймингами.</div>
+        <div id="req-detail" hidden>
+          <div style="display:flex;justify-content:space-between;gap:12px;align-items:center">
+            <div style="font:13px var(--mono)" id="rd-title">—</div><span class="tag" id="rd-state">—</span>
+          </div>
+          <div class="sub" id="rd-time">—</div>
+          <div class="facts">
+            <div class="fact"><span>Wall-clock</span><b id="rd-wall">—</b></div>
+            <div class="fact"><span>Загрузка модели</span><b id="rd-load">—</b></div>
+            <div class="fact"><span>Ожидание в очереди</span><b id="rd-queue">—</b></div>
+            <div class="fact"><span>Первый токен</span><b id="rd-first">—</b></div>
+            <div class="fact"><span>Prompt-токены</span><b id="rd-prompt">—</b></div>
+            <div class="fact"><span>Output-токены</span><b id="rd-out">—</b></div>
+            <div class="fact"><span>Decode т/с</span><b id="rd-speed">—</b></div>
+            <div class="fact"><span>Формат ответа</span><b id="rd-format">—</b></div>
+          </div>
+          <div class="panes" role="tablist">
+            <button data-pane="input" aria-selected="true">Input</button>
+            <button data-pane="output" aria-selected="false">Output</button>
+            <button data-pane="reasoning" aria-selected="false">Reasoning</button>
+            <button data-pane="response" aria-selected="false">API response</button>
+            <button id="copy">Копировать</button>
+          </div>
+          <pre id="rd-content">—</pre>
+        </div>
+      </div>
+    </div>
+    <div class="sub" style="margin-top:10px">Данные: GET /api/requests restrata через прокси агента. Последние 100 запросов хранятся в памяти сервера до рестарта; включается флагом api_monitor / --api-monitor.</div>
+  </section>
+
+  <!-- ================================================== Эксперты -->
+  <section id="view-experts" hidden>
+    <div class="grid cols-3">
+      <div class="card"><h3>Раскладка 10 496 экспертов</h3><div class="value" id="ex-lay">—</div>
+        <div class="bar"><i id="ex-bar" style="width:0%"></i></div>
+        <div class="sub" id="ex-lay-sub">VRAM / RAM (mlock) / диск</div></div>
+      <div class="card"><h3>Hit rate кэша</h3><div class="value" id="ex-hit">—</div>
+        <div class="sub">доля обращений, попавших в VRAM (из лога движка)</div></div>
+      <div class="card"><h3>Кэш разговоров</h3><div class="value" id="ex-cc">—</div>
+        <div class="sub" id="ex-cc-sub">припаркованные разговоры / их память</div></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h3>Тепловая карта экспертов (/api/expert-heat)</h3>
+      <div class="sub" id="ex-heat-sub">—</div>
+      <details id="ex-heat-wrap"><summary>показать JSON</summary><pre id="ex-heat">—</pre></details>
+      <div class="sub" style="margin-top:8px">Полная canvas-сетка тепла — в нативном вебе (:8085, вкладка Experts, включается на поддерживаемых моделях). Формат эндпоинта — serve/expert_heat.py движка.</div>
+      <p><button class="act" id="ex-heat-refresh">Обновить</button></p>
+    </div>
+  </section>
+
+  <!-- ================================================== Изображения -->
+  <section id="view-images" hidden>
+    <div class="card">
+      <h3>Сгенерировать изображение</h3>
+      <textarea id="img-prompt" rows="3" placeholder="Опишите изображение…"></textarea>
+      <div class="imgrow">
+        <label>Размер
+          <select id="img-size"><option>1024x1024</option><option>1536x1024</option><option>1024x1536</option><option>768x768</option><option>512x512</option></select></label>
+        <label>Seed <input id="img-seed" type="number" min="0" placeholder="случайный" style="width:120px"></label>
+        <button class="act primary" id="img-go">Сгенерировать</button>
+        <span class="sub" id="img-status">одна картинка за раз; текстовый запрос её дождётся (и наоборот)</span>
+      </div>
+      <div class="imgres" id="img-res"></div>
+    </div>
+  </section>
+
+  <!-- ================================================== О программе -->
+  <section id="view-about" hidden>
+    <div class="grid cols-2">
+      <div class="card">
+        <h3>Что это</h3>
+        <p style="margin:6px 0">Единая панель restrata: системные метрики хоста и GPU + вкладки нативного веба PolyStrata
+        (Монитор, Requests, Эксперты, Изображения), собранные на одном порту.</p>
+        <table><tbody id="about-rows"></tbody></table>
+        <div class="sub" style="margin-top:8px">Панель только читает: действия (выбор модели, «Выгрузить», слоты разговоров)
+          — в <a id="about-native" href="#" style="color:var(--accent)">нативном вебе :8085</a>.</div>
+      </div>
+      <div class="card">
+        <h3>Источники данных</h3>
+        <table><tbody>
+          <tr><td>Система</td><td>/api/metrics агента: sysfs GPU/вентиляторы, /proc/diskstats (методика OCCT Disk Test: IOPS, MiB/s, %util), /proc/meminfo, /data/metrics.json (писатель в restrata)</td></tr>
+          <tr><td>Монитор</td><td>GET /metrics restrata через read-only прокси агента — тот же источник, что у нативной вкладки</td></tr>
+          <tr><td>Requests</td><td>GET /api/requests[?id=] — API-монитор сервера (последние 100 запросов)</td></tr>
+          <tr><td>Эксперты</td><td>/data/metrics.json + GET /api/expert-heat</td></tr>
+          <tr><td>Изображения</td><td>POST /v1/images/generations через прокси (только если модель поддерживает)</td></tr>
+        </tbody></table>
+        <div class="sub" style="margin-top:10px">Документация: INSTALL.md — §9 тюнинг gfx906, §13 вентиляторы; A/B-стенд xxdoman (:8086/8091). Прокси: только разрешённые пути, кэш 1 с, произвольные запросы не проходят.</div>
+      </div>
+    </div>
+  </section>
 </main>
 <footer>
-  <div>обновление раз в 2 с · агент: <a href="/api/metrics" target="_blank">/api/metrics</a> · <a id="monitor-link" href="http://127.0.0.1:8085/api-monitor" target="_blank">монитор запросов restrata ↗</a></div>
+  <div>обновление раз в 2 с · <a href="/api/metrics" target="_blank">/api/metrics</a> · <a href="/proxy/metrics" target="_blank">/proxy/metrics</a> · <a id="monitor-link" href="#" target="_blank">нативный API-монитор ↗</a></div>
   <div id="ts">—</div>
 </footer>
 <script>
+"use strict";
 const $ = id => document.getElementById(id);
 const j = v => (v === undefined || v === null) ? "—" : v;
 const sparkData = [];
 const fanLog = [];   // журнал турбины с открытия страницы: {t, temp, rpm, pwm} — источник CSV-отчёта
+let activeTab = "system";
+let AG = null, PM = null;                 // agent /api/metrics, restrata /metrics через прокси
+let REQ = null, SEL = null, DET = null, pane = "input", reqTimer = null;
+const STATE_RU = {idle:"Ожидание", generating:"Генерация", reading:"Чтение весов", queued:"В очереди",
+                  unloaded:"Выгружена", error:"Ошибка", disconnected:"Обрыв", loading:"Загрузка"};
+const REQ_RU = {completed:"завершён", generating:"генерация", queued:"в очереди", reading:"чтение",
+                loading:"загрузка", error:"ошибка", disconnected:"обрыв"};
 function setBar(el, pct) { el.style.width = Math.max(0, Math.min(100, pct)) + "%";
   el.className = pct > 92 ? "danger" : pct > 80 ? "warn" : ""; }
-async function jget(url, timeoutMs = 4000) {
+async function jget(url, timeoutMs = 4500) {
   const c = new AbortController(); const t = setTimeout(() => c.abort(), timeoutMs);
-  try { const r = await fetch(url, {cache: "no-store", signal: c.signal}); clearTimeout(t);
-        if (!r.ok) throw new Error("HTTP " + r.status); return await r.json(); }
+  try { const r = await fetch(url, {cache: "no-store", signal: c.signal});
+        clearTimeout(t); const body = await r.text();
+        let v; try { v = JSON.parse(body); } catch (e) { v = body; }
+        if (!r.ok) { const msg = (v && v.error && v.error.message) || ("HTTP " + r.status);
+                     throw new Error(msg); }
+        return v; }
   finally { clearTimeout(t); }
 }
-function render(m) {
-  // gpu
+const fmtObj = v => typeof v === "string" ? v : JSON.stringify(v, null, 2);
+const sec2 = n => typeof n === "number" ? n.toFixed(2) + " с" : "—";
+const tps = (n, ms) => (typeof n === "number" && typeof ms === "number" && ms > 0) ? (n / (ms / 1000)).toFixed(1) : "—";
+
+/* ------------------------------------------------ вкладки */
+function showTab(name) {
+  activeTab = name;
+  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+  for (const s of document.querySelectorAll("main > section")) s.hidden = (s.id !== "view-" + name);
+  if (name === "requests") { refreshRequests(); if (!reqTimer) reqTimer = setInterval(refreshRequests, 3000); }
+  else if (reqTimer) { clearInterval(reqTimer); reqTimer = null; }
+  if (name === "experts") fetchHeat();
+}
+for (const b of document.querySelectorAll(".tabs button"))
+  b.addEventListener("click", () => showTab(b.dataset.tab));
+for (const b of document.querySelectorAll(".panes button[data-pane]"))
+  b.addEventListener("click", () => { pane = b.dataset.pane;
+    for (const x of document.querySelectorAll(".panes button[data-pane]")) x.setAttribute("aria-selected", String(x === b));
+    if (DET) $("rd-content").textContent = fmtObj(DET[pane] ?? "— (нет данных)"); });
+$("copy").addEventListener("click", () => navigator.clipboard && navigator.clipboard.writeText($("rd-content").textContent));
+
+/* ------------------------------------------------ Система (как раньше) */
+function renderSystem() {
+  const m = AG; if (!m) return;
   const g = (m.gpu || [])[0] || {};
   if (g.vram_total_gib) {
     $("gpu-vram").innerHTML = `${g.vram_used_gib.toFixed(2)}<small>/ ${g.vram_total_gib.toFixed(2)} GiB</small>`;
@@ -136,9 +391,8 @@ function render(m) {
     $("gpu-fan").innerHTML = f.rpm ? `${f.rpm}<small>RPM</small>` : (fpct === null ? "—" : fpct + "<small>%</small>");
     const modeTxt = f.mode === "manual" ? "ручной" : f.mode === "auto" ? "авто (VBIOS)" : f.mode === "off" ? "выключен" : "режим неизвестен";
     $("gpu-fan-sub").textContent = (fpct === null ? "" : fpct + "% PWM · ") + modeTxt + ` · ${fg.chip}`;
-    // OCCT-стиль: графики температуры/оборотов во время нагрузки + журнал для отчёта
     fanLog.push({ t: Date.now(), temp: g.temp_c ?? null, rpm: f.rpm ?? null, pwm: f.pwm ?? null });
-    if (fanLog.length > 600) fanLog.shift();           // ~20 мин при опросе 2 с
+    if (fanLog.length > 600) fanLog.shift();
     const temps = fanLog.map(x => x.temp).filter(v => v !== null);
     const rpms = fanLog.map(x => x.rpm).filter(v => v !== null);
     if (temps.length) {
@@ -157,12 +411,10 @@ function render(m) {
     $("gpu-fan").textContent = "—";
     $("gpu-fan-sub").textContent = "hwmon без pwm/fan — пассивная карта или VBIOS без fan-таблицы";
   }
-  // host ram
   const h = m.host || {};
   $("host-ram").innerHTML = `${j(h.ram_avail_gib)}<small>GiB свободно</small>`;
   setBar($("host-ram-bar"), j(h.ram_used_pct));
   $("host-ram-sub").textContent = `всего ${j(h.ram_total_gib)} GiB · load ${j(h.loadavg)}`;
-  // strata sidecar metrics (писатель в restrata)
   const s = m.strata || {};
   $("st-loaded").textContent = s.loaded === undefined ? "—" : (s.loaded ? "загружена" : "не загружена");
   $("st-model").textContent = s.model || "—";
@@ -172,10 +424,10 @@ function render(m) {
   $("st-experts-sub").textContent = `в VRAM / в RAM (mlock) / на диске · всего ${j(e.total)}`;
   $("host-ram-lck").innerHTML = s.vmlck_gib === undefined ? "—" : `${j(s.vmlck_gib)}<small>GiB</small>`;
   $("host-ram-lck-sub").textContent = s.vmrss_gib ? `VmRSS ${s.vmrss_gib} GiB · VmSwap ${j(s.vmswap_gib)} GiB` : "—";
-  const tps = s.decode_tps;
-  if (tps) {
-    sparkData.push(tps); if (sparkData.length > 40) sparkData.shift();
-    $("st-tps").innerHTML = `${tps.toFixed(1)}<small>ток/с</small>`;
+  const tpsv = s.decode_tps;
+  if (tpsv) {
+    sparkData.push(tpsv); if (sparkData.length > 40) sparkData.shift();
+    $("st-tps").innerHTML = `${tpsv.toFixed(1)}<small>ток/с</small>`;
     const mx = Math.max(...sparkData, 1);
     $("tps-spark").innerHTML = sparkData.map(v => `<i style="height:${Math.max(4, 100*v/mx)}%"></i>`).join("");
     $("st-tps-sub").textContent = `пик ${Math.max(...sparkData).toFixed(1)} · мин ${Math.min(...sparkData).toFixed(1)} · n=${sparkData.length}`;
@@ -189,18 +441,15 @@ function render(m) {
     ["Uptime агента", Math.floor((m.uptime_s || 0) / 60) + " мин"],
     ["Load average", j(h.loadavg)],
   ].map(r => `<tr><td>${r[0]}</td><td>${j(r[1])}</td></tr>`).join("");
-  // disks
   const disks = m.disks || [];
   $("disk-rows").innerHTML = disks.length ? disks.map(d => {
     const hot = d.util_pct > 80;
     return `<tr${hot ? ' style="color:var(--warn)"' : ""}><td>${d.dev}</td><td>${d.r_mibs} МиБ/с</td><td>${d.w_mibs} МиБ/с</td><td>${d.r_iops} / ${d.w_iops}</td><td>${d.util_pct}%</td></tr>`;
   }).join("") : '<tr class="dim"><td colspan="5">простой — диск не читается (цель: так и должно быть при генерации)</td></tr>';
-  // board fans
   const bf = (m.fans || {}).board || [];
   $("board-fan-rows").innerHTML = bf.length ? bf.map(c => (c.fans || []).map(f =>
     `<tr><td>${c.chip}</td><td>${f.fan}</td><td>${j(f.rpm)}</td><td>${f.pwm === undefined || f.pwm === null ? "—" : Math.round(100 * f.pwm / 255) + "%"}</td><td>${f.mode === "manual" ? "ручной" : f.mode === "auto" ? "авто" : f.mode || "—"}</td></tr>`
   ).join("")).join("") : '<tr class="dim"><td colspan="5">чипы вентиляторов не найдены — на хосте: sudo sensors-detect и подгрузка nct6775/it87 (INSTALL §13.3)</td></tr>';
-  // alerts
   const al = [];
   if ((s.vmswap_gib || 0) > 0.1) al.push("Движок свопится: закройте приложения или уменьшите STRATA_CONV_CACHE_MIB.");
   const rdev = disks.find(d => d.r_mibs > 50);
@@ -215,18 +464,192 @@ function render(m) {
   $("ts").textContent = "обновлено " + new Date().toLocaleTimeString("ru");
   $("conn-dot").className = "dot ok"; $("conn-text").textContent = "в сети";
 }
-async function tick() {
-  try {
-    const m = await jget("/api/metrics");
-    render(m);
-  } catch (e) {
-    $("conn-dot").className = "dot err"; $("conn-text").textContent = "агент недоступен: " + e.message;
+
+/* ------------------------------------------------ Монитор (нативная вкладка) */
+function renderMonitor() {
+  if (!PM) {
+    $("mon-state").textContent = "сервер /metrics недоступен";
+    $("mon-state").className = "badge unloaded";
+    $("mon-req-rows").innerHTML = '<tr class="dim"><td colspan="9">нет ответа от restrata /metrics (прокси /proxy/metrics)</td></tr>';
+    return;
   }
+  const live = PM.live || {}, eng = PM.engine || {}, hw = PM.hardware || {}, st = PM.hardware_static || {};
+  const state = live.state || (PM.engine ? "idle" : "unloaded");
+  $("mon-state").textContent = STATE_RU[state] || state;
+  $("mon-state").className = "badge " + state;
+  $("mon-phase").textContent = live.queued ? `в очереди: ${live.queued}` : (live.phase || (state === "generating" ? "стрим ответа" : "—"));
+  $("mon-uptime").textContent = eng.model ? `${eng.model}` : "—";
+  if (live.generated && live.max_tokens) {
+    const p = 100 * live.generated / live.max_tokens;
+    $("mon-progress").style.width = p + "%";
+    $("mon-progress-sub").textContent = `${live.generated} / ${live.max_tokens} ток. · ${j(live.elapsed_s)} с · среднее ${j(live.tok_s_mean)} ток/с`;
+  } else { $("mon-progress").style.width = "0%"; $("mon-progress-sub").textContent = "—"; }
+  // мини-карточки: restrata hardware + наши диски
+  $("mon-tok").innerHTML = j(live.tok_s) + "<small>ток/с</small>";
+  $("mon-gpuutil").innerHTML = j(hw.gpu_util === undefined ? undefined : hw.gpu_util + "") + "<small>%</small>";
+  if (hw.gpu_mem_total) $("mon-vram").innerHTML = `${(hw.gpu_mem_used/1024).toFixed(1)}<small>/${(hw.gpu_mem_total/1024).toFixed(0)} GiB</small>`;
+  else { const g0 = ((AG||{}).gpu||[])[0] || {}; $("mon-vram").innerHTML = g0.vram_total_gib ? `${g0.vram_used_gib.toFixed(1)}<small>/${g0.vram_total_gib.toFixed(0)} GiB</small>` : "—"; }
+  $("mon-temp").innerHTML = j(hw.gpu_temp === undefined ? undefined : hw.gpu_temp + "") + "<small>°C</small>";
+  $("mon-power").innerHTML = j(hw.gpu_power === undefined ? undefined : hw.gpu_power + "") + "<small>Вт</small>";
+  const dsk = ((AG||{}).disks||[]).find(d => d.r_mibs > 0.1) || {};
+  $("mon-disk").innerHTML = dsk.r_mibs !== undefined ? dsk.r_mibs.toFixed(1) + "<small>МиБ/с</small>" : "0<small>МиБ/с</small>";
+  // контекст
+  const ctxMax = eng.max_context || PM.cache_max_tokens;
+  if (ctxMax && (live.prompt_read !== undefined || live.generated !== undefined)) {
+    const used = (live.prompt_total || live.prompt_tokens || 0), ans = live.generated || 0;
+    $("ctx-c").textContent = live.prompt_read !== undefined ? `${Math.max(0, used - (live.prompt_read||0)).toLocaleString("ru")} ток.` : "—";
+    $("ctx-r").textContent = j(live.prompt_read);
+    $("ctx-a").textContent = `${ans.toLocaleString("ru")} ток.`;
+    $("ctx-f").textContent = `${Math.max(0, ctxMax - used - ans).toLocaleString("ru")} ток.`;
+  } else $("mon-ctx").innerHTML = '<div class="sub">нет активного запроса — заполнение появится во время генерации</div>';
+  // бары
+  const se = ((AG||{}).strata||{}).experts || {};
+  if (se.vram && se.total) { $("mon-slots").textContent = `${se.vram} / ${se.total}`; setBar($("mon-slots-bar"), 100*se.vram/se.total); }
+  const hst = (AG||{}).host || {};
+  if (hst.ram_used_pct !== undefined) { $("mon-ram").textContent = `${j(hst.ram_used_pct)}%`; setBar($("mon-ram-bar"), hst.ram_used_pct); }
+  const tc = hw.gpu_temp !== undefined ? hw.gpu_temp : ((AG||{}).gpu||[])[0]?.temp_c;
+  if (tc !== undefined) { $("mon-temp2").textContent = tc + "°C"; setBar($("mon-temp-bar"), 100*tc/90); }
+  // кэш разговоров + totals
+  const cc = PM.conversation_cache || {};
+  const ccRows = Object.entries(cc).filter(([,v]) => v !== null && (typeof v !== "object")).slice(0, 6)
+    .map(([k, v]) => `<tr><td>${k}</td><td>${j(v)}</td></tr>`).join("");
+  $("mon-cc").innerHTML = ccRows || '<tr class="dim"><td>нет данных</td></tr>';
+  const t = PM.totals || {};
+  $("mon-totals").textContent = `всего запросов: ${j(t.requests)} · прочитано ${j(t.prompt_tokens)} ток. (кэш: ${j(t.reused)}) · сгенерировано ${j(t.output_tokens)} ток.`;
+  // последние запросы
+  const rows = PM.requests || [];
+  $("mon-req-rows").innerHTML = rows.length ? rows.map(r => {
+    const u = r.usage || {}, tm = r.timings || {};
+    const pre = (typeof tm.prompt_n === "number" && tm.prompt_ms > 0) ? (tm.prompt_n / (tm.prompt_ms/1000)).toFixed(0) : "—";
+    const dec = (typeof tm.predicted_n === "number" && tm.predicted_ms > 0) ? (tm.predicted_n / (tm.predicted_ms/1000)).toFixed(1) : "—";
+    const st8 = REQ_RU[r.state] || r.state;
+    return `<tr><td>${new Date((r.started_at||0)*1000).toLocaleTimeString("ru")}</td><td><span class="tag ${r.state}">${st8}</span></td>`+
+      `<td>${j(u.prompt_tokens)}</td><td>${j(r.reused)}</td><td>${j(u.completion_tokens)}</td><td>${pre}</td><td>${dec}</td>`+
+      `<td>${j(r.expert_hit_pct !== undefined ? r.expert_hit_pct + "%" : undefined)}</td><td>${j(r.wallclock_s !== undefined ? r.wallclock_s.toFixed(2) + " с" : undefined)}</td></tr>`;
+  }).join("") : '<tr class="dim"><td colspan="9">запросов ещё не было</td></tr>';
+  // вкладка «Изображения» видна, только если движок умеет (как в нативном вебе)
+  $("tab-images").hidden = !(eng.images === true || (PM.image_generation || {}).enabled === true);
+  renderPill(state);
+  $("about-rows").innerHTML = [
+    ["Модель", eng.model || "—"],
+    ["Контекст", eng.max_context ? Number(eng.max_context).toLocaleString("ru") + " ток." : "—"],
+    ["GPU", st.gpu_name || ((AG||{}).gpu||[]).length ? (st.gpu_name || "amdgpu") : "—"],
+    ["Uptime сервера", PM.uptime_s ? Math.floor(PM.uptime_s/60) + " мин" : "—"],
+    ["API", (PM.dialects || []).join(", ") || "/v1/chat/completions"],
+  ].map(r => `<tr><td>${r[0]}</td><td>${j(r[1])}</td></tr>`).join("");
 }
-// ссылку на монитор строим от текущего origin хоста (порт 8085 рядом с 8087)
+function renderPill(state) {
+  const pill = $("pill");
+  const cls = (state === "idle") ? "ok" : ["generating","reading","queued","loading"].includes(state) ? "busy" : (state === "unloaded" ? "" : "err");
+  pill.className = "pill " + cls;
+  $("pill-text").textContent = STATE_RU[state] || "подключение…";
+}
+
+/* ------------------------------------------------ Requests */
+async function refreshRequests() {
+  try { REQ = await jget("/proxy/requests"); }
+  catch (e) {
+    $("req-list").innerHTML = `<div class="empty">API-монитор недоступен:<br>${e.message}<br><br>Включается флагом api_monitor в конфиге модели или --api-monitor.</div>`;
+    return;
+  }
+  const list = (REQ && REQ.requests) || [];
+  if (!list.length) { $("req-list").innerHTML = '<div class="empty">Запросов ещё не было — API-вызовы появятся здесь автоматически.</div>'; return; }
+  $("req-list").innerHTML = list.map(r => {
+    const tm = r.timings || {};
+    const spd = (typeof tm.predicted_n === "number" && tm.predicted_ms > 0) ? (tm.predicted_n / (tm.predicted_ms/1000)).toFixed(1) + " т/с" : "";
+    return `<button class="req${SEL === r.id ? " sel" : ""}" data-id="${r.id}">
+      <div class="row"><span>${new Date((r.started_at||0)*1000).toLocaleTimeString("ru")}</span><span class="tag ${r.state}">${REQ_RU[r.state] || r.state}</span></div>
+      <div class="ep">POST ${j(r.path)}</div>
+      <div class="row"><span>${r.id}</span><span>${r.wallclock_s !== undefined ? r.wallclock_s.toFixed(2) + " с" : ""} ${spd}</span></div>
+    </button>`;
+  }).join("");
+  for (const b of $("req-list").querySelectorAll(".req"))
+    b.addEventListener("click", () => { SEL = b.dataset.id; showDetail(); });
+}
+async function showDetail() {
+  if (!SEL) return;
+  try { DET = await jget("/proxy/requests?id=" + encodeURIComponent(SEL)); }
+  catch (e) { $("rd-title").textContent = "—"; $("rd-content").textContent = "детали недоступны: " + e.message; }
+  if (!DET) return;
+  $("req-none").hidden = true; $("req-detail").hidden = false;
+  $("rd-title").textContent = `${DET.id} · POST ${j(DET.path)}`;
+  $("rd-state").textContent = REQ_RU[DET.state] || DET.state;
+  $("rd-state").className = "tag " + DET.state;
+  $("rd-time").textContent = `модель: ${j(DET.model)} · начат ${new Date((DET.started_at||0)*1000).toLocaleTimeString("ru")}`;
+  const tm = DET.timings || {}, u = DET.usage || {};
+  $("rd-wall").textContent = sec2(DET.wallclock_s);
+  $("rd-load").textContent = sec2(DET.load_s);
+  $("rd-queue").textContent = sec2(DET.queue_s);
+  $("rd-first").textContent = sec2(DET.first_token_s);
+  $("rd-prompt").textContent = j(u.prompt_tokens);
+  $("rd-out").textContent = j(u.completion_tokens);
+  $("rd-speed").textContent = (typeof tm.predicted_n === "number" && tm.predicted_ms > 0) ? (tm.predicted_n / (tm.predicted_ms/1000)).toFixed(1) + " т/с" : "—";
+  $("rd-format").textContent = j(DET.format);
+  $("rd-content").textContent = fmtObj(DET[pane] ?? "— (нет данных)");
+}
+
+/* ------------------------------------------------ Эксперты */
+async function fetchHeat() {
+  $("ex-heat-sub").textContent = "запрос…";
+  try {
+    const heat = await jget("/proxy/expert-heat");
+    $("ex-heat").textContent = fmtObj(heat);
+    const keys = Object.keys(heat || {});
+    $("ex-heat-sub").textContent = keys.length ? `получено, ключи: ${keys.join(", ")}` : "пустой ответ";
+    $("ex-heat-wrap").open = !keys.length;
+  } catch (e) { $("ex-heat-sub").textContent = "недоступно: " + e.message + " (эндпоинт включается на поддерживаемых моделях)"; }
+}
+$("ex-heat-refresh").addEventListener("click", fetchHeat);
+function renderExperts() {
+  const s = ((AG||{}).strata) || {}, e = s.experts || {};
+  if (e.vram !== undefined) {
+    $("ex-lay").innerHTML = `${j(e.vram)}<small>/ ${j(e.ram)} / ${j(e.disk)}</small>`;
+    if (e.total) setBar($("ex-bar"), 100*e.vram/e.total);
+    $("ex-lay-sub").textContent = `в VRAM / в RAM (mlock) / на диске · всего ${j(e.total)}`;
+  }
+  $("ex-hit").textContent = s.expert_hit_pct ? s.expert_hit_pct.toFixed(1) + "%" : "—";
+  const cc = (PM||{}).conversation_cache || {};
+  const parked = cc.parked !== undefined ? cc.parked : (cc.conversations !== undefined ? cc.conversations : null);
+  $("ex-cc").textContent = parked !== null ? String(parked) : "—";
+  const mem = cc.mem_gib ?? cc.memory_gib ?? cc.ram_gib;
+  $("ex-cc-sub").textContent = mem !== undefined ? `память: ${mem} GiB` : "данные /metrics (кэш разговоров)";
+}
+
+/* ------------------------------------------------ Изображения */
+$("img-go").addEventListener("click", async () => {
+  const prompt = $("img-prompt").value.trim();
+  if (!prompt) { $("img-status").textContent = "опишите изображение"; return; }
+  $("img-status").textContent = "генерация… (одна за раз)";
+  const body = { prompt, size: $("img-size").value, n: 1 };
+  const seed = $("img-seed").value;
+  if (seed !== "") body.seed = Number(seed);
+  try {
+    const r = await fetch("/proxy/images", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) });
+    const v = await r.json();
+    if (!r.ok) throw new Error((v.error && v.error.message) || "HTTP " + r.status);
+    const d = (v.data || [])[0] || {};
+    const src = d.b64_json ? "data:image/png;base64," + d.b64_json : d.url;
+    if (!src) throw new Error("в ответе нет изображения");
+    const img = document.createElement("img"); img.src = src; img.alt = prompt;
+    $("img-res").prepend(img);
+    $("img-status").textContent = "готово · одна картинка за раз; текстовый запрос её дождётся";
+  } catch (e) { $("img-status").textContent = "ошибка: " + e.message; }
+});
+
+/* ------------------------------------------------ общий цикл */
+async function tick() {
+  try { AG = await jget("/api/metrics"); renderSystem(); }
+  catch (e) { $("conn-dot").className = "dot err"; $("conn-text").textContent = "агент недоступен: " + e.message; }
+  try { PM = await jget("/proxy/metrics"); } catch (e) { PM = null; }
+  renderMonitor();
+  if (activeTab === "experts") renderExperts();
+}
+// ссылки на нативный веб строим от текущего hostname (порт 8085 рядом с 8087)
 try {
-  const u = new URL(location.href); u.port = "8085"; u.pathname = "/api-monitor";
-  $("monitor-link").href = u.href; $("restrata-link").href = u.origin;
+  const u = new URL(location.href); u.port = "8085"; u.pathname = "/"; u.hash = "";
+  $("native-link").href = u.href; $("about-native").href = u.href;
+  const um = new URL(u.href); um.pathname = "/api-monitor";
+  $("monitor-link").href = um.href; $("restrata-link").href = u.href;
 } catch (e) {}
 // экспорт журнала турбины в CSV (аналог тестового отчёта OCCT)
 $("fan-csv").onclick = () => {
