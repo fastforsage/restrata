@@ -35,7 +35,8 @@
     ".rp{font:13px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}",
     ".rp .rp-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}",
     ".rp .rp-card{border:1px solid var(--line,rgba(128,128,128,.25));border-radius:16px;padding:16px 18px;background:var(--card,rgba(128,128,128,.06));display:flex;flex-direction:column;min-height:128px}",
-    ".rp .rp-card h3{font-size:12px;color:var(--muted,rgba(128,128,128,.8));margin:0 0 10px;font-weight:500;letter-spacing:.01em}",
+    ".rp .rp-card h3{font-size:12px;color:var(--muted,rgba(128,128,128,.8));margin:0 0 10px;font-weight:500;letter-spacing:.01em;display:flex;align-items:center;gap:7px}",
+    ".rp h3 svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.6;opacity:.75;flex:none;overflow:visible}",
     ".rp .rp-big{font-size:30px;font-weight:700;letter-spacing:-.02em;line-height:1.05}",
     ".rp .rp-big.mid{font-size:21px}",
     ".rp .rp-big small{font-size:14px;font-weight:500;color:var(--muted,rgba(128,128,128,.8));margin-left:5px}",
@@ -116,6 +117,11 @@
       + '<div id="' + id + '">—</div></div>';
   }
 
+  /* целые диски без партиций (nvme0n1p2, sda1 — мимо) */
+  function wholeDisks(list) {
+    return (list || []).filter(function (x) { return !/\d$/.test(x.dev) || /^nvme\d+n\d+$/.test(x.dev); });
+  }
+
   function build() {
     var style = document.createElement("style");
     style.textContent = CSS;
@@ -194,25 +200,30 @@
     if (bar) bar.style.width = (live.generated && live.max_tokens ? pct(live.generated, live.max_tokens)
       : state === "reading" && live.prompt_total ? pct(live.prompt_read, live.prompt_total) : 0) + "%";
 
-    set("rp-speed", '<div style="display:flex;justify-content:space-between"><div><div class="rp-big">'
-      + (live.tok_s ? fmt(live.tok_s, 1) : "—") + '</div><div class="rp-sub">Decode</div></div>'
-      + '<div style="text-align:right"><div class="rp-big">' + (live.prefill_tok_s_mean ? fmt(live.prefill_tok_s_mean) : "—")
-      + '</div><div class="rp-sub">Prefill</div></div></div>');
+    set("rp-speed", '<div style="display:flex;gap:12px"><div style="flex:1"><div class="rp-big">'
+      + (live.tok_s ? fmt(live.tok_s, 1) : "—") + '</div><div class="rp-sub" style="margin-top:4px">Decode</div></div>'
+      + '<div style="flex:1;text-align:right"><div class="rp-big">' + (live.prefill_tok_s_mean ? fmt(live.prefill_tok_s_mean) : "—")
+      + '</div><div class="rp-sub" style="margin-top:4px">Prefill</div></div></div>');
     set("rp-gpu", '<div class="rp-big">' + fmt(hw.gpu_util) + "<small>%</small></div><div class=\"rp-sub\">" + (st.gpu_name || "AMD Radeon") + "</div>"
       + '<div class="rp-spark">' + sparkHTML(pushS("gpu", hw.gpu_util || 0), colorOf("teal")) + "</div>");
-    var vUsed = hw.gpu_mem_used ? hw.gpu_mem_used / 1024 : (D && D.gpu && D.gpu[0] && D.gpu[0].vram_used_gib);
-    var vTot = hw.gpu_mem_total ? hw.gpu_mem_total / 1024 : (D && D.gpu && D.gpu[0] && D.gpu[0].vram_total_gib);
-    set("rp-vram", vTot ? '<div class="rp-big">' + fmt(vUsed, 1) + "<small>/ " + fmt(vTot, 0) + " GiB</small></div>"
-      + '<div class="rp-lvl"><i style="width:' + pct(vUsed, vTot).toFixed(0) + '%"></i></div>' : "—");
+    var vMemU = hw.gpu_mem_used, vMemT = hw.gpu_mem_total;
+    if (!vMemU && D && D.gpu && D.gpu[0]) { vMemU = D.gpu[0].vram_used_gib; vMemT = D.gpu[0].vram_total_gib; }
+    if (vMemU > 1e8) { vMemU = vMemU / 1073741824; vMemT = (vMemT || 0) / 1073741824; }  // байты -> GiB
+    else if (vMemU > 0) { vMemU = vMemU / 1024; vMemT = (vMemT || 0) / 1024; }           // МиБ -> GiB
+    set("rp-vram", vMemU ? '<div class="rp-big">' + fmt(vMemU, 1) + "<small>/ " + fmt(vMemT, 0) + " GiB</small></div>"
+      + '<div class="rp-lvl"><i style="width:' + pct(vMemU, vMemT).toFixed(0) + '%"></i></div>' : "—");
     set("rp-temp", '<div class="rp-big">' + fmt(hw.gpu_temp) + "<small>°C</small></div><div class=\"rp-sub\">порог алерта 80°</div>"
       + '<div class="rp-spark">' + sparkHTML(pushS("temp", hw.gpu_temp || 0), colorOf("amber")) + "</div>");
     set("rp-pow", '<div class="rp-big">' + fmt(hw.gpu_power) + "<small>Вт</small></div><div class=\"rp-sub\">лимит " + (hw.gpu_power_limit ? fmt(hw.gpu_power_limit) + " Вт" : "—") + "</div>"
       + '<div class="rp-spark">' + sparkHTML(pushS("pow", hw.gpu_power || 0), colorOf("green")) + "</div>");
-    set("rp-pcie", '<div class="rp-big mid">' + (st.pcie_gen ? "Gen" + st.pcie_gen + (st.pcie_width ? " <small>x" + st.pcie_width + "</small>" : "") : "—") + "</div><div class=\"rp-sub\">" + (st.pcie_note || "") + "</div>");
+    var pGen = hw.pcie_gen || st.pcie_gen || hw.pcie_gen_current || st.pcie, pW = hw.pcie_width || st.pcie_width;
+    set("rp-pcie", '<div class="rp-big mid">' + (pGen ? "Gen" + String(pGen).replace(/^gen/i, "") + (pW ? " <small>x" + pW + "</small>" : "") : "—") + "</div><div class=\"rp-sub\">" + (st.pcie_note || "") + "</div>");
     set("rp-cpu", '<div class="rp-big">' + fmt(hw.cpu_pct) + "<small>%</small></div><div class=\"rp-sub\">" + (st.cpu_name || "") + "</div>"
       + '<div class="rp-spark">' + sparkHTML(pushS("cpu", hw.cpu_pct || 0), colorOf("teal")) + "</div>");
-    set("rp-disk0", '<div class="rp-big">' + fmt(hw.disk_read ? hw.disk_read / 1048576 : null, 1) + "<small>МиБ/с</small></div><div class=\"rp-sub\">read · цель при генерации ~0</div>"
-      + '<div class="rp-spark">' + sparkHTML(pushS("disk", hw.disk_read ? hw.disk_read / 1048576 : 0), colorOf("blue")) + "</div>");
+    var dsum = 0; var dd = wholeDisks((D && D.disks) || []); for (var di = 0; di < dd.length; di++) dsum += dd[di].r_mibs;
+    var drM = dsum > 0.05 ? dsum : (hw.disk_read ? (hw.disk_read > 1e7 ? hw.disk_read / 1048576 : hw.disk_read) : null);
+    set("rp-disk0", '<div class="rp-big">' + fmt(drM, 1) + "<small>МиБ/с</small></div><div class=\"rp-sub\">read · цель при генерации ~0</div>"
+      + '<div class="rp-spark">' + sparkHTML(pushS("disk", drM || 0), colorOf("blue")) + "</div>");
 
     /* контекст */
     var ctx = eng.max_context || m.cache_max_tokens || 0;
@@ -261,7 +272,7 @@
         + '<div class="rp-sub">' + (f.pwm !== undefined ? Math.round(100 * f.pwm / 255) + "% PWM · " : "")
         + '<span class="rp-mode' + (f.mode === "manual" ? " manual" : "") + '">' + (f.mode === "manual" ? "ручной" : f.mode === "auto" ? "авто" : "—") + "</span> · " + (fg.chip || "amdgpu") + "</div>"
         + '<div class="rp-spark">' + sparkHTML(pushS("rpm", f.rpm || 0), colorOf("teal")) + "</div>"
-      : '<div class="rp-big">—</div><div class="rp-sub">hwmon без pwm/fan: пассивная карта или VBIOS без fan-таблицы (§13.2)</div>');
+      : '<div class="rp-big">—</div><div class="rp-sub">нет fan-таблицы в VBIOS (частый случай MI50) — см. INSTALL §13.2</div>');
 
     set("rp-exp", e.total
       ? '<div class="rp-big">' + fmt(e.vram) + "<small>/ " + fmt(e.total) + "</small></div>"
@@ -279,7 +290,7 @@
       + '<div class="rp-sub">VmSwap · mlock ' + (s.vmlck_gib !== undefined ? fmt(s.vmlck_gib, 1) : "—") + " GiB</div>"
       + '<div class="rp-lvl' + ((s.vmswap_gib || 0) > 0.1 ? " amber" : "") + '"><i style="width:' + Math.min(100, (s.vmswap_gib || 0) * 100) + '%"></i></div>');
 
-    var disks = d.disks || [];
+    var disks = wholeDisks(d.disks || []);
     set("rp-disks", disks.length ? disks.map(function (x) {
       return "<tr" + (x.util_pct > 80 ? ' class="hot"' : "") + "><td>" + x.dev + '</td><td class="num">' + fmt(x.r_mibs, 1)
         + ' МиБ/с</td><td class="num">' + fmt(x.w_mibs, 1) + ' МиБ/с</td><td class="num">' + fmt(x.r_iops) + " / " + fmt(x.w_iops)
