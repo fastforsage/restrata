@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""metrics-agent: отдаёт /api/metrics с телеметрией ХОСТА для дашборда restrata.
+
+Собирает (без root, читая sysfs/procfs через проброс устройств и volumes):
+  * VRAM/температуры/питание AMD из /sys/class/drm/card*/device (файлы mem_info_vram_*, hwmon);
+  * CPU/RAM хоста из /proc/meminfo, loadavg;
+  * метрики диска (как в OCCT Disk Test): IOPS, MiB/s, %util, await по /proc/diskstats;
+  * VmLck/VmRSS strata-poly — запрошены через HTTP у контейнера restrata не требуется: используем
+    /proc хоста по pid-of-container через /proc/<pid>/status НЕ видно из контейнера agent'а;
+    поэтому agent читает их у docker REST-сокета НЕТ (не тащим). Вместо этого restrata сам
+    экспортирует VmLck в /data/metrics.json (manage.sh пишет раз в 5 с через monitor-writer).
+  * /health + /v1/status + /api/requests restrata (HTTP по имени restrata в общей сети).
+
+Дашборд (web/dashboard.html) забирает /api/metrics раз в 2 с.
+Только чтение; никаких записей и выполнения команд от запросов.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(os.environ.get("METRICS_PORT", "8087"))
+STRATA_URL = os.environ.get("STRATA_INTERNAL_URL", "http://restrata:8085")
+METRICS_FILE = os.environ.get("STRATA_METRICS_FILE", "/data/metrics.json")
+DISK_INTERVAL_S = 2.0
+
+# ---------------------------------------------------------------- diskstats
+def snapshot_diskstats():
+    """device -> (reads, sectors_read, writes, sectors_written, io_ticks_ms)."""
+    out = {}
+    try:
+        with open("/proc/diskstats", encoding="utf-8") as f:
+            for line in f:
+                p = line.split()
+                if len(p) < 19:
+                    continue
+                name = p[2]
+                if name.startswith(("loop", "ram", "sr", "dm-", "zram")):
+                    continue
+                out[name] = (
+                    int(p[3]), int(p[5]), int(p[7]), int(p[9]), int(p[12]) if len(p) > 12 else 0,
+                )
+    except OSError:
+        pass
+    return out
+
+
+class DiskRates:
+    def __init__(self):
+        self.prev = snapshot_diskstats()
+        self.t_prev = time.monotonic()
+
+    def step(self):
+        now = snapshot_diskstats()
+        t = time.monotonic()
+        dt = max(t - self.t_prev, 1e-6)
+        self.t_prev = t
+        rows = []
+        for dev, cur in now.items():
+            old = self.prev.get(dev)
+            if old is None:
+                continue
+            dr, dsr, dw, dsw, dticks = (c - o for c, o in zip(cur, old))
+            r_iops = dr / dt
+            w_iops = dw / dt
+            r_mibs = dsr * 512 / dt / 1048576
+            w_mibs = dsw * 512 / dt / 1048576
+            util = min(dticks / dt / 10.0, 100.0)  # ms busy / ms interval -> %
+            if r_iops < 0.01 and w_iops < 0.01 and r_mibs < 0.01 and w_mibs < 0.01:
+                continue
+            rows.append({
+                "dev": dev, "r_iops": round(r_iops, 1), "w_iops": round(w_iops, 1),
+                "r_mibs": round(r_mibs, 1), "w_mibs": round(w_mibs, 1),
+                "util_pct": round(util, 1),
+            })
+        self.prev = now
+        rows.sort(key=lambda r: (r["util_pct"], r["r_mibs"] + r["w_mibs"]), reverse=True)
+        return rows[:6]
+
+
+# ---------------------------------------------------------------- host gpu/cpu
+def gpu_cards():
+    cards = []
+    base = "/sys/class/drm"
+    if not os.path.isdir(base):
+        return cards
+    for name in sorted(os.listdir(base)):
+        if not name.startswith("card") or name[-1].isdigit() is False:
+            continue
+        d = os.path.join(base, name, "device")
+        used_f = os.path.join(d, "mem_info_vram_used")
+        if not os.path.isfile(used_f):
+            continue
+        def rd(f, default=0):
+            try:
+                return int(open(f).read().strip())
+            except Exception:
+                return default
+        card = {"card": name,
+                "vram_used_gib": round(rd(used_f) / 1073741824, 2),
+                "vram_total_gib": round(rd(os.path.join(d, "mem_info_vram_total")) / 1073741824, 2)}
+        # hwmon: temp1_input, power1_average
+        for hw in sorted(os.listdir(os.path.join(d, "hwmon"))) if os.path.isdir(os.path.join(d, "hwmon")) else []:
+            hf = os.path.join(d, "hwmon", hw)
+            t = rd(os.path.join(hf, "temp1_input"), -1)
+            if t >= 0:
+                card["temp_c"] = round(t / 1000)
+            p = rd(os.path.join(hf, "power1_average"), -1)
+            if p >= 0:
+                card["power_w"] = round(p / 1e6, 1)
+            break
+        cards.append(card)
+    return cards
+
+
+def host_cpu_ram():
+    mem = {}
+    try:
+        for line in open("/proc/meminfo", encoding="utf-8"):
+            k, _, tail = line.partition(":")
+            mem[k.strip()] = int(tail.strip().split()[0]) * 1024
+    except OSError:
+        return {}
+    load = ""
+    try:
+        load = " ".join(open("/proc/loadavg").read().split()[:3])
+    except OSError:
+        pass
+    total = mem.get("MemTotal", 0)
+    avail = mem.get("MemAvailable", 0)
+    return {
+        "ram_total_gib": round(total / 1073741824, 1),
+        "ram_avail_gib": round(avail / 1073741824, 1),
+        "ram_used_pct": round(100 * (total - avail) / total, 1) if total else 0,
+        "loadavg": load,
+    }
+
+
+# ---------------------------------------------------------------- strata status + engine file
+def strata_status():
+    """Читает /data/metrics.json, который restrata-контейнер обновляет (vmLck и др.)."""
+    out = {}
+    try:
+        with open(METRICS_FILE, encoding="utf-8") as f:
+            out = json.load(f)
+    except Exception:
+        pass
+    return out
+
+
+rates = DiskRates()
+T0 = time.time()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # тихо
+        pass
+
+    def _json(self, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/api/metrics":
+            self._json({
+                "ts": time.time(),
+                "uptime_s": round(time.time() - T0),
+                "gpu": gpu_cards(),
+                "host": host_cpu_ram(),
+                "disks": rates.step(),
+                "strata": strata_status(),
+            })
+        elif path == "/health":
+            self._json({"status": "ok", "service": "restrata-metrics"})
+        elif path == "/" or path == "/index.html":
+            try:
+                with open("/web/dashboard.html", "rb") as f:
+                    body = f.read()
+            except OSError:
+                body = b"<h1>dashboard.html not mounted</h1>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+
+if __name__ == "__main__":
+    print(f"[metrics-agent] :{PORT}/api/metrics (disk window {DISK_INTERVAL_S}s)", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

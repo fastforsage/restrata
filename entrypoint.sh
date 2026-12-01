@@ -231,4 +231,52 @@ if idle_unload:
     srv_cmd += ["--idle-unload", idle_unload]
 
 print(f"[restrata] Старт сервера PolyStrata на 0.0.0.0:{PORT} с моделью {model_path.name}", flush=True)
+
+# Писатель /data/metrics.json для sidecar metrics-agent (дашборд на :8087):
+# раз в 5 секунд читает из /data/strata.log раскладку экспертов, hit rate,
+# скорость последних ответов и из /proc — VmLck/VmRSS/VmSwap движка.
+writer = f'''
+import json, re, time, pathlib
+LOG = pathlib.Path("{cfg["log"] if isinstance(cfg.get("log"), str) else "/data/strata.log"}")
+OUT = pathlib.Path("/data/metrics.json")
+def one(pat, cast=float, flags=0):
+    m = re.findall(pat, tail, flags)
+    return cast(m[-1]) if m else None
+while True:
+    try:
+        tail = LOG.read_text(errors="ignore")[-60000:]
+        data = {{
+            "loaded": ("ready:" in tail) or ("loaded: true" in tail),
+            "model": "{slug}",
+            "max_context": int({ctx} or 0),
+            "engine_nice": one(r"nice \\+(\\d+)") or 0,
+            "load_s": one(r"loaded in ([0-9.]+) s"),
+        }}
+        m = re.findall(r"(\\d+) of (\\d+) routed experts in VRAM", tail)
+        if m:
+            v, t = map(int, m[-1]); data["experts"] = {{"vram": v, "total": t, "ram": t - v, "disk": 0}}
+        lk = one(r"([0-9.]+) GiB of experts outside VRAM locked in RAM")
+        if lk and "experts" in data: data["experts"]["ram"] = int(float(lk) * 0 + data["experts"]["ram"])
+        m = re.findall(r"done: (\\d+) tokens in (\\d+) s \\(([0-9.]+) tok/s\\).*?expert cache ([0-9.]+)% hit", tail)
+        if m:
+            data["decode_tps"] = float(m[-1][2]); data["expert_hit_pct"] = float(m[-1][3])
+        pid = None
+        for p in pathlib.Path("/proc").iterdir():
+            if p.name.isdigit():
+                try:
+                    if "strata-poly" in (p / "cmdline").read_bytes().decode(errors="ignore").split("\\x00")[0] or p.name and open(p / "comm").read().strip() == "strata-poly":
+                        pid = p.name; break
+                except OSError:
+                    pass
+        if pid:
+            st = (pathlib.Path(f"/proc/{{pid}}/status")).read_text(errors="ignore")
+            for key, out in (("VmLck", "vmlck_gib"), ("VmRSS", "vmrss_gib"), ("VmSwap", "vmswap_gib")):
+                mm = re.search(rf"{{key}}:\\s+(\\d+) kB", st)
+                if mm: data[out] = round(int(mm.group(1)) / 1048576, 2)
+        OUT.write_text(json.dumps(data))
+    except Exception:
+        pass
+    time.sleep(5)
+'''
+srv_cmd = [PY, "-u", "-c", writer + "\nimport runpy, sys; sys.argv = " + repr(srv_cmd[1:]) + "; runpy.run_path(" + repr(srv_cmd[0]) + ", run_name=\"__main__\")"]
 os.execv(PY, srv_cmd)
