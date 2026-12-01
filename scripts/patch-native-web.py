@@ -68,7 +68,16 @@ REQUESTS_VIEW_NEW = (
 # Скролл внутри вкладок: у родного веба body{overflow:hidden}, а скролл включён белым
 # списком в app.css (`.view--monitor, .view--about, ... { overflow-y: auto }`). Наша
 # вкладка Настроек в этот список не входит — без этого правила она обрезается по высоте.
-RESTATA_CSS = '<style id="restrata-css">#view-settings{overflow-y:auto}</style>\n'
+# Кнопки Images/Experts скрываются CSS (не удаляются: апстримный app.js жёстко
+# дереферсит и кнопки, и секции — удаление из DOM ломает переключение вкладок).
+RESTATA_CSS = ('<style id="restrata-css">#view-settings{overflow-y:auto}'
+               '.st-tab[data-tab="images"],.st-tab[data-tab="experts"]{display:none!important}</style>\n')
+
+FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+               '<rect width="32" height="32" rx="7" fill="#101614"/>'
+               '<path fill="#10b981" fill-rule="evenodd" '
+               'd="M10 7h7.5a5.5 5.5 0 0 1 2.9 10.2L24 25h-4.6l-3-6.5H13.5V25H10V7zm3.5 3.4v4.8h3.8'
+               'a2.4 2.4 0 1 0 0-4.8h-3.8z"/></svg>\n')
 
 LOCALE_DEFAULTS = {  # ключ -> (значение для ru-локали, значение для остальных)
     "tab.settings": ("Настройки", "Settings"),
@@ -154,10 +163,10 @@ def patch_index(html: str, done: list[str]) -> str:
     if "PolyStrata's" in html:
         html = html.replace("PolyStrata's", f"{BRAND}'s")
         _step(done, "index.html: упоминания PolyStrata's -> ReStrata's")
-    # --- стиль для скролла новой вкладки (родной app.css белистит только свои view-классы) ---
+    # --- стиль для скролла новой вкладки + скрытие мёртвых вкладок Images/Experts ---
     if RESTATA_CSS not in html and "</head>" in html:
         html = html.replace("</head>", RESTATA_CSS + "</head>", 1)
-        _step(done, "index.html: скролл вкладки Настройки (#view-settings)")
+        _step(done, "index.html: restrata-css (скролл Настроек, скрытие Images/Experts)")
     # --- кнопка вкладки Settings в навигации ---
     if 'data-tab="settings"' not in html:
         anchor = html.find('<button class="st-tab" role="tab" id="tab-btn-about"')
@@ -226,6 +235,13 @@ def patch(web_dir: pathlib.Path, repo_root: pathlib.Path) -> list[str]:
     html = index.read_text(encoding="utf-8")
     html = patch_index(html, done)
     index.write_text(html, encoding="utf-8")
+    fav = web_dir / "favicon-restrata.svg"
+    if not fav.is_file() or fav.read_text(encoding="utf-8") != FAVICON_SVG:
+        fav.write_text(FAVICON_SVG, encoding="utf-8")
+        done.append("favicon-restrata.svg создан")
+    if 'href="web/favicon.svg"' in html:
+        index.write_text(html.replace('href="web/favicon.svg"', 'href="web/favicon-restrata.svg"', 1), encoding="utf-8")
+        done.append("index.html: фавикон -> ReStrata")
     patch_locales(web_dir, done)
     for name in ("panel.js", "apimon.js"):
         src = repo_root / "scripts" / name

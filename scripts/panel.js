@@ -17,6 +17,9 @@
   var D = null;   // последний PANEL_DATA
   var miss = 0;
   var S = {};     // локальные спарклайны: key -> ring buffer
+  var MK = {};    // значения из /metrics для подсветки/компакта (заполняет renderMetrics)
+  var COMPACT = true;
+  try { COMPACT = (typeof localStorage === "undefined") || localStorage.getItem("strata.compact") !== "0"; } catch (e) {}
 
   function el(id) { return document.getElementById(id); }
   function j(v) { return (v === undefined || v === null) ? "—" : v; }
@@ -64,6 +67,15 @@
     ".rp .rp-cores .c.hot .b i{background:#f59e0b}",
     ".rp .rp-cores .c .n{font-size:9px;color:var(--muted,rgba(128,128,128,.8));font-variant-numeric:tabular-nums}",
     ".rp .w3{grid-column:span 3}.rp .w2{grid-column:span 2}.rp .w4{grid-column:span 4}.rp .w6{grid-column:span 6}",
+    ".rp .rp-sect{grid-column:1/-1;display:flex;align-items:center;gap:10px;margin:10px 0 -2px;font-size:10.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--muted,rgba(128,128,128,.8))}",
+    ".rp .rp-sect i{flex:1;height:1px;background:var(--line,rgba(128,128,128,.22))}",
+    ".rp .rp-card.warn{border-color:#f59e0b}",
+    ".rp .rp-card.crit{border-color:#ef4444}",
+    ".rp .rp-card.warn>h3{color:#d29922}",
+    ".rp .rp-card.crit>h3{color:#e5534b}",
+    ".rp.compact .rp-card.idle{display:none}",
+    "@media (max-width:1200px){.rp .rp-grid{grid-template-columns:repeat(2,1fr)}.rp .w6,.rp .w4,.rp .w3{grid-column:span 2}}",
+    "@media (max-width:720px){.rp .rp-grid{grid-template-columns:1fr}.rp .w6,.rp .w4,.rp .w3,.rp .w2{grid-column:span 1}}",
     ".rp table{width:100%;border-collapse:collapse;font-size:13px}",
     ".rp th{text-align:left;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted,rgba(128,128,128,.8));padding:4px 8px 8px}",
     ".rp td{padding:7px 8px;border-top:1px solid var(--line,rgba(128,128,128,.18))}",
@@ -130,9 +142,21 @@
     return map[name] || "#10b981";
   }
 
-  function card(id, title, icon, span) {
-    return '<div class="rp-card' + (span ? " " + span : "") + '"><h3>' + icon + " " + title + "</h3>"
-      + '<div id="' + id + '">—</div></div>';
+  function sect(t) {
+    return '<div class="rp-sect"><span>' + t + "</span><i></i></div>";
+  }
+  function cardW(id, cls, inner) {
+    return '<div class="rp-card' + (cls ? " " + cls : "") + '" id="rp-card-' + id + '">' + inner + "</div>";
+  }
+  function markc(n, cls, on) {
+    var w = el("rp-card-" + n);
+    if (w && w.classList) w.classList.toggle(cls, !!on);
+  }
+  function applyCompact() {
+    var r = el("restrata-panel");
+    if (r && r.classList) r.classList.toggle("compact", COMPACT);
+    var b = el("rp-compact");
+    if (b) b.textContent = "Компактно: " + (COMPACT ? "вкл" : "выкл");
   }
 
   /* целые диски без партиций (nvme0n1p2, sda1 — мимо) */
@@ -200,31 +224,39 @@
         }).join("")
       + '<span class="rp-mode" id="rp-pill" style="margin-left:auto">—</span></div>'
       + '<div class="rp-sub" id="rp-state-lbl" style="font-size:13px;margin-top:10px">—</div>'
-      + '<div class="rp-track"><i id="rp-state-bar"></i></div></div>'
+      + '<div class="rp-track"><i id="rp-state-bar"></i></div>'
+      + '<div style="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">'
+      + '<button class="rp-mode" id="rp-compact" style="cursor:pointer">Компактно: вкл</button>'
+      + '<span class="rp-sub" id="rp-comp-note"></span></div></div>'
       + '<div class="rp-grid">'
-      + '<div class="rp-card"><h3>Скорость</h3><div id="rp-speed" style="display:flex;justify-content:space-between"><div><div class="rp-big">—</div><div class="rp-sub">Decode</div></div><div style="text-align:right"><div class="rp-big">—</div><div class="rp-sub">Prefill</div></div></div></div>'
-      + '<div class="rp-card"><h3>GPU load</h3><div id="rp-gpu">—</div></div>'
-      + '<div class="rp-card"><h3>VRAM</h3><div id="rp-vram">—</div></div>'
-      + '<div class="rp-card"><h3>GPU temp</h3><div id="rp-temp">—</div></div>'
-      + '<div class="rp-card"><h3>Power</h3><div id="rp-pow">—</div></div>'
-      + '<div class="rp-card"><h3>PCIe</h3><div id="rp-pcie">—</div></div>'
-      + '<div class="rp-card"><h3>CPU</h3><div id="rp-cpu">—</div></div>'
-      + '<div class="rp-card"><h3>Диск (read)</h3><div id="rp-disk0">—</div></div>'
-      + card("rp-fan", "Турбина GPU", ICON.fan)
-      + card("rp-exp", "Эксперты", ICON.exp)
-      + card("rp-hram", "RAM хоста", ICON.ram)
-      + card("rp-swap", "Swap движка", ICON.ram)
-      + '<div class="rp-card w2"><h3>' + ICON.ctx + " Контекст</h3><div id=\"rp-ctx\">—</div></div>"
-      + '<div class="rp-card w4"><h3>' + ICON.disk + " Диски · per-device (IOPS / МиБ·с⁻¹ / %util, окно 2 с)</h3>"
-      + '<table><thead><tr><th>Устройство</th><th class="num">Чтение</th><th class="num">Запись</th><th class="num">IOPS (Ч/З)</th><th class="num">%util</th></tr></thead><tbody id="rp-disks"></tbody></table>'
-      + '<div class="rp-sub">Чтение весов при генерации должно быть ~0. Устойчиво &gt;80% util — узкое место (методика OCCT Disk Test).</div></div>'
-      + '<div class="rp-card w3"><h3>' + ICON.fans + " Вентиляторы платы (hwmon)</h3>"
-      + '<table><thead><tr><th>Чип</th><th>Канал</th><th class="num">RPM</th><th class="num">PWM</th><th>Режим</th></tr></thead><tbody id="rp-bfans"></tbody></table></div>'
-      + '<div class="rp-card w3"><h3>' + ICON.al + " Алерты системы</h3><div id=\"rp-alerts\"></div>"
-      + '<div class="rp-sub">Пороги: GPU ≥80° warn, ≥84° crit; своп движка &gt;0,1 GiB; чтение весов при генерации.</div></div>'
-      + '<div class="rp-card w6"><h3>' + ICON.req + " Недавние запросы</h3>"
-      + '<table><thead><tr><th>Время</th><th>Статус</th><th>Промпт</th><th class="num">Reused</th><th class="num">Output</th><th class="num">Decode т/с</th><th class="num">Длит.</th></tr></thead><tbody id="rp-reqs"></tbody></table>'
-      + '<div class="rp-sub">Полные тексты промптов/ответов и все тайминги — во вкладке «Запросы» (встроенный API-монитор).</div></div>'
+      + sect("Движок")
+      + cardW("speed", "", '<h3>Скорость</h3><div id="rp-speed" style="display:flex;justify-content:space-between"><div><div class="rp-big">—</div><div class="rp-sub">Decode</div></div><div style="text-align:right"><div class="rp-big">—</div><div class="rp-sub">Prefill</div></div></div>')
+      + cardW("ctx", "w2", '<h3>' + ICON.ctx + " Контекст</h3><div id=\"rp-ctx\">—</div>")
+      + cardW("exp", "", '<h3>' + ICON.exp + " Эксперты</h3><div id=\"rp-exp\">—</div>")
+      + cardW("swap", "", '<h3>' + ICON.ram + " Swap движка</h3><div id=\"rp-swap\">—</div>")
+      + cardW("disk0", "", '<h3>Диск (read)</h3><div id="rp-disk0">—</div>')
+      + sect("GPU")
+      + cardW("gpu", "", '<h3>GPU load</h3><div id="rp-gpu">—</div>')
+      + cardW("vram", "", '<h3>VRAM</h3><div id="rp-vram">—</div>')
+      + cardW("temp", "", '<h3>GPU temp</h3><div id="rp-temp">—</div>')
+      + cardW("pow", "", '<h3>Power</h3><div id="rp-pow">—</div>')
+      + cardW("pcie", "", '<h3>PCIe</h3><div id="rp-pcie">—</div>')
+      + cardW("fan", "", '<h3>' + ICON.fan + " Турбина GPU</h3><div id=\"rp-fan\">—</div>")
+      + sect("Хост")
+      + cardW("cpu", "", '<h3>CPU</h3><div id="rp-cpu">—</div>')
+      + cardW("hram", "", '<h3>' + ICON.ram + " RAM хоста</h3><div id=\"rp-hram\">—</div>")
+      + cardW("disks", "w4", '<h3>' + ICON.disk + " Диски · per-device (IOPS / МиБ·с⁻¹ / %util, окно 2 с)</h3>"
+        + '<table><thead><tr><th>Устройство</th><th class="num">Чтение</th><th class="num">Запись</th><th class="num">IOPS (Ч/З)</th><th class="num">%util</th></tr></thead><tbody id="rp-disks"></tbody></table>'
+        + '<div class="rp-sub">Чтение весов при генерации должно быть ~0. Устойчиво &gt;80% util — узкое место (методика OCCT Disk Test).</div>')
+      + sect("Диагностика")
+      + cardW("bfans", "w3", '<h3>' + ICON.fans + " Вентиляторы платы (hwmon)</h3>"
+        + '<table><thead><tr><th>Чип</th><th>Канал</th><th class="num">RPM</th><th class="num">PWM</th><th>Режим</th></tr></thead><tbody id="rp-bfans"></tbody></table>')
+      + cardW("alerts", "w3", '<h3>' + ICON.al + " Алерты системы</h3><div id=\"rp-alerts\"></div>"
+        + '<div class="rp-sub">Пороги: GPU ≥80° warn, ≥84° crit; своп движка &gt;0,1 GiB; чтение весов при генерации.</div>')
+      + sect("Запросы")
+      + cardW("reqs", "w6", '<h3>' + ICON.req + " Недавние запросы</h3>"
+        + '<table><thead><tr><th>Время</th><th>Статус</th><th>Промпт</th><th class="num">Reused</th><th class="num">Output</th><th class="num">Decode т/с</th><th class="num">Длит.</th></tr></thead><tbody id="rp-reqs"></tbody></table>'
+        + '<div class="rp-sub">Полные тексты промптов/ответов и все тайминги — во вкладке «Запросы» (встроенный API-монитор).</div>')
       + "</div>"
       + '<div class="rp-sub" style="margin-top:12px">Датчики restrata: web/panel-data.js (metrics-writer в контейнере, каждые 2 с) · нативные метрики: GET /metrics · кривая турбины: ./manage.sh fan-gpu (INSTALL §13.2).</div>';
     view.appendChild(root);
@@ -273,8 +305,11 @@
     else if (vMemU > 0) { vMemU = vMemU / 1024; vMemT = (vMemT || 0) / 1024; }           // МиБ -> GiB
     set("rp-vram", vMemU ? '<div class="rp-big">' + fmt(vMemU, 1) + "<small>/ " + fmt(vMemT, 0) + " GiB</small></div>"
       + '<div class="rp-lvl"><i style="width:' + pct(vMemU, vMemT).toFixed(0) + '%"></i></div>' : "—");
+    MK.vramPct = vMemU && vMemT ? pct(vMemU, vMemT) : 0;
     var dsum = 0; var dd = wholeDisks((D && D.disks) || []); for (var di = 0; di < dd.length; di++) dsum += dd[di].r_mibs;
     var drM = dsum > 0.05 ? dsum : (hw.disk_read ? (hw.disk_read > 1e7 ? hw.disk_read / 1048576 : hw.disk_read) : null);
+    MK.util = hw.gpu_util || 0; MK.drM = drM || 0; MK.pow = hw.gpu_power || 0; MK.powLimit = hw.gpu_power_limit || 0;
+    MK.active = state === "reading" || state === "generating" || state === "queued" || state === "loading";
     set("rp-disk0", '<div class="rp-big">' + fmt(drM, 1) + "<small>МиБ/с</small></div><div class=\"rp-sub\">read · цель при генерации ~0</div>"
       + '<div class="rp-spark">' + sparkHTML(pushS("disk", drM || 0), colorOf("blue")) + "</div>");
     set("rp-pow", '<div class="rp-big">' + fmt(hw.gpu_power) + "<small>Вт</small></div><div class=\"rp-sub\">лимит " + (hw.gpu_power_limit ? fmt(hw.gpu_power_limit) + " Вт" : "—") + "</div>"
@@ -285,6 +320,7 @@
     var cached = live.reused || 0, reading = live.prompt_read || 0, ans = live.generated || 0;
     var used = cached + reading + ans, free = Math.max(0, ctx - used);
     var seg = function (v) { return (100 * v / ctx).toFixed(2) + " " + (100 - 100 * v / ctx).toFixed(2); };
+    MK.ctxUsed = used; MK.ctxTotal = ctx;
     set("rp-ctx", ctx ? '<div class="rp-donut"><svg viewBox="0 0 42 42">'
       + '<circle r="15.9" cx="21" cy="21" fill="none" stroke="rgba(128,128,128,.2)" stroke-width="5"/>'
       + '<circle r="15.9" cx="21" cy="21" fill="none" stroke="#10b981" stroke-width="5" stroke-dasharray="' + seg(cached) + '" transform="rotate(-90 21 21)"/>'
@@ -392,13 +428,45 @@
       }).join("");
     }).join("") : '<tr><td colspan="5" style="color:var(--muted,rgba(128,128,128,.8))">чипы не найдены — на хосте: sensors-detect + modprobe nct6775/it87 (INSTALL §13.3)</td></tr>');
 
+    /* junction — главный датчик для алертов и подсветки (на Vega 20 он hottest) */
+    var tHot = g.temp2_c !== undefined ? g.temp2_c : (g.temp_c !== undefined ? g.temp_c : (M && M.hardware && M.hardware.gpu_temp) || 0);
     var al = [];
     if ((s.vmswap_gib || 0) > 0.1) al.push(["warn", "Движок свопится (" + fmt(s.vmswap_gib, 2) + " GiB) — decode просядет: освободите RAM или уменьшите STRATA_CONV_CACHE_MIB."]);
     var rd = null; for (var i = 0; i < disks.length; i++) if (disks[i].r_mibs > 50) { rd = disks[i]; break; }
     if (rd && s.experts && s.experts.vram) al.push(["warn", "Активное чтение диска (" + rd.dev + " " + fmt(rd.r_mibs, 1) + " МиБ/с) при загруженной модели — проверьте --lock-experts."]);
-    if ((g.temp_c || (M && M.hardware && M.hardware.gpu_temp) || 0) >= 84) al.push(["bad", "GPU " + fmt(g.temp_c || (M && M.hardware && M.hardware.gpu_temp)) + "°C — остановите нагрузку; после остывания: ./manage.sh fan-gpu 80 (§13.2)."]);
-    else if ((g.temp_c || (M && M.hardware && M.hardware.gpu_temp) || 0) >= 80) al.push(["warn", "GPU горячо: " + fmt(g.temp_c || (M && M.hardware && M.hardware.gpu_temp)) + "°C — поднимите обороты турбины (§13.2)."]);
+    if (tHot >= 84) al.push(["bad", "GPU " + fmt(tHot) + "°C (junction) — остановите нагрузку; после остывания: ./manage.sh fan-gpu 80 (§13.2)."]);
+    else if (tHot >= 80) al.push(["warn", "GPU горячо: " + fmt(tHot) + "°C (junction) — поднимите обороты турбины (§13.2)."]);
     if (g.temp_c && g.temp_c >= 60 && f.rpm === 0) al.push(["bad", "Турбина стоит (0 RPM) при " + g.temp_c + "°C — проверьте разъём вентилятора (§13.2)."]);
+
+    /* подсветка карточек по порогам (рамки warn/crit) + компактный режим простоя */
+    markc("temp", "crit", tHot >= 84); markc("temp", "warn", tHot >= 80 && tHot < 84);
+    markc("vram", "crit", MK.vramPct >= 99); markc("vram", "warn", MK.vramPct >= 95 && MK.vramPct < 99);
+    markc("pow", "warn", MK.powLimit > 0 && MK.pow >= 0.9 * MK.powLimit);
+    markc("swap", "crit", (s.vmswap_gib || 0) > 1); markc("swap", "warn", (s.vmswap_gib || 0) > 0.1 && (s.vmswap_gib || 0) <= 1);
+    markc("disks", "warn", disks.some(function (x) { return x.util_pct > 80; }));
+    markc("exp", "warn", !!(e.disk > 0));
+    var alCrit = false, alWarn = false;
+    for (var ai = 0; ai < al.length; ai++) { if (al[ai][0] === "bad") alCrit = true; else alWarn = true; }
+    markc("alerts", "crit", alCrit); markc("alerts", "warn", alWarn && !alCrit);
+    var idle = {
+      gpu: MK.util < 5,
+      disk0: MK.drM < 1,
+      pow: MK.pow < 30,
+      fan: pctFan === null || pctFan < 10,
+      swap: (s.vmswap_gib || 0) < 0.01,
+      ctx: !MK.ctxTotal || MK.ctxUsed / MK.ctxTotal < 0.01,
+      disks: disks.length ? disks.every(function (x) { return x.util_pct < 5 && x.r_mibs + x.w_mibs < 1; }) : true,
+      bfans: (function () {
+        var bf = ((D && D.fans) || {}).board || [];
+        for (var bi = 0; bi < bf.length; bi++) { var fs = bf[bi].fans || [];
+          for (var fj = 0; fj < fs.length; fj++) if (fs[fj].pwm !== undefined && 100 * fs[fj].pwm / 255 >= 15) return false; }
+        return true;
+      })()
+    };
+    var hiddenN = 0;
+    for (var nn in idle) { var on = COMPACT && idle[nn] && !MK.active; markc(nn, "idle", on); if (on) hiddenN++; }
+    set("rp-comp-note", hiddenN ? "скрыто в простое: " + hiddenN : "");
+
     set("rp-alerts", al.length ? al.map(function (a) {
       return '<div class="rp-alert ' + a[0] + '">⚠ ' + a[1] + "</div>";
     }).join("") : '<div class="rp-alert ok">✓ Всё в норме — температуры и обороты в пределах, диски спокойны.</div>');
@@ -453,6 +521,14 @@
   function init() {
     if (el("restrata-panel")) return;
     build();
+    applyCompact();
+    var cb = el("rp-compact");
+    if (cb) cb.onclick = function () {
+      COMPACT = !COMPACT;
+      try { localStorage.setItem("strata.compact", COMPACT ? "1" : "0"); } catch (e) {}
+      applyCompact();
+      if (D) renderPanel(D);
+    };
     tabRouter();
     pollMetrics(); pollPanel();
     setInterval(pollMetrics, POLL_MS);
