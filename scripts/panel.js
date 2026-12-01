@@ -1,162 +1,346 @@
-/* restrata: вкладка «Система» внутри родного веба PolyStrata (:8085).
+/* restrata: редизайн вкладки «Монитор» родного веба PolyStrata (:8085).
  *
- * Загружается тегом <script src="web/panel.js">, который добавляет
- * scripts/patch-native-web.py в serve/web/index.html. Данные берёт из
- * web/panel-data.js — файл `window.PANEL_DATA = {...}`, который раз в 2 с
- * обновляет metrics-writer.py ВНУТРИ контейнера restrata (родный сервер
- * сам раздаёт этот файл как статику /web/panel-data.js — никаких прокси
- * и вторых портов).
+ * Данные из двух same-origin источников, никаких новых портов/прокси:
+ *   1) GET /metrics  — нативная телеметрия сервера (live/engine/hardware/requests);
+ *   2) /web/panel-data.js — window.PANEL_DATA от metrics-writer.py внутри контейнера
+ *      (турбина, вентиляторы платы, диски per-device, RAM, swap, раскладка экспертов).
  *
- * Блок добавляется в конец вкладки «О программе» (id view-about — как в
- * serve/web/index.html); если секция не найдена — в конец <main>.
+ * Родную разметку вкладки НЕ удаляем (app.js продолжает писать в свои узлы —
+ * пилюля, «Выгрузить» и пр. живут), только скрываем CSS-правилом и рисуем свой макет.
+ * Тема: следует за html[data-theme] родного переключателя + prefers-color-scheme.
  */
 (function () {
   "use strict";
-  var POLL_MS = 2000;
-  var data = null;
 
-  function el(tag, cls, html) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (html !== undefined) e.innerHTML = html;
-    return e;
-  }
+  var POLL_MS = 2000, HIST = 40;
+  var M = null;   // последний /metrics
+  var D = null;   // последний PANEL_DATA
+  var miss = 0;
+  var S = {};     // локальные спарклайны: key -> ring buffer
+
+  function el(id) { return document.getElementById(id); }
   function j(v) { return (v === undefined || v === null) ? "—" : v; }
+  function fmt(n, d) {
+    if (n === undefined || n === null || isNaN(n)) return "—";
+    return Number(n).toLocaleString("ru-RU", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
+  }
+  function pct(a, b) { return (a && b) ? Math.max(0, Math.min(100, 100 * a / b)) : 0; }
 
-  var css = el("style");
-  css.textContent = [
-    ".rp{margin-top:18px;border-top:1px solid rgba(128,128,128,.25);padding-top:14px}",
-    ".rp h2{font-size:16px;margin:0 0 10px;font-weight:600}",
-    ".rp .rp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}",
-    ".rp .rp-card{border:1px solid rgba(128,128,128,.25);border-radius:10px;padding:10px 12px;min-height:64px}",
-    ".rp .rp-card h3{font-size:11px;opacity:.65;margin:0 0 6px;text-transform:uppercase;letter-spacing:.04em}",
-    ".rp .rp-big{font-size:22px;font-weight:600;line-height:1.1}",
-    ".rp .rp-big small{font-size:12px;font-weight:400;opacity:.6;margin-left:4px}",
-    ".rp .rp-sub{font-size:12px;opacity:.7;margin-top:6px}",
-    ".rp .rp-bar{height:6px;border-radius:3px;background:rgba(128,128,128,.25);margin-top:8px;overflow:hidden}",
-    ".rp .rp-bar i{display:block;height:100%;border-radius:3px}",
-    ".rp table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}",
-    ".rp td,.rp th{padding:3px 6px;text-align:left;border-bottom:1px solid rgba(128,128,128,.15)}",
-    ".rp th{opacity:.6;font-weight:500;font-size:11px;text-transform:uppercase}",
-    ".rp .rp-warn{color:#d29922}.rp .rp-bad{color:#e5534b}.rp .rp-ok{color:#2ea043}",
-    ".rp .rp-alert{border:1px solid #d2992255;background:#d2992215;border-radius:8px;padding:8px 12px;margin-top:10px;font-size:13px}",
-    ".rp .rp-alert.rp-bad-alert{border-color:#e5534b55;background:#e5534b15}",
-    ".rp .rp-dim{opacity:.6}",
+  var STATE_RU = { idle: "Ожидание", reading: "Читаю промпт", generating: "Генерация",
+                   unloaded: "Выгружена", queued: "В очереди", error: "Ошибка", loading: "Загрузка" };
+  var REQ_RU = { done: "done", done_stream: "done", error: "ошибка", cancelled: "отменён",
+                 queued: "в очереди", reading: "чтение", generating: "генерация" };
+
+  var CSS = [
+    ".rp{font:13px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}",
+    ".rp .rp-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}",
+    ".rp .rp-card{border:1px solid var(--line,rgba(128,128,128,.25));border-radius:16px;padding:16px 18px;background:var(--card,rgba(128,128,128,.06));display:flex;flex-direction:column;min-height:128px}",
+    ".rp .rp-card h3{font-size:12px;color:var(--muted,rgba(128,128,128,.8));margin:0 0 10px;font-weight:500;letter-spacing:.01em}",
+    ".rp .rp-big{font-size:30px;font-weight:700;letter-spacing:-.02em;line-height:1.05}",
+    ".rp .rp-big.mid{font-size:21px}",
+    ".rp .rp-big small{font-size:14px;font-weight:500;color:var(--muted,rgba(128,128,128,.8));margin-left:5px}",
+    ".rp .rp-sub{font-size:12px;color:var(--muted,rgba(128,128,128,.8));margin-top:7px}",
+    ".rp .rp-spark{margin-top:auto;padding-top:12px}",
+    ".rp .rp-spark svg{width:100%;height:36px;display:block}",
+    ".rp .rp-lvl{margin-top:12px;height:30px;border-radius:8px;background:var(--rp-pale,#10b9811a);position:relative;overflow:hidden}",
+    ".rp .rp-lvl i{position:absolute;left:0;top:0;bottom:0;background:var(--rp-accent,#10b981);opacity:.8;border-radius:8px;transition:width .5s}",
+    ".rp .rp-lvl.amber{background:#f59e0b1a}.rp .rp-lvl.amber i{background:#f59e0b}",
+    ".rp .rp-lvl.blue{background:#3b82f61a}.rp .rp-lvl.blue i{background:#3b82f6}",
+    ".rp .w3{grid-column:span 3}.rp .w2{grid-column:span 2}.rp .w4{grid-column:span 4}.rp .w6{grid-column:span 6}",
+    ".rp table{width:100%;border-collapse:collapse;font-size:13px}",
+    ".rp th{text-align:left;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted,rgba(128,128,128,.8));padding:4px 8px 8px}",
+    ".rp td{padding:7px 8px;border-top:1px solid var(--line,rgba(128,128,128,.18))}",
+    ".rp th.num,.rp td.num{text-align:right;font-variant-numeric:tabular-nums}",
+    ".rp tr.hot td{color:#d29922}",
+    ".rp .rp-mode{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line,rgba(128,128,128,.25));color:var(--muted,rgba(128,128,128,.8))}",
+    ".rp .rp-mode.manual{color:#3b82f6;border-color:#3b82f6}",
+    ".rp .rp-alert{display:flex;gap:10px;padding:10px 14px;border-radius:12px;font-size:13px;margin-bottom:8px}",
+    ".rp .rp-alert.warn{background:#f59e0b1a;color:#d29922}",
+    ".rp .rp-alert.bad{background:#e5534b1a;color:#e5534b}",
+    ".rp .rp-alert.ok{background:#10b9811a;color:#10b981}",
+    ".rp .rp-donut{display:flex;gap:22px;align-items:center}",
+    ".rp .rp-donut svg{width:118px;height:118px}",
+    ".rp .rp-donut .lg{flex:1;font-size:12.5px}",
+    ".rp .rp-donut .lg .l{display:flex;justify-content:space-between;padding:3px 0;color:var(--muted,rgba(128,128,128,.8))}",
+    ".rp .rp-donut .lg .l b{color:inherit;font-weight:600}",
+    ".rp .rp-donut .sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px}",
+    ".rp .rp-state{display:flex;align-items:center;gap:14px;flex-wrap:wrap}",
+    ".rp .rp-badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted,rgba(128,128,128,.8))}",
+    ".rp .rp-badge .d{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.4}",
+    ".rp .rp-badge.on{color:inherit;font-weight:600}.rp .rp-badge.on.reading .d{background:#14b8a6;opacity:1}",
+    ".rp .rp-badge.on.generating .d{background:#10b981;opacity:1}.rp .rp-badge.on.error .d{background:#e5534b;opacity:1}",
+    ".rp .rp-track{height:6px;border-radius:3px;background:rgba(128,128,128,.2);margin-top:10px;overflow:hidden}",
+    ".rp .rp-track i{display:block;height:100%;width:0;background:#10b981;border-radius:3px;transition:width .4s}",
+    "#view-monitor>*:not(#restrata-panel){display:none!important}",
+    "@media(max-width:1100px){.rp .rp-grid{grid-template-columns:repeat(2,1fr)}.rp .w2,.rp .w3,.rp .w4,.rp .w6{grid-column:span 2}}",
   ].join("\n");
-  document.head.appendChild(css);
 
-  function bar(pct, cls) {
-    return '<div class="rp-bar"><i class="' + (cls || "") + '" style="width:' + Math.max(0, Math.min(100, pct)) + '%"></i></div>';
+  var ICON = {
+    fan: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4"/><path d="M12 9.6c0-3-1-5.6 1.6-7 2.4 1 2.6 4.4.4 6.4M14.3 13c2.7 1.5 5.4 1.6 6 .4-.8-2.5-4-3.2-6.6-1.6M10 14.4c-2.6 1.6-3.7 4-2.6 5.6 2.5.4 4.6-2.4 4.6-5.4M10.4 11c-2.9-.3-5.3.8-5.7 2.6 1.9 1.8 5 1 6.6-1.6"/></svg>',
+    exp: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 3v18"/></svg>',
+    ram: '<svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h4M22 10v4"/></svg>',
+    disk: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>',
+    al: '<svg viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3zM12 10v5M12 18v.5"/></svg>',
+    ctx: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 4"/></svg>',
+    req: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+  };
+  ICON.fans = ICON.fan;
+
+  function sparkHTML(arr, color) {
+    if (!arr || arr.length < 2) return "";
+    var mx = Math.max.apply(null, arr), mn = Math.min.apply(null, arr);
+    var W = 100, H = 36, pad = 2, pts = [];
+    for (var i = 0; i < arr.length; i++) {
+      var x = i * W / (arr.length - 1);
+      var y = H - pad - (arr[i] - mn) / (mx - mn || 1) * (H - 2 * pad);
+      pts.push(x.toFixed(1) + "," + y.toFixed(1));
+    }
+    var line = pts.join(" ");
+    return '<svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none">'
+      + '<polygon points="' + line + " " + W + "," + H + " 0," + H + '" fill="' + color + '" opacity=".12"/>'
+      + '<polyline points="' + line + '" fill="none" stroke="' + color + '" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+  }
+
+  function pushS(key, v) {
+    (S[key] = S[key] || []).push(v);
+    if (S[key].length > HIST) S[key].shift();
+    return S[key];
+  }
+  function colorOf(name) {
+    var map = { green: "#10b981", teal: "#14b8a6", amber: "#f59e0b", blue: "#3b82f6" };
+    return map[name] || "#10b981";
+  }
+
+  function card(id, title, icon, span) {
+    return '<div class="rp-card' + (span ? " " + span : "") + '"><h3>' + icon + " " + title + "</h3>"
+      + '<div id="' + id + '">—</div></div>';
   }
 
   function build() {
-    var host = document.getElementById("view-about") || document.querySelector("main") || document.body;
-    var root = el("div", "rp");
+    var style = document.createElement("style");
+    style.textContent = CSS;
+    document.head.appendChild(style);
+
+    var view = el("view-monitor") || el("view-about") || document.querySelector("main") || document.body;
+    var root = document.createElement("div");
+    root.className = "rp";
     root.id = "restrata-panel";
-    root.innerHTML = '<h2>Система · restrata (MI50)</h2>'
+    root.innerHTML =
+      '<div class="rp-card" style="margin-bottom:14px">'
+      + '<div class="rp-state"><strong style="font-size:15px">Model state</strong>'
+      + ['idle', 'unloaded', 'reading', 'generating', 'queued', 'error'].map(function (s) {
+          return '<span class="rp-badge" data-s="' + s + '"><span class="d"></span>' + (STATE_RU[s] || s) + "</span>";
+        }).join("")
+      + '<span class="rp-mode" id="rp-pill" style="margin-left:auto">—</span></div>'
+      + '<div class="rp-sub" id="rp-state-lbl" style="font-size:13px;margin-top:10px">—</div>'
+      + '<div class="rp-track"><i id="rp-state-bar"></i></div></div>'
       + '<div class="rp-grid">'
-      + '<div class="rp-card"><h3>GPU</h3><div class="rp-big" id="rp-gpu">—</div><div class="rp-sub" id="rp-gpu-sub">—</div></div>'
-      + '<div class="rp-card"><h3>Турбина GPU</h3><div class="rp-big" id="rp-fan">—</div><div class="rp-sub" id="rp-fan-sub">RPM · PWM · режим</div></div>'
-      + '<div class="rp-card"><h3>Эксперты</h3><div class="rp-big" id="rp-exp">—</div><div class="rp-sub" id="rp-exp-sub">в VRAM / RAM (mlock)</div></div>'
-      + '<div class="rp-card"><h3>RAM хоста</h3><div class="rp-big" id="rp-ram">—</div><div class="rp-sub" id="rp-ram-sub">—</div></div>'
-      + '</div>'
-      + '<div class="rp-grid" style="margin-top:10px">'
-      + '<div class="rp-card" style="grid-column:1/-1"><h3>Диски: IOPS / МиБ·с⁻¹ / %util (окно 2 с, методика OCCT Disk Test)</h3>'
-      + '<table><thead><tr><th>Устройство</th><th>Чтение</th><th>Запись</th><th>IOPS (R/W)</th><th>%util</th></tr></thead>'
-      + '<tbody id="rp-disks"><tr class="rp-dim"><td colspan="5">ожидаю данные…</td></tr></tbody></table></div>'
-      + '<div class="rp-card" style="grid-column:1/-1"><h3>Вентиляторы платы (hwmon)</h3>'
-      + '<table><thead><tr><th>Чип</th><th>Канал</th><th>RPM</th><th>PWM</th><th>Режим</th></tr></thead>'
-      + '<tbody id="rp-bfans"><tr class="rp-dim"><td colspan="5">ожидаю данные…</td></tr></tbody></table></div>'
-      + '</div>'
-      + '<div id="rp-alerts"></div>'
-      + '<div class="rp-sub" style="margin-top:10px">Источник: web/panel-data.js — пишет metrics-writer внутри контейнера restrata (обновление 2 с). Кривая турбины: ./manage.sh fan-gpu, §13 INSTALL.md.</div>';
-    host.appendChild(root);
+      + '<div class="rp-card"><h3>Скорость</h3><div id="rp-speed" style="display:flex;justify-content:space-between"><div><div class="rp-big">—</div><div class="rp-sub">Decode</div></div><div style="text-align:right"><div class="rp-big">—</div><div class="rp-sub">Prefill</div></div></div></div>'
+      + '<div class="rp-card"><h3>GPU load</h3><div id="rp-gpu">—</div></div>'
+      + '<div class="rp-card"><h3>VRAM</h3><div id="rp-vram">—</div></div>'
+      + '<div class="rp-card"><h3>GPU temp</h3><div id="rp-temp">—</div></div>'
+      + '<div class="rp-card"><h3>Power</h3><div id="rp-pow">—</div></div>'
+      + '<div class="rp-card"><h3>PCIe</h3><div id="rp-pcie">—</div></div>'
+      + '<div class="rp-card"><h3>CPU</h3><div id="rp-cpu">—</div></div>'
+      + '<div class="rp-card"><h3>Диск (read)</h3><div id="rp-disk0">—</div></div>'
+      + card("rp-fan", "Турбина GPU", ICON.fan)
+      + card("rp-exp", "Эксперты", ICON.exp)
+      + card("rp-hram", "RAM хоста", ICON.ram)
+      + card("rp-swap", "Swap движка", ICON.ram)
+      + '<div class="rp-card w2"><h3>' + ICON.ctx + " Контекст</h3><div id=\"rp-ctx\">—</div></div>"
+      + '<div class="rp-card w4"><h3>' + ICON.disk + " Диски · per-device (IOPS / МиБ·с⁻¹ / %util, окно 2 с)</h3>"
+      + '<table><thead><tr><th>Устройство</th><th class="num">Чтение</th><th class="num">Запись</th><th class="num">IOPS (Ч/З)</th><th class="num">%util</th></tr></thead><tbody id="rp-disks"></tbody></table>'
+      + '<div class="rp-sub">Чтение весов при генерации должно быть ~0. Устойчиво &gt;80% util — узкое место (методика OCCT Disk Test).</div></div>'
+      + '<div class="rp-card w3"><h3>' + ICON.fans + " Вентиляторы платы (hwmon)</h3>"
+      + '<table><thead><tr><th>Чип</th><th>Канал</th><th class="num">RPM</th><th class="num">PWM</th><th>Режим</th></tr></thead><tbody id="rp-bfans"></tbody></table></div>'
+      + '<div class="rp-card w3"><h3>' + ICON.al + " Алерты системы</h3><div id=\"rp-alerts\"></div>"
+      + '<div class="rp-sub">Пороги: GPU ≥80° warn, ≥84° crit; своп движка &gt;0,1 GiB; чтение весов при генерации.</div></div>'
+      + '<div class="rp-card w6"><h3>' + ICON.req + " Недавние запросы</h3>"
+      + '<table><thead><tr><th>Время</th><th>Статус</th><th>Промпт</th><th class="num">Reused</th><th class="num">Output</th><th class="num">Decode т/с</th><th class="num">Длит.</th></tr></thead><tbody id="rp-reqs"></tbody></table>'
+      + '<div class="rp-sub">Полные тексты и тайминги — нативный API-монитор: <a href="api-monitor" target="_blank" rel="noopener">/api-monitor</a>.</div></div>'
+      + "</div>"
+      + '<div class="rp-sub" style="margin-top:12px">Датчики restrata: web/panel-data.js (metrics-writer в контейнере, каждые 2 с) · нативные метрики: GET /metrics · кривая турбины: ./manage.sh fan-gpu (INSTALL §13.2).</div>';
+    view.appendChild(root);
     return root;
   }
 
-  function setBig(id, html) { var n = document.getElementById(id); if (n) n.innerHTML = html; }
-  function setSub(id, text) { var n = document.getElementById(id); if (n) n.textContent = text; }
-
-  function render(d) {
-    var g = (d.gpu || [])[0] || {};
-    if (g.vram_total_gib) {
-      var pct = 100 * g.vram_used_gib / g.vram_total_gib;
-      setBig("rp-gpu", g.vram_used_gib.toFixed(2) + "<small>/ " + g.vram_total_gib.toFixed(1) + " GiB</small>") ;
-      setSub("rp-gpu-sub", j(g.temp_c) + "°C · " + j(g.power_w) + " Вт · " + pct.toFixed(0) + "% VRAM");
-    }
-    var fg = ((d.fans || {}).gpu || [])[0];
-    var f = fg ? ((fg.fans || [])[0] || {}) : {};
-    if (f.rpm !== undefined) {
-      setBig("rp-fan", f.rpm ? f.rpm + "<small>RPM</small>" : "—");
-      setSub("rp-fan-sub", (f.pwm !== undefined ? Math.round(100 * f.pwm / 255) + "% PWM · " : "") +
-        (f.mode === "manual" ? "ручной" : f.mode === "auto" ? "авто (VBIOS)" : "—") + " · " + j(fg.chip));
-    }
-    var e = (d.strata || {}).experts || {};
-    if (e.vram !== undefined && e.total) {
-      setBig("rp-exp", e.vram + "<small>/ " + e.ram + " / " + j(e.disk) + "</small>");
-      setSub("rp-exp-sub", "в VRAM / в RAM (mlock) / на диске · всего " + e.total +
-        ((d.strata || {}).expert_hit_pct ? " · hit " + d.strata.expert_hit_pct + "%" : ""));
-    }
-    var h = d.host || {};
-    if (h.ram_total_gib) {
-      setBig("rp-ram", j(h.ram_avail_gib) + "<small>GiB свободно</small>");
-      setSub("rp-ram-sub", "всего " + h.ram_total_gib + " GiB · load " + j(h.loadavg) + " · swap " + j((d.strata || {}).vmswap_gib) + " GiB (движок)");
-    }
-    var disks = d.disks || [];
-    var tb = document.getElementById("rp-disks");
-    if (tb) tb.innerHTML = disks.length ? disks.map(function (x) {
-      return "<tr" + (x.util_pct > 80 ? ' class="rp-warn"' : "") + "><td>" + x.dev + "</td><td>" + x.r_mibs + " МиБ/с</td><td>" +
-        x.w_mibs + " МиБ/с</td><td>" + x.r_iops + " / " + x.w_iops + "</td><td>" + x.util_pct + "%</td></tr>";
-    }).join("") : '<tr class="rp-dim"><td colspan="5">простой — при генерации так и должно быть</td></tr>';
-    var bf = (d.fans || {}).board || [];
-    var bt = document.getElementById("rp-bfans");
-    if (bt) bt.innerHTML = bf.length ? bf.map(function (c) {
-      return (c.fans || []).map(function (x) {
-        return "<tr><td>" + c.chip + "</td><td>" + x.fan + "</td><td>" + j(x.rpm) + "</td><td>" +
-          (x.pwm === undefined ? "—" : Math.round(100 * x.pwm / 255) + "%") + "</td><td>" +
-          (x.mode === "manual" ? "ручной" : x.mode === "auto" ? "авто" : "—") + "</td></tr>";
-      }).join("");
-    }).join("") : '<tr class="rp-dim"><td colspan="5">чипы не найдены — на хосте: sensors-detect + modprobe nct6775/it87 (INSTALL §13.3)</td></tr>';
-
-    var al = [];
-    var s = d.strata || {};
-    if ((s.vmswap_gib || 0) > 0.1) al.push(["", "Движок свопится (" + s.vmswap_gib + " GiB) — decode просядет: освободите RAM или уменьшите STRATA_CONV_CACHE_MIB."]);
-    var rd = disks.filter(function (x) { return x.r_mibs > 50; })[0];
-    if (rd && s.experts && s.experts.vram) al.push(["", "Активное чтение диска (" + rd.dev + " " + rd.r_mibs + " МиБ/с) при загруженной модели — проверьте --lock-experts."]);
-    if (g.temp_c >= 84) al.push(["bad", "GPU " + g.temp_c + "°C — остановите нагрузку; после остывания: ./manage.sh fan-gpu 80 (§13.2)."]);
-    else if (g.temp_c >= 80) al.push(["", "GPU горячо: " + g.temp_c + "°C — поднимите обороты турбины (§13.2)."]);
-    if (g.temp_c && g.temp_c >= 60 && f.rpm === 0) al.push(["bad", "Турбина стоит (0 RPM) при " + g.temp_c + "°C — проверьте разъём вентилятора (§13.2)."]);
-    var ab = document.getElementById("rp-alerts");
-    if (ab) ab.innerHTML = al.map(function (a) {
-      return '<div class="rp-alert' + (a[0] === "bad" ? " rp-bad-alert" : "") + '">⚠ ' + a[1] + "</div>";
-    }).join("");
+  function set(id, html, cls) {
+    var n = el(id);
+    if (!n) return;
+    n.innerHTML = html;
+    if (cls !== undefined) n.className = cls;
   }
 
-  var missCount = 0;
-  function poll() {
+  function badges(state) {
+    for (var b in ({})) {}
+    var list = document.querySelectorAll("#restrata-panel .rp-badge");
+    for (var i = 0; i < list.length; i++)
+      list[i].classList.toggle("on", list[i].getAttribute("data-s") === state);
+    set("rp-pill", STATE_RU[state] || state);
+  }
+
+  function renderMetrics(m) {
+    if (!m) return;
+    var live = m.live || {}, eng = m.engine || {}, hw = m.hardware || {}, st = m.hardware_static || {};
+    var state = live.state || (m.engine ? "idle" : "unloaded");
+    badges(state);
+    var lbl = state === "reading" && live.prompt_total
+      ? "Читаю промпт… " + fmt(live.prompt_read) + " / " + fmt(live.prompt_total) + " ток."
+      : state === "generating" && live.generated !== undefined
+        ? "Генерация… " + fmt(live.generated) + " / " + fmt(live.max_tokens) + " ток. · " + fmt(live.elapsed_s, 1) + " с"
+        : state === "idle" ? "Waiting for a request" : (live.phase || STATE_RU[state] || state);
+    set("rp-state-lbl", lbl);
+    var bar = el("rp-state-bar");
+    if (bar) bar.style.width = (live.generated && live.max_tokens ? pct(live.generated, live.max_tokens)
+      : state === "reading" && live.prompt_total ? pct(live.prompt_read, live.prompt_total) : 0) + "%";
+
+    set("rp-speed", '<div style="display:flex;justify-content:space-between"><div><div class="rp-big">'
+      + (live.tok_s ? fmt(live.tok_s, 1) : "—") + '</div><div class="rp-sub">Decode</div></div>'
+      + '<div style="text-align:right"><div class="rp-big">' + (live.prefill_tok_s_mean ? fmt(live.prefill_tok_s_mean) : "—")
+      + '</div><div class="rp-sub">Prefill</div></div></div>');
+    set("rp-gpu", '<div class="rp-big">' + fmt(hw.gpu_util) + "<small>%</small></div><div class=\"rp-sub\">" + (st.gpu_name || "AMD Radeon") + "</div>"
+      + '<div class="rp-spark">' + sparkHTML(pushS("gpu", hw.gpu_util || 0), colorOf("teal")) + "</div>");
+    var vUsed = hw.gpu_mem_used ? hw.gpu_mem_used / 1024 : (D && D.gpu && D.gpu[0] && D.gpu[0].vram_used_gib);
+    var vTot = hw.gpu_mem_total ? hw.gpu_mem_total / 1024 : (D && D.gpu && D.gpu[0] && D.gpu[0].vram_total_gib);
+    set("rp-vram", vTot ? '<div class="rp-big">' + fmt(vUsed, 1) + "<small>/ " + fmt(vTot, 0) + " GiB</small></div>"
+      + '<div class="rp-lvl"><i style="width:' + pct(vUsed, vTot).toFixed(0) + '%"></i></div>' : "—");
+    set("rp-temp", '<div class="rp-big">' + fmt(hw.gpu_temp) + "<small>°C</small></div><div class=\"rp-sub\">порог алерта 80°</div>"
+      + '<div class="rp-spark">' + sparkHTML(pushS("temp", hw.gpu_temp || 0), colorOf("amber")) + "</div>");
+    set("rp-pow", '<div class="rp-big">' + fmt(hw.gpu_power) + "<small>Вт</small></div><div class=\"rp-sub\">лимит " + (hw.gpu_power_limit ? fmt(hw.gpu_power_limit) + " Вт" : "—") + "</div>"
+      + '<div class="rp-spark">' + sparkHTML(pushS("pow", hw.gpu_power || 0), colorOf("green")) + "</div>");
+    set("rp-pcie", '<div class="rp-big mid">' + (st.pcie_gen ? "Gen" + st.pcie_gen + (st.pcie_width ? " <small>x" + st.pcie_width + "</small>" : "") : "—") + "</div><div class=\"rp-sub\">" + (st.pcie_note || "") + "</div>");
+    set("rp-cpu", '<div class="rp-big">' + fmt(hw.cpu_pct) + "<small>%</small></div><div class=\"rp-sub\">" + (st.cpu_name || "") + "</div>"
+      + '<div class="rp-spark">' + sparkHTML(pushS("cpu", hw.cpu_pct || 0), colorOf("teal")) + "</div>");
+    set("rp-disk0", '<div class="rp-big">' + fmt(hw.disk_read ? hw.disk_read / 1048576 : null, 1) + "<small>МиБ/с</small></div><div class=\"rp-sub\">read · цель при генерации ~0</div>"
+      + '<div class="rp-spark">' + sparkHTML(pushS("disk", hw.disk_read ? hw.disk_read / 1048576 : 0), colorOf("blue")) + "</div>");
+
+    /* контекст */
+    var ctx = eng.max_context || m.cache_max_tokens || 0;
+    var cached = live.reused || 0, reading = live.prompt_read || 0, ans = live.generated || 0;
+    var used = cached + reading + ans, free = Math.max(0, ctx - used);
+    var seg = function (v) { return (100 * v / ctx).toFixed(2) + " " + (100 - 100 * v / ctx).toFixed(2); };
+    set("rp-ctx", ctx ? '<div class="rp-donut"><svg viewBox="0 0 42 42">'
+      + '<circle r="15.9" cx="21" cy="21" fill="none" stroke="rgba(128,128,128,.2)" stroke-width="5"/>'
+      + '<circle r="15.9" cx="21" cy="21" fill="none" stroke="#10b981" stroke-width="5" stroke-dasharray="' + seg(cached) + '" transform="rotate(-90 21 21)"/>'
+      + '<circle r="15.9" cx="21" cy="21" fill="none" stroke="#0d9488" stroke-width="5" stroke-dasharray="' + seg(reading) + '" transform="rotate(-90 21 21)"/>'
+      + '<circle r="15.9" cx="21" cy="21" fill="none" stroke="#3b82f6" stroke-width="5" stroke-dasharray="' + seg(ans) + '" transform="rotate(-90 21 21)"/>'
+      + '<text x="21" y="20" text-anchor="middle" font-size="7" font-weight="700" fill="currentColor">' + fmt(100 * used / ctx) + "%</text>"
+      + '<text x="21" y="27" text-anchor="middle" font-size="3.4" fill="rgba(128,128,128,.8)">' + fmt(used) + " / " + fmt(ctx / 1000) + "K</text></svg>"
+      + '<div class="lg">'
+      + '<div class="l"><span><span class="sw" style="background:#10b981"></span>Cached</span><b>' + fmt(cached) + "</b></div>"
+      + '<div class="l"><span><span class="sw" style="background:#0d9488"></span>Reading</span><b>' + fmt(reading) + "</b></div>"
+      + '<div class="l"><span><span class="sw" style="background:#3b82f6"></span>Answer</span><b>' + fmt(ans) + "</b></div>"
+      + '<div class="l"><span><span class="sw" style="background:rgba(128,128,128,.35)"></span>Free</span><b>' + fmt(free) + "</b></div>"
+      + "</div></div>" : "—");
+
+    /* недавние запросы */
+    var reqs = (m.requests || []).slice(0, 8);
+    set("rp-reqs", reqs.length ? reqs.map(function (r) {
+      var tm = r.timings || {}, u = r.usage || {};
+      var dec = (typeof tm.predicted_n === "number" && tm.predicted_ms > 0) ? (tm.predicted_n / (tm.predicted_ms / 1000)).toFixed(1) : "—";
+      var prompt = String(r.input || r.prompt || "").replace(/\s+/g, " ").slice(0, 64);
+      var col = r.state === "error" ? " color:#e5534b" : "";
+      return "<tr" + (r.state === "error" ? ' class="hot"' : "") + '><td>' + new Date((r.started_at || 0) * 1000).toLocaleTimeString("ru-RU")
+        + "</td><td>" + (REQ_RU[r.state] || r.state)
+        + '</td><td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' + col + '">' + (prompt || "—")
+        + "</td><td class=\"num\">" + j(r.reused !== undefined ? r.reused : (tm.reused !== undefined ? tm.reused : undefined))
+        + '</td><td class="num">' + j(u.completion_tokens !== undefined ? u.completion_tokens : u.output_tokens)
+        + '</td><td class="num">' + dec
+        + '</td><td class="num">' + (r.wallclock_s !== undefined ? fmt(r.wallclock_s, 1) + " с" : "—") + "</td></tr>";
+    }).join("") : '<tr><td colspan="7" style="color:var(--muted,rgba(128,128,128,.8))">Запросов пока нет</td></tr>');
+  }
+
+  function renderPanel(d) {
+    if (!d) return;
+    var g = (d.gpu || [])[0] || {}, s = d.strata || {}, h = d.host || {};
+    var fg = ((d.fans || {}).gpu || [])[0], f = fg ? ((fg.fans || [])[0] || {}) : {};
+    var e = s.experts || {};
+
+    set("rp-fan", f.rpm !== undefined || f.pwm !== undefined
+      ? '<div class="rp-big">' + (f.rpm ? fmt(f.rpm) : "0") + "<small>RPM</small></div>"
+        + '<div class="rp-sub">' + (f.pwm !== undefined ? Math.round(100 * f.pwm / 255) + "% PWM · " : "")
+        + '<span class="rp-mode' + (f.mode === "manual" ? " manual" : "") + '">' + (f.mode === "manual" ? "ручной" : f.mode === "auto" ? "авто" : "—") + "</span> · " + (fg.chip || "amdgpu") + "</div>"
+        + '<div class="rp-spark">' + sparkHTML(pushS("rpm", f.rpm || 0), colorOf("teal")) + "</div>"
+      : '<div class="rp-big">—</div><div class="rp-sub">hwmon без pwm/fan: пассивная карта или VBIOS без fan-таблицы (§13.2)</div>');
+
+    set("rp-exp", e.total
+      ? '<div class="rp-big">' + fmt(e.vram) + "<small>/ " + fmt(e.total) + "</small></div>"
+        + '<div class="rp-sub">' + fmt(e.ram) + " в RAM (mlock) · на диске " + j(e.disk)
+        + (s.expert_hit_pct ? " · hit " + fmt(s.expert_hit_pct, 1) + "%" : "") + "</div>"
+        + '<div class="rp-lvl"><i style="width:' + pct(e.vram, e.total).toFixed(0) + '%"></i></div>'
+      : '<div class="rp-big">—</div><div class="rp-sub">данных нет — writer не запущен?</div>');
+
+    set("rp-hram", h.ram_total_gib
+      ? '<div class="rp-big">' + fmt(h.ram_avail_gib, 1) + "<small>GiB своб.</small></div>"
+        + '<div class="rp-sub">из ' + fmt(h.ram_total_gib, 0) + " GiB · load " + j(h.loadavg) + "</div>"
+        + '<div class="rp-lvl blue"><i style="width:' + pct(h.ram_used_pct, 100).toFixed(0) + '%"></i></div>'
+      : "—");
+    set("rp-swap", '<div class="rp-big">' + fmt(s.vmswap_gib || 0, 2) + "<small>GiB</small></div>"
+      + '<div class="rp-sub">VmSwap · mlock ' + (s.vmlck_gib !== undefined ? fmt(s.vmlck_gib, 1) : "—") + " GiB</div>"
+      + '<div class="rp-lvl' + ((s.vmswap_gib || 0) > 0.1 ? " amber" : "") + '"><i style="width:' + Math.min(100, (s.vmswap_gib || 0) * 100) + '%"></i></div>');
+
+    var disks = d.disks || [];
+    set("rp-disks", disks.length ? disks.map(function (x) {
+      return "<tr" + (x.util_pct > 80 ? ' class="hot"' : "") + "><td>" + x.dev + '</td><td class="num">' + fmt(x.r_mibs, 1)
+        + ' МиБ/с</td><td class="num">' + fmt(x.w_mibs, 1) + ' МиБ/с</td><td class="num">' + fmt(x.r_iops) + " / " + fmt(x.w_iops)
+        + '</td><td class="num">' + fmt(x.util_pct, 1) + "%</td></tr>";
+    }).join("") : '<tr><td colspan="5" style="color:var(--muted,rgba(128,128,128,.8))">простой — при генерации так и должно быть</td></tr>');
+
+    var bf = (d.fans || {}).board || [];
+    set("rp-bfans", bf.length ? bf.map(function (c) {
+      return (c.fans || []).map(function (x) {
+        return "<tr><td>" + c.chip + "</td><td>" + x.fan + '</td><td class="num">' + j(x.rpm) + '</td><td class="num">'
+          + (x.pwm === undefined ? "—" : Math.round(100 * x.pwm / 255) + "%") + '</td><td><span class="rp-mode'
+          + (x.mode === "manual" ? " manual" : "") + '">' + (x.mode === "manual" ? "ручной" : x.mode === "auto" ? "авто" : "—") + "</span></td></tr>";
+      }).join("");
+    }).join("") : '<tr><td colspan="5" style="color:var(--muted,rgba(128,128,128,.8))">чипы не найдены — на хосте: sensors-detect + modprobe nct6775/it87 (INSTALL §13.3)</td></tr>');
+
+    var al = [];
+    if ((s.vmswap_gib || 0) > 0.1) al.push(["warn", "Движок свопится (" + fmt(s.vmswap_gib, 2) + " GiB) — decode просядет: освободите RAM или уменьшите STRATA_CONV_CACHE_MIB."]);
+    var rd = null; for (var i = 0; i < disks.length; i++) if (disks[i].r_mibs > 50) { rd = disks[i]; break; }
+    if (rd && s.experts && s.experts.vram) al.push(["warn", "Активное чтение диска (" + rd.dev + " " + fmt(rd.r_mibs, 1) + " МиБ/с) при загруженной модели — проверьте --lock-experts."]);
+    if ((g.temp_c || (M && M.hardware && M.hardware.gpu_temp) || 0) >= 84) al.push(["bad", "GPU " + fmt(g.temp_c || (M && M.hardware && M.hardware.gpu_temp)) + "°C — остановите нагрузку; после остывания: ./manage.sh fan-gpu 80 (§13.2)."]);
+    else if ((g.temp_c || (M && M.hardware && M.hardware.gpu_temp) || 0) >= 80) al.push(["warn", "GPU горячо: " + fmt(g.temp_c || (M && M.hardware && M.hardware.gpu_temp)) + "°C — поднимите обороты турбины (§13.2)."]);
+    if (g.temp_c && g.temp_c >= 60 && f.rpm === 0) al.push(["bad", "Турбина стоит (0 RPM) при " + g.temp_c + "°C — проверьте разъём вентилятора (§13.2)."]);
+    set("rp-alerts", al.length ? al.map(function (a) {
+      return '<div class="rp-alert ' + a[0] + '">⚠ ' + a[1] + "</div>";
+    }).join("") : '<div class="rp-alert ok">✓ Всё в норме — температуры и обороты в пределах, диски спокойны.</div>');
+  }
+
+  function render() { renderMetrics(M); renderPanel(D); }
+
+  function pollMetrics() {
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 4000);
+    fetch("metrics", { cache: "no-store", signal: ctl.signal })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (x) { clearTimeout(t); M = x; render(); })
+      .catch(function () { clearTimeout(t); });
+  }
+  function pollPanel() {
     var sc = document.createElement("script");
     sc.src = "web/panel-data.js?t=" + Date.now();
     sc.onload = function () {
-      sc.parentNode.removeChild(sc);
+      document.body.removeChild(sc);
       if (window.PANEL_DATA) {
-        missCount = 0;
-        if (window.PANEL_DATA.ts !== (data && data.ts)) { data = window.PANEL_DATA; render(data); }
-      } else if (++missCount === 3) {
-        setSub("rp-fan-sub", "данных нет: /web/panel-data.js пуст — writer не запущен?");
+        miss = 0;
+        if (window.PANEL_DATA.ts !== (D && D.ts)) { D = window.PANEL_DATA; render(); }
+      } else if (++miss === 3) {
+        set("rp-fan", '<div class="rp-big">—</div><div class="rp-sub">данных нет: /web/panel-data.js пуст — writer не запущен?</div>');
       }
     };
     sc.onerror = function () {
-      sc.parentNode.removeChild(sc);
-      if (++missCount === 3) setSub("rp-fan-sub", "данных нет: /web/panel-data.js не отдается сервером");
+      document.body.removeChild(sc);
+      if (++miss === 3) set("rp-fan", '<div class="rp-big">—</div><div class="rp-sub">данных нет: /web/panel-data.js не отдается сервером</div>');
     };
     document.body.appendChild(sc);
   }
 
   function init() {
-    if (document.getElementById("restrata-panel")) return;
+    if (el("restrata-panel")) return;
     build();
-    poll();
-    setInterval(poll, POLL_MS);
+    pollMetrics(); pollPanel();
+    setInterval(pollMetrics, POLL_MS);
+    setInterval(pollPanel, POLL_MS);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
