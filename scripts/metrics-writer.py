@@ -77,22 +77,30 @@ def gpu_cards() -> list:
         }
         hw = d / "hwmon"
         if hw.is_dir():
-            for entry in sorted(hw.iterdir()):
-                t = _read_int(entry, "temp1_input")
-                if t is not None and t >= 0:
-                    card["temp_c"] = round(t / 1000)
+            # все hwmon-entries устройства (не только первый): температуры могут
+            # лежать в разных entries — собираем первое встреченное значение каждого
+            for entry in sorted(p.name for p in hw.iterdir()):
+                e = hw / entry
+                if "temp_c" not in card:
+                    t = _read_int(e, "temp1_input")
+                    if t is not None and t >= 0:
+                        card["temp_c"] = round(t / 1000)
                 for idx, key in ((2, "temp2_c"), (3, "temp3_c")):  # junction / mem (Vega 20)
-                    tv = _read_int(entry, f"temp{idx}_input")
-                    if tv is not None and tv >= 0:
-                        card[key] = round(tv / 1000)
-                p = _read_int(entry, "power1_average")
-                if p is not None and p >= 0:
-                    card["power_w"] = round(p / 1e6, 1)
-                break
+                    if key not in card:
+                        tv = _read_int(e, f"temp{idx}_input")
+                        if tv is not None and tv >= 0:
+                            card[key] = round(tv / 1000)
+                if "power_w" not in card:
+                    p = _read_int(e, "power1_average")
+                    if p is not None and p >= 0:
+                        card["power_w"] = round(p / 1e6, 1)
         # PCIe-линк из sysfs (например "16.0 GT/s" + "x16" — как в GPU-Z)
         card["link_speed"] = _read_text(d, "current_link_speed")
         card["link_width"] = _read_text(d, "current_link_width")
         cards.append(card)
+    # дискретная карта первой: у Ryzen с включённым iGPU card0 — графика ЦП
+    # (vram_total ~0.5 GiB, только temp1) — по ней раньше рисовалась «температура ГП»
+    cards.sort(key=lambda c: c.get("vram_total_gib") or 0, reverse=True)
     return cards
 
 
