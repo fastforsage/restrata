@@ -91,6 +91,9 @@ services:
       STRATA_ROUTE_TAIL_SKIP: "${STRATA_ROUTE_TAIL_SKIP:-0}"
       # На сервере без рабочего стола движку не нужно уступать CPU (nice +5 по умолчанию):
       STRATA_ENGINE_NICE: "${STRATA_ENGINE_NICE:-0}"
+      # Кривая оборотов турбины для графика в панели (демон gpu-fan-curve на хосте
+      # читает ту же переменную из .env — панель и демоны всегда согласованы):
+      STRATA_GPU_FAN_CURVE: "${STRATA_GPU_FAN_CURVE:-40:30,55:45,65:65,75:85,82:100}"
 
     volumes:
       - "${MODELS_DIR:-~/models}:/models"

@@ -35,6 +35,7 @@ LOG = os.environ.get("STRATA_LOG", "/data/strata.log")
 MODEL = os.environ.get("STRATA_METRICS_MODEL", "")
 MAXCTX = os.environ.get("STRATA_METRICS_CTX", "")
 PERIOD = float(os.environ.get("STRATA_PANEL_PERIOD_S", "2"))
+FAN_CURVE = os.environ.get("STRATA_GPU_FAN_CURVE", "40:30,55:45,65:65,75:85,82:100")
 
 RE_EXPERTS = re.compile(r"(\d+) of (\d+) routed experts in VRAM")
 RE_TPS = re.compile(r"done: .*?\(([0-9.]+) tok/s\)")
@@ -47,6 +48,13 @@ def _read_int(root: str, name: str):
     try:
         return int((pathlib.Path(root) / name).read_text().strip())
     except (OSError, ValueError):
+        return None
+
+
+def _read_text(root: str, name: str):
+    try:
+        return (pathlib.Path(root) / name).read_text().strip() or None
+    except OSError:
         return None
 
 
@@ -73,10 +81,17 @@ def gpu_cards() -> list:
                 t = _read_int(entry, "temp1_input")
                 if t is not None and t >= 0:
                     card["temp_c"] = round(t / 1000)
+                for idx, key in ((2, "temp2_c"), (3, "temp3_c")):  # junction / mem (Vega 20)
+                    tv = _read_int(entry, f"temp{idx}_input")
+                    if tv is not None and tv >= 0:
+                        card[key] = round(tv / 1000)
                 p = _read_int(entry, "power1_average")
                 if p is not None and p >= 0:
                     card["power_w"] = round(p / 1e6, 1)
                 break
+        # PCIe-линк из sysfs (например "16.0 GT/s" + "x16" — как в GPU-Z)
+        card["link_speed"] = _read_text(d, "current_link_speed")
+        card["link_width"] = _read_text(d, "current_link_width")
         cards.append(card)
     return cards
 
@@ -121,7 +136,8 @@ def fan_survey() -> dict:
         entries = _hwmon_entries(hw)
         if not entries:
             continue
-        is_gpu = "drm" in os.path.realpath(hw / "device") if (hw / "device").exists() else False
+        is_gpu = (chip == "amdgpu") or ("drm" in os.path.realpath(hw / "device")
+                                        if (hw / "device").exists() else False)
         row = {"chip": chip or hw.name, "hwmon": hw.name, "fans": entries}
         (gpu if is_gpu else board).append(row)
     return {"gpu": gpu, "board": board}
@@ -255,6 +271,62 @@ def engine_snapshot() -> dict:
 
 rates = DiskRates()
 
+# ------------------------------------------------------------------ CPU по ядрам
+_prev_stat: dict = {}
+_prev_stat_t = 0.0
+
+
+def cpu_info() -> dict:
+    """total_pct + cores_pct (дельта /proc/stat между опросами) + имя CPU.
+
+    /proc/stat в контейнере — это статистика хост-ядра: видим те же 8 ядер /
+    16 потоков, что HWiNFO. Первый опрос даёт нули (нет дельты), дальше — честные %.
+    """
+    global _prev_stat, _prev_stat_t
+    stat = {}
+    try:
+        for line in (pathlib.Path(PROC_ROOT) / "stat").read_text().splitlines():
+            if not line.startswith("cpu"):
+                continue
+            label = line.split()[0]          # "cpu" (агрегат) или "cpu0".."cpuN"
+            if label == "cpu" or (len(label) > 3 and label[3:].isdigit()):
+                p = line.split()
+                if len(p) >= 8:
+                    stat[label] = tuple(int(x) for x in p[1:8])
+    except (OSError, ValueError):
+        return {}
+    model = ""
+    try:
+        for line in (pathlib.Path(PROC_ROOT) / "cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                model = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    now = time.monotonic()
+    if not _prev_stat or now - _prev_stat_t < 0.3:
+        _prev_stat, _prev_stat_t = stat, now
+        return {"total_pct": 0, "cores_pct": [0] * max(0, len(stat) - 1), "model": model, "threads": max(0, len(stat) - 1)}
+    dt_ok = now - _prev_stat_t > 0.3
+    total = 0
+    if dt_ok and stat.get("cpu") and _prev_stat.get("cpu"):
+        d = [c - o for c, o in zip(stat["cpu"], _prev_stat["cpu"])]
+        busy = sum(d) - d[3] - d[4]
+        total = round(100 * busy / max(1, sum(d)), 1)
+    cores = []
+    names = sorted((k for k in stat if k != "cpu"), key=lambda s: int(s[3:]))
+    for k in names:
+        cur, old = stat[k], _prev_stat.get(k)
+        if dt_ok and old:
+            d = [c - o for c, o in zip(cur, old)]
+            busy = sum(d) - d[3] - d[4]
+            cores.append(round(100 * busy / max(1, sum(d)), 1))
+        else:
+            cores.append(0)
+    _prev_stat, _prev_stat_t = stat, now
+    return {"total_pct": total, "cores_pct": cores, "model": model, "threads": len(cores)}
+
+
 if __name__ == "__main__":
     print(f"[metrics-writer] {OUT} каждые {PERIOD:.0f} с (панель родного веба :8085)", flush=True)
     while True:
@@ -264,8 +336,10 @@ if __name__ == "__main__":
                 "gpu": gpu_cards(),
                 "fans": fan_survey(),
                 "host": host_cpu_ram(),
+                "cpu": cpu_info(),
                 "disks": rates.step(),
                 "strata": engine_snapshot(),
+                "fan_curve": FAN_CURVE,
             }
             body = "window.PANEL_DATA = " + json.dumps(payload, ensure_ascii=False) + ";\n"
             tmp = OUT + ".tmp"
