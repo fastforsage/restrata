@@ -8,6 +8,10 @@
     из /sys/class/hwmon (как node_exporter — без привилегий);
   * CPU/RAM хоста из /proc/meminfo, loadavg;
   * метрики диска (как в OCCT Disk Test): IOPS, MiB/s, %util, await по /proc/diskstats;
+  * /proxy/* — read-only прокси на задокументированные эндпоинты restrata (whitelist:
+    /health, /v1/status, /metrics, /api/requests, /api/expert-heat, /api/models) —
+    вкладки «Монитор»/«Requests»/«Эксперты» дашборда живут с одного порта :8087
+    и не требуют CORS/второго порта. POST проходит только /proxy/images (генерация картинок).
   * VmLck/VmRSS strata-poly — запрошены через HTTP у контейнера restrata не требуется: используем
     /proc хоста по pid-of-container через /proc/<pid>/status НЕ видно из контейнера agent'а;
     поэтому agent читает их у docker REST-сокета НЕТ (не тащим). Вместо этого restrata сам
@@ -29,7 +33,21 @@ PORT = int(os.environ.get("METRICS_PORT", "8087"))
 STRATA_URL = os.environ.get("STRATA_INTERNAL_URL", "http://restrata:8085")
 METRICS_FILE = os.environ.get("STRATA_METRICS_FILE", "/data/metrics.json")
 HWMON_ROOT = os.environ.get("STRATA_HWMON_ROOT", "/sys/class/hwmon")  # для тестов
+DRM_ROOT = os.environ.get("STRATA_DRM_ROOT", "/sys/class/drm")        # для тестов
+DASHBOARD_PATH = os.environ.get("STRATA_DASHBOARD", "/web/dashboard.html")
 DISK_INTERVAL_S = 2.0
+
+# read-only прокси на restrata: только эти пути, запрос с другими путями не проходит
+PROXY_GET = {
+    "/proxy/health": "/health",
+    "/proxy/status": "/v1/status",
+    "/proxy/metrics": "/metrics",            # то, чем питается вкладка «Монитор» нативного веба
+    "/proxy/requests": "/api/requests",      # API-монитор (вкладка Requests); query передаётся как есть (?id=)
+    "/proxy/expert-heat": "/api/expert-heat",
+    "/proxy/models": "/api/models",
+}
+PROXY_POST = {"/proxy/images": "/v1/images/generations"}
+PROXY_CACHE_TTL = 1.0  # секунды: вкладки опрашивают раз в 2 с, restrata не дёргаем чаще
 
 # ---------------------------------------------------------------- diskstats
 def snapshot_diskstats():
@@ -88,7 +106,7 @@ class DiskRates:
 # ---------------------------------------------------------------- host gpu/cpu
 def gpu_cards():
     cards = []
-    base = "/sys/class/drm"
+    base = DRM_ROOT
     if not os.path.isdir(base):
         return cards
     for name in sorted(os.listdir(base)):
@@ -225,6 +243,39 @@ def strata_status():
 rates = DiskRates()
 T0 = time.time()
 
+# ---------------------------------------------------------------- proxy to restrata
+import urllib.error
+import urllib.request
+
+_proxy_cache: dict = {}
+
+
+def proxy_fetch(path_qs: str, body: bytes | None = None):
+    """Whitelist-прокси на restrata. GET кэшируется на PROXY_CACHE_TTL; POST проходит как есть."""
+    key = path_qs if body is None else path_qs + "#post"
+    now = time.monotonic()
+    if body is None:
+        hit = _proxy_cache.get(key)
+        if hit and now - hit[0] < PROXY_CACHE_TTL:
+            return hit[1], hit[2]
+    url = STRATA_URL.rstrip("/") + path_qs
+    req = urllib.request.Request(
+        url, data=body,
+        method="POST" if body is not None else "GET",
+        headers={"Content-Type": "application/json"} if body is not None else {})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            status, data = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        status, data = e.code, e.read()
+    except Exception as e:
+        return 502, json.dumps({"error": {"message": f"restrata недоступен ({STRATA_URL}): {e}"}}).encode()
+    if body is None:
+        if len(_proxy_cache) > 64:
+            _proxy_cache.clear()
+        _proxy_cache[key] = (now, status, data)
+    return status, data
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # тихо
@@ -239,9 +290,37 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        path, _, _qs = self.path.partition("?")
+        if path in PROXY_POST:
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = 0
+            if n <= 0 or n > 262144:  # форма генерации маленькая; больше = мусор
+                self._json({"error": {"message": "пустое или слишком большое тело запроса"}})
+                return
+            status, data = proxy_fetch(PROXY_POST[path], body=self.rfile.read(n))
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self._json({"error": {"message": "POST поддержан только для " + ", ".join(PROXY_POST)}})
+
     def do_GET(self):
-        path = self.path.split("?")[0]
-        if path == "/api/metrics":
+        path, _, qs = self.path.partition("?")
+        if path in PROXY_GET:
+            fwd = PROXY_GET[path] + (f"?{qs}" if qs else "")
+            status, data = proxy_fetch(fwd)
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif path == "/api/metrics":
             self._json({
                 "ts": time.time(),
                 "uptime_s": round(time.time() - T0),
@@ -255,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"status": "ok", "service": "restrata-metrics"})
         elif path == "/" or path == "/index.html":
             try:
-                with open("/web/dashboard.html", "rb") as f:
+                with open(DASHBOARD_PATH, "rb") as f:
                     body = f.read()
             except OSError:
                 body = b"<h1>dashboard.html not mounted</h1>"
