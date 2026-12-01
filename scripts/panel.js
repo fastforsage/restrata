@@ -47,6 +47,21 @@
     ".rp .rp-lvl i{position:absolute;left:0;top:0;bottom:0;background:var(--rp-accent,#10b981);opacity:.8;border-radius:8px;transition:width .5s}",
     ".rp .rp-lvl.amber{background:#f59e0b1a}.rp .rp-lvl.amber i{background:#f59e0b}",
     ".rp .rp-lvl.blue{background:#3b82f61a}.rp .rp-lvl.blue i{background:#3b82f6}",
+    ".rp .rp-fanrow{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}",
+    ".rp .rp-fanrow .rpm{font-size:13px;color:var(--muted,rgba(128,128,128,.8));border-bottom:1px dotted currentColor}",
+    ".rp .rp-curve{margin-top:10px}.rp .rp-curve svg{width:100%;height:58px;display:block}",
+    ".rp .rp-curve .ax{display:flex;justify-content:space-between;font-size:10px;color:var(--muted,rgba(128,128,128,.8))}",
+    ".rp .rp-triple{display:flex;gap:8px;margin-top:8px}",
+    ".rp .rp-triple .t{flex:1;background:rgba(128,128,128,.08);border-radius:8px;padding:5px 8px;text-align:center}",
+    ".rp .rp-triple .v{font-size:15px;font-weight:700}",
+    ".rp .rp-triple .k{font-size:9.5px;color:var(--muted,rgba(128,128,128,.8));text-transform:uppercase;letter-spacing:.05em}",
+    ".rp .rp-cores{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-top:8px}",
+    ".rp .rp-cores .c{display:flex;flex-direction:column;align-items:center;gap:2px}",
+    ".rp .rp-cores .c .b{width:100%;height:28px;border-radius:4px;background:rgba(16,177,129,.12);position:relative;overflow:hidden}",
+    ".rp .rp-cores .c.hot .b{background:rgba(245,158,11,.12)}",
+    ".rp .rp-cores .c .b i{position:absolute;left:0;right:0;bottom:0;background:#10b981;border-radius:4px;transition:height .4s}",
+    ".rp .rp-cores .c.hot .b i{background:#f59e0b}",
+    ".rp .rp-cores .c .n{font-size:9px;color:var(--muted,rgba(128,128,128,.8));font-variant-numeric:tabular-nums}",
     ".rp .w3{grid-column:span 3}.rp .w2{grid-column:span 2}.rp .w4{grid-column:span 4}.rp .w6{grid-column:span 6}",
     ".rp table{width:100%;border-collapse:collapse;font-size:13px}",
     ".rp th{text-align:left;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted,rgba(128,128,128,.8));padding:4px 8px 8px}",
@@ -120,6 +135,49 @@
   /* целые диски без партиций (nvme0n1p2, sda1 — мимо) */
   function wholeDisks(list) {
     return (list || []).filter(function (x) { return !/\d$/.test(x.dev) || /^nvme\d+n\d+$/.test(x.dev); });
+  }
+
+  /* кривая оборотов: "40:30,55:45,..." -> SVG с точкой "сейчас" (как в LACT) */
+  function fanCurveSVG(str, tempC, pctFan) {
+    var pts = String(str || "").split(",").map(function (s) {
+      var a = s.split(":").map(Number);
+      return (a.length === 2 && isFinite(a[0]) && isFinite(a[1])) ? a : null;
+    }).filter(Boolean);
+    if (pts.length < 2) return "";
+    var W = 100, H = 58;
+    var x = function (t) { return (t - 30) / (90 - 30) * W; };
+    var y = function (p) { return H - 6 - p / 100 * (H - 12); };
+    var poly = pts.map(function (a) { return x(a[0]).toFixed(1) + "," + y(a[1]).toFixed(1); }).join(" ");
+    var cur = (tempC != null && pctFan != null)
+      ? '<circle cx="' + x(tempC).toFixed(1) + '" cy="' + y(pctFan).toFixed(1) + '" r="3" fill="#10b981"/>' : "";
+    return '<div class="rp-curve"><svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none">'
+      + '<line x1="0" y1="' + (H - 6) + '" x2="' + W + '" y2="' + (H - 6) + '" stroke="rgba(128,128,128,.25)" stroke-width=".5"/>'
+      + '<polyline points="' + poly + '" fill="none" stroke="#14b8a6" stroke-width="1.8"/>' + cur + "</svg>"
+      + '<div class="ax"><span>30°</span><span>60°</span><span>90°</span></div></div>';
+  }
+
+  function genOf(speed) {
+    if (!speed) return null;
+    if (/32/.test(speed)) return 5;
+    if (/16/.test(speed)) return 4;
+    if (/8\.0/.test(speed)) return 3;
+    if (/5\.0/.test(speed)) return 2;
+    if (/2\.5/.test(speed)) return 1;
+    return null;
+  }
+
+  /* цель кривой оборотов при текущей температуре (для подписи в карточке) */
+  function curveTarget(str, tempC) {
+    var pts = String(str || "").split(",").map(function (s) {
+      var a = s.split(":").map(Number);
+      return (a.length === 2 && isFinite(a[0]) && isFinite(a[1])) ? a : null;
+    }).filter(Boolean).sort(function (a, b) { return a[0] - b[0]; });
+    if (!pts.length || tempC == null) return null;
+    if (tempC <= pts[0][0]) return pts[0][1];
+    for (var i = 0; i < pts.length - 1; i++)
+      if (tempC >= pts[i][0] && tempC <= pts[i + 1][0])
+        return Math.round(pts[i][1] + (pts[i + 1][1] - pts[i][1]) * (tempC - pts[i][0]) / (pts[i + 1][0] - pts[i][0]));
+    return pts[pts.length - 1][1];
   }
 
   function build() {
@@ -212,18 +270,12 @@
     else if (vMemU > 0) { vMemU = vMemU / 1024; vMemT = (vMemT || 0) / 1024; }           // МиБ -> GiB
     set("rp-vram", vMemU ? '<div class="rp-big">' + fmt(vMemU, 1) + "<small>/ " + fmt(vMemT, 0) + " GiB</small></div>"
       + '<div class="rp-lvl"><i style="width:' + pct(vMemU, vMemT).toFixed(0) + '%"></i></div>' : "—");
-    set("rp-temp", '<div class="rp-big">' + fmt(hw.gpu_temp) + "<small>°C</small></div><div class=\"rp-sub\">порог алерта 80°</div>"
-      + '<div class="rp-spark">' + sparkHTML(pushS("temp", hw.gpu_temp || 0), colorOf("amber")) + "</div>");
-    set("rp-pow", '<div class="rp-big">' + fmt(hw.gpu_power) + "<small>Вт</small></div><div class=\"rp-sub\">лимит " + (hw.gpu_power_limit ? fmt(hw.gpu_power_limit) + " Вт" : "—") + "</div>"
-      + '<div class="rp-spark">' + sparkHTML(pushS("pow", hw.gpu_power || 0), colorOf("green")) + "</div>");
-    var pGen = hw.pcie_gen || st.pcie_gen || hw.pcie_gen_current || st.pcie, pW = hw.pcie_width || st.pcie_width;
-    set("rp-pcie", '<div class="rp-big mid">' + (pGen ? "Gen" + String(pGen).replace(/^gen/i, "") + (pW ? " <small>x" + pW + "</small>" : "") : "—") + "</div><div class=\"rp-sub\">" + (st.pcie_note || "") + "</div>");
-    set("rp-cpu", '<div class="rp-big">' + fmt(hw.cpu_pct) + "<small>%</small></div><div class=\"rp-sub\">" + (st.cpu_name || "") + "</div>"
-      + '<div class="rp-spark">' + sparkHTML(pushS("cpu", hw.cpu_pct || 0), colorOf("teal")) + "</div>");
     var dsum = 0; var dd = wholeDisks((D && D.disks) || []); for (var di = 0; di < dd.length; di++) dsum += dd[di].r_mibs;
     var drM = dsum > 0.05 ? dsum : (hw.disk_read ? (hw.disk_read > 1e7 ? hw.disk_read / 1048576 : hw.disk_read) : null);
     set("rp-disk0", '<div class="rp-big">' + fmt(drM, 1) + "<small>МиБ/с</small></div><div class=\"rp-sub\">read · цель при генерации ~0</div>"
       + '<div class="rp-spark">' + sparkHTML(pushS("disk", drM || 0), colorOf("blue")) + "</div>");
+    set("rp-pow", '<div class="rp-big">' + fmt(hw.gpu_power) + "<small>Вт</small></div><div class=\"rp-sub\">лимит " + (hw.gpu_power_limit ? fmt(hw.gpu_power_limit) + " Вт" : "—") + "</div>"
+      + '<div class="rp-spark">' + sparkHTML(pushS("pow", hw.gpu_power || 0), colorOf("green")) + "</div>");
 
     /* контекст */
     var ctx = eng.max_context || m.cache_max_tokens || 0;
@@ -263,16 +315,47 @@
 
   function renderPanel(d) {
     if (!d) return;
-    var g = (d.gpu || [])[0] || {}, s = d.strata || {}, h = d.host || {};
+    var g = (d.gpu || [])[0] || {}, s = d.strata || {}, h = d.host || {}, cpu = d.cpu || {};
     var fg = ((d.fans || {}).gpu || [])[0], f = fg ? ((fg.fans || [])[0] || {}) : {};
     var e = s.experts || {};
 
-    set("rp-fan", f.rpm !== undefined || f.pwm !== undefined
-      ? '<div class="rp-big">' + (f.rpm ? fmt(f.rpm) : "0") + "<small>RPM</small></div>"
-        + '<div class="rp-sub">' + (f.pwm !== undefined ? Math.round(100 * f.pwm / 255) + "% PWM · " : "")
-        + '<span class="rp-mode' + (f.mode === "manual" ? " manual" : "") + '">' + (f.mode === "manual" ? "ручной" : f.mode === "auto" ? "авто" : "—") + "</span> · " + (fg.chip || "amdgpu") + "</div>"
-        + '<div class="rp-spark">' + sparkHTML(pushS("rpm", f.rpm || 0), colorOf("teal")) + "</div>"
-      : '<div class="rp-big">—</div><div class="rp-sub">нет fan-таблицы в VBIOS (частый случай MI50) — см. INSTALL §13.2</div>');
+    /* Турбина: главный показатель — процент вентилятора (PWM); тахометр на
+       Radeon Pro VII / MI50 часто читает 0 — показываем честно вторично. */
+    var pctFan = f.pwm !== undefined && f.pwm !== null ? Math.round(100 * f.pwm / 255) : null;
+    set("rp-fan", (pctFan !== null
+      ? '<div class="rp-fanrow"><span class="rp-big">' + pctFan + "<small>%</small></span>"
+        + '<span class="rpm">' + (f.rpm ? fmt(f.rpm) + " RPM" : "тахо 0 (не отвечает)") + "</span></div>"
+        + '<div class="rp-sub"><span class="rp-mode' + (f.mode === "manual" ? " manual" : "") + '">'
+        + (f.mode === "manual" ? "кривая" : "авто") + "</span> · " + (fg.chip || "amdgpu")
+        + (d.fan_curve ? " · цель кривой " + curveTarget(d.fan_curve, g.temp_c) + "%" : "") + "</div>"
+        + (d.fan_curve ? fanCurveSVG(d.fan_curve, g.temp_c, pctFan) : "")
+      : '<div class="rp-big">—</div><div class="rp-sub">нет fan-таблицы в VBIOS (частый случай MI50) — см. INSTALL §13.2</div>'));
+
+    /* CPU по ядрам (дельта /proc/stat, как HWiNFO) */
+    var cores = cpu.cores_pct || [];
+    set("rp-cpu", '<div class="rp-big">' + fmt(cpu.total_pct) + "<small>%</small></div>"
+      + '<div class="rp-sub">' + (cpu.model || "CPU") + (cpu.threads ? " · " + cpu.threads + " потоков" : "") + "</div>"
+      + '<div class="rp-cores">' + cores.map(function (v, i) {
+          var hot = v > 80;
+          return '<div class="c' + (hot ? " hot" : "") + '"><div class="b"><i style="height:' + Math.min(100, v) + '%"></i></div>'
+            + '<div class="n">' + Math.round(v) + "</div></div>";
+        }).join("") + "</div>"
+      + '<div class="rp-spark">' + sparkHTML(pushS("cpu", cpu.total_pct || 0), colorOf("teal")) + "</div>");
+
+    /* GPU temp: edge (большое) + junction/mem плитками (как в LACT) */
+    var tj = g.temp2_c, tm = g.temp3_c;
+    var triple = '<div class="rp-triple"><div class="t"><div class="v">' + fmt(g.temp_c) + "°</div><div class=\"k\">edge</div></div>"
+      + (tj !== undefined ? '<div class="t"><div class="v">' + fmt(tj) + "°</div><div class=\"k\">junction</div></div>" : "")
+      + (tm !== undefined ? '<div class="t"><div class="v">' + fmt(tm) + "°</div><div class=\"k\">mem</div></div>" : "") + "</div>";
+    var tEdge = g.temp_c !== undefined ? g.temp_c : (M && M.hardware && M.hardware.gpu_temp);
+    set("rp-temp", '<div class="rp-big">' + fmt(tEdge) + "<small>°C</small></div>" + triple
+      + '<div class="rp-spark">' + sparkHTML(pushS("temp", tEdge || 0), colorOf("amber")) + "</div>");
+
+    /* PCIe из sysfs link (GPU-Z: 4.0 @ x16) */
+    var pSpd = g.link_speed, pW = g.link_width, pGen = genOf(pSpd);
+    if (!pGen && M && M.hardware_static && M.hardware_static.pcie_gen) { pGen = M.hardware_static.pcie_gen; pSpd = pSpd || ""; }
+    set("rp-pcie", pGen ? '<div class="rp-big mid">Gen' + pGen + (pW ? " <small>" + pW.replace("x", "x") + "</small>" : "") + "</div>"
+      + '<div class="rp-sub">' + (pSpd || "") + (pW ? " · " + pW : "") + " · sysfs current_link" : '<div class="rp-big">—</div><div class="rp-sub">sysfs link недоступен</div>');
 
     set("rp-exp", e.total
       ? '<div class="rp-big">' + fmt(e.vram) + "<small>/ " + fmt(e.total) + "</small></div>"
