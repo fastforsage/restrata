@@ -31,6 +31,8 @@ import re
 import shutil
 import sys
 
+from web_i18n_data import KEYS, CFG_HELP  # переводы help-строк параметров настроек (10 языков)
+
 UPSTREAM_URL = "https://github.com/simplexai-labs/PolyStrata"
 BRAND = "ReStrata"
 
@@ -48,13 +50,14 @@ SETTINGS_TAB = (
     '<span data-i18n="tab.settings">Settings</span></button>'
 )
 
+# Благодарность оригиналу — обязательна (упоминание PolyStrata/simplexai-labs), ссылок в тексте нет
+# (текст — data-i18n, перевод в LOCALE_OVERLAY на всех 10 языках; i18n.js apply() пишет textContent).
 THANKS_CARD = (
     '\n      <div class="st-card">\n'
-    '        <span class="card-title">Благодарность</span>\n'
-    '        <p class="muted small">ReStrata построен на движке и вебе '
-    f'<a href="{UPSTREAM_URL}" target="_blank" rel="noopener noreferrer">PolyStrata</a> '
-    'от simplexai-labs — спасибо за отличную работу. Эта сборка адаптирована под gfx906 '
-    'и дополнена панелью мониторинга (вкладка «Монитор»).</p>\n'
+    '        <span class="card-title" data-i18n="about.thanks.title">Credits</span>\n'
+    '        <p class="muted small" data-i18n="about.thanks.text">ReStrata is built on the PolyStrata engine and web '
+    'by simplexai-labs — thank you for the great work. This build is adapted for gfx906 '
+    'and extended with a monitoring panel (the Monitor tab).</p>\n'
     '      </div>'
 )
 
@@ -79,11 +82,110 @@ FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
                'd="M10 7h7.5a5.5 5.5 0 0 1 2.9 10.2L24 25h-4.6l-3-6.5H13.5V25H10V7zm3.5 3.4v4.8h3.8'
                'a2.4 2.4 0 1 0 0-4.8h-3.8z"/></svg>\n')
 
-LOCALE_DEFAULTS = {  # ключ -> (значение для ru-локали, значение для остальных)
+LOCALE_DEFAULTS = {  # ключ -> (значение для ru-локали, значение для остальных) — fallback
     "tab.settings": ("Настройки", "Settings"),
     "tab.requests": ("Запросы", "Requests"),
     "tab.about": ("О программе", "About"),
+    "about.thanks.title": ("Благодарность", "Credits"),
+    "about.thanks.text": ("ReStrata построен на движке и вебе PolyStrata от simplexai-labs — спасибо за отличную "
+                          "работу. Эта сборка адаптирована под gfx906 и дополнена панелью мониторинга "
+                          "(вкладка «Монитор»).",
+                          "ReStrata is built on the PolyStrata engine and web by simplexai-labs — thank you for the "
+                          "great work. This build is adapted for gfx906 and extended with a monitoring panel "
+                          "(the Monitor tab)."),
 }
+
+# Полные переводы добавленных нами строк — все 10 языков нативного веба (en,de,fr,es,ja,ko,pt,ru,zh,he).
+LOCALE_OVERLAY = {
+    "en": {"tab.settings": "Settings", "tab.requests": "Requests", "tab.about": "About",
+           "about.thanks.title": "Credits",
+           "about.thanks.text": "ReStrata is built on the PolyStrata engine and web by simplexai-labs — thank you "
+                                "for the great work. This build is adapted for gfx906 and extended with a "
+                                "monitoring panel (the Monitor tab)."},
+    "de": {"tab.settings": "Einstellungen", "tab.requests": "Anfragen", "tab.about": "Über",
+           "about.thanks.title": "Danksagung",
+           "about.thanks.text": "ReStrata basiert auf der Engine und dem Web von PolyStrata (simplexai-labs) — "
+                                "danke für die großartige Arbeit. Diese Build ist für gfx906 angepasst und um "
+                                "ein Monitoring-Panel (Tab „Monitor“) erweitert."},
+    "fr": {"tab.settings": "Paramètres", "tab.requests": "Requêtes", "tab.about": "À propos",
+           "about.thanks.title": "Remerciements",
+           "about.thanks.text": "ReStrata s'appuie sur le moteur et le web de PolyStrata (simplexai-labs) — merci "
+                                "pour cet excellent travail. Cette build est adaptée au gfx906 et enrichie d'un "
+                                "panneau de surveillance (onglet Monitor)."},
+    "es": {"tab.settings": "Ajustes", "tab.requests": "Peticiones", "tab.about": "Acerca de",
+           "about.thanks.title": "Agradecimientos",
+           "about.thanks.text": "ReStrata está construido sobre el motor y la web de PolyStrata (simplexai-labs) — "
+                                "gracias por el gran trabajo. Esta compilación está adaptada a gfx906 y ampliada "
+                                "con un panel de monitorización (pestaña Monitor)."},
+    "ja": {"tab.settings": "設定", "tab.requests": "リクエスト", "tab.about": "このアプリについて",
+           "about.thanks.title": "謝辞",
+           "about.thanks.text": "ReStrata は simplexai-labs の PolyStrata エンジンとウェブを基盤にしています — 素晴らしい"
+                                "仕事に感謝します。このビルドは gfx906 向けに適応し、監視パネル (Monitor タブ) を追加"
+                                "しています。"},
+    "ko": {"tab.settings": "설정", "tab.requests": "요청", "tab.about": "정보",
+           "about.thanks.title": "감사",
+           "about.thanks.text": "ReStrata는 simplexai-labs의 PolyStrata 엔진과 웹을 기반으로 합니다 — 훌륭한 작업에 "
+                                "감사드립니다. 이 빌드는 gfx906에 맞게 조정되고 모니터링 패널(Monitor 탭)이 "
+                                "추가되었습니다."},
+    "pt": {"tab.settings": "Configurações", "tab.requests": "Solicitações", "tab.about": "Sobre",
+           "about.thanks.title": "Agradecimentos",
+           "about.thanks.text": "O ReStrata é construído sobre o motor e a web do PolyStrata (simplexai-labs) — "
+                                "obrigado pelo excelente trabalho. Esta compilação é adaptada ao gfx906 e "
+                                "ampliada com um painel de monitorização (aba Monitor)."},
+    "ru": {"tab.settings": "Настройки", "tab.requests": "Запросы", "tab.about": "О программе",
+           "about.thanks.title": "Благодарность",
+           "about.thanks.text": "ReStrata построен на движке и вебе PolyStrata от simplexai-labs — спасибо за "
+                                "отличную работу. Эта сборка адаптирована под gfx906 и дополнена панелью "
+                                "мониторинга (вкладка «Монитор»)."},
+    "zh": {"tab.settings": "设置", "tab.requests": "请求", "tab.about": "关于",
+           "about.thanks.title": "致谢",
+           "about.thanks.text": "ReStrata 基于 simplexai-labs 的 PolyStrata 引擎与网页构建 — 感谢他们的出色工作。"
+                                "此构建针对 gfx906 适配，并增加了监控面板 (Monitor 标签页)。"},
+    "he": {"tab.settings": "הגדרות", "tab.requests": "בקשות", "tab.about": "אודות",
+           "about.thanks.title": "תודות",
+           "about.thanks.text": "ReStrata נבנה על המנוע והאינטרנט של PolyStrata מאת simplexai-labs — תודה על "
+                                "העבודה המצוינת. הבנייה הזו מותאמת ל-gfx906 ומורחבת בפאנל ניטור (לשונית Monitor)."},
+}
+
+# restrata-i18n.js — overlay для родного веба: перевод help-строк GET /config до рендера формы.
+RESTRATA_I18N_JS = """/* restrata-i18n (generated by scripts/patch-native-web.py — do not edit)
+ * Overlay поверх родной локализации: GET /config отдаёт технические help-строки —
+ * до рендера формы они заменяются человекочитаемыми подписями на языке интерфейса
+ * (10 языков, порядок = EDITABLE в serve/runconfig.py). Скрипт загружается до app.js. */
+(function () {
+  "use strict";
+  var KEYS = __KEYS__;
+  var CFG_HELP = __CFG_HELP__;
+  function lang() {
+    try { if (window.StrataI18n && window.StrataI18n.lang) return window.StrataI18n.lang; } catch (e) {}
+    try { return JSON.parse(localStorage.getItem("strata.lang") || '"en"') || "en"; } catch (e) { return "en"; }
+  }
+  function cfgHelp(key, fallback) {
+    var m = CFG_HELP[lang()] || CFG_HELP.en;
+    var i = KEYS.indexOf(key);
+    return i >= 0 && m[i] ? m[i] : fallback;
+  }
+  var orig = window.fetch && window.fetch.bind(window);
+  if (!orig) return;
+  window.fetch = function (input, init) {
+    var url = typeof input === "string" ? input : (input && input.url) || "";
+    var method = (init && init.method) || (input && input.method) || "GET";
+    var p = orig(input, init);
+    if (method === "GET" && /(^|\/)config(\?|$)/.test(url.replace(/^\.?\//, ""))) {
+      return p.then(function (r) {
+        if (!r.ok) return r;
+        return r.clone().json().then(function (j) {
+          try { if (j && Array.isArray(j.keys)) j.keys.forEach(function (k) { k.help = cfgHelp(k.key, k.help); }); } catch (e) {}
+          return new Response(JSON.stringify(j), { status: r.status, statusText: r.statusText,
+            headers: { "Content-Type": "application/json" } });
+        }).catch(function () { return r; });
+      });
+    }
+    return p;
+  };
+})();
+"""
+
 
 
 def _step(done: list[str], label: str) -> bool:
@@ -125,7 +227,7 @@ def patch_index(html: str, done: list[str]) -> str:
     else:
         html, n = re.subn(
             r'(<section class="view view--requests"[^>]*>).*(</section>\s*\n\s*<!-- ============================ Experts)',
-            r"\g<1>" + REQUESTS_VIEW_NEW.replace("\\", "\\\\") + r"\g<2>",
+            r"\g<1>" + REQUESTS_VIEW_NEW.replace("\\", "\\") + r"\g<2>",
             html, count=1, flags=re.S)
         if n:
             _step(done, "index.html: API-монитор встроен во вкладку Requests")
@@ -210,9 +312,14 @@ def patch_locales(web: pathlib.Path, done: list[str]) -> None:
             if isinstance(v, str) and "PolyStrata" in v:
                 flat[k] = v.replace("PolyStrata", BRAND)
                 changed.append("~PolyStrata")
-        for key, (ru_v, other_v) in LOCALE_DEFAULTS.items():
+        ov = LOCALE_OVERLAY.get(f.stem.lower(), None)
+        for key in LOCALE_DEFAULTS:
             if key not in flat:
-                flat[key] = ru_v if ru else other_v
+                if ov and key in ov:
+                    flat[key] = ov[key]
+                else:
+                    ru_v, other_v = LOCALE_DEFAULTS[key]
+                    flat[key] = ru_v if ru else other_v
                 changed.append(f"+{key}")
         # собираем обратно вложенный dict
         out: dict = {}
@@ -243,6 +350,23 @@ def patch(web_dir: pathlib.Path, repo_root: pathlib.Path) -> list[str]:
         index.write_text(html.replace('href="web/favicon.svg"', 'href="web/favicon-restrata.svg"', 1), encoding="utf-8")
         done.append("index.html: фавикон -> ReStrata")
     patch_locales(web_dir, done)
+    # restrata-i18n.js: overlay /config (человекочитаемые подписи параметров на языке интерфейса)
+    i18n_js = RESTRATA_I18N_JS.replace("__KEYS__", json.dumps(KEYS, ensure_ascii=False))
+    i18n_js = i18n_js.replace("__CFG_HELP__", json.dumps(CFG_HELP, ensure_ascii=False, indent=1))
+    r18 = web_dir / "restrata-i18n.js"
+    if not r18.is_file() or r18.read_text(encoding="utf-8") != i18n_js:
+        r18.write_text(i18n_js, encoding="utf-8")
+        done.append("restrata-i18n.js создан")
+    tag_i18n = '<script src="web/restrata-i18n.js"></script>'
+    if tag_i18n not in html:
+        anchor = html.find('<script src="web/app.js"')
+        if anchor > 0:
+            html = html[:anchor] + tag_i18n + "\n    " + html[anchor:]
+            done.append("index.html: restrata-i18n.js до app.js")
+        elif "</body>" in html:
+            html = html.replace("</body>", tag_i18n + "\n</body>", 1)
+            done.append("index.html: restrata-i18n.js перед </body>")
+    index.write_text(html, encoding="utf-8")
     for name in ("panel.js", "apimon.js"):
         src = repo_root / "scripts" / name
         dst = web_dir / name
