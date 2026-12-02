@@ -95,7 +95,10 @@ def build_web(root: pathlib.Path) -> None:
         'const opts = k.kind === "bool" ? [["true", "on"], ["false", "off"]] : k.choices.map((x) => [x, x]);\n'
         'if (!Object.keys(set).length) { $("cfg-msg").textContent = "Nothing changed."; return; }\n'
         '      ? `Saved (${b.changed.join(", ")}); the earlier file is ${b.file}.bak. Start the model again to use it.` : "Nothing changed.";\n'
-        'toast("error", "Not saved", String(e.message || e), 6000);\n', encoding="utf-8")
+        'toast("error", "Not saved", String(e.message || e), 6000);\n'
+        'function showTab(tab) {\n'
+        '  if (tab === "about") loadConfig();\n'
+        '}\n', encoding="utf-8")
 
 
 def main() -> int:
@@ -264,6 +267,52 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
         print("✗ restrata-i18n.js: нет retranslate-логики"); bad += 1
     else:
         print("✓ restrata-i18n.js: пере-перевод формы при смене языка")
+
+    # 13) loadConfig триггерится и на settings/models (форма из вкладки Settings)
+    if 'tab === "about" || tab === "settings" || tab === "models"' in appjs:
+        print("✓ app.js: loadConfig триггерится на settings/models")
+    else:
+        print("✗ app.js: loadConfig не расширен на settings/models"); bad += 1
+
+    # 14) карточка скачивания в секции Models
+    if all(s in html for s in ('id="dl-card"', 'data-i18n="dl.title"', 'id="dl-presets"',
+                               'id="dl-repo"', 'id="dl-progress"', 'id="dl-cancel"')):
+        print("✓ index.html: карточка скачивания (dl-*) в секции Models")
+    else:
+        print("✗ index.html: нет карточки скачивания"); bad += 1
+
+    # 15) dl-ключи + vramleast на всех языках
+    for code in LOCALES:
+        data = json.loads((web / "locales" / f"{code}.json").read_text(encoding="utf-8"))
+        def flat2(node, prefix=""):
+            out = {}
+            for k, v in node.items():
+                if isinstance(v, dict): out.update(flat2(v, f"{prefix}{k}."))
+                else: out[f"{prefix}{k}"] = v
+            return out
+        f2 = flat2(data)
+        miss = [k for k in ("dl.title", "dl.hint", "dl.start", "dl.cancel", "dl.needrepo",
+                            "models.est.vramleast", "dl.preset.ornith") if k not in f2]
+        if miss:
+            print(f"✗ локали dl ({code}): нет {miss}"); bad += 1
+            break
+    else:
+        print("✓ локали: dl-ключи + vramleast на всех языках")
+
+    # 16) restrata-models.js: порт-инъекция (в дефолте 8091 включает качалку)
+    mjs = (web / "restrata-models.js").read_text(encoding="utf-8")
+    if 'window.RESTRATA_DOWNLOADER_PORT = "8091";' in mjs:
+        print("✓ restrata-models.js: порт downloader инжектирован (8091)")
+    else:
+        print("✗ restrata-models.js: нет инъекции RESTRATA_DOWNLOADER_PORT"); bad += 1
+
+    # 17) compose override: сервис downloader
+    compose = (REPO / "docker-compose.web.yml").read_text(encoding="utf-8")
+    if "downloader:" in compose and "scripts/downloader.py:/downloader.py" in compose \
+            and "${DOWNLOADER_PORT:-8091}:8091" in compose:
+        print("✓ docker-compose.web.yml: сервис downloader (8091, монтирует scripts/downloader.py)")
+    else:
+        print("✗ docker-compose.web.yml: нет сервиса downloader"); bad += 1
 
     print("TEST OK" if bad == 0 else f"TEST FAIL ({bad})")
     shutil.rmtree(root, ignore_errors=True)

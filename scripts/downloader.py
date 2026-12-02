@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+# =============================================================================
+# scripts/downloader.py — restrata downloader: докачка GGUF с Hugging Face в
+# каталог моделей прямо из веба (вкладка «Модели», в духе Download-wizard
+# конфигуратора strata-gfx906). Компаньон к scripts/download-model.sh:
+# те же пресеты, но работает как сервис в контейнере (models-каталог смонтирован)
+# и не требует SSH. Без сторонних зависимостей — только stdlib.
+#
+#   GET  /api/downloads            — статус, пресеты, свободное место
+#   POST /api/downloads            — {"preset": "ornith"} или {"repo": "org/repo", "file": "m.gguf"}
+#   POST /api/downloads/cancel     — прервать текущую загрузку
+#
+# Авторизация: Bearer STRATA_API_TOKEN (как у основного сервера; пустое значение — без ключа).
+# Порт: DOWNLOADER_PORT (по умолчанию 8091). Докачка резюмится по Range (файл .part).
+# =============================================================================
+import hashlib
+import json
+import os
+import shutil
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
+PORT = int(os.environ.get("DOWNLOADER_PORT", "8091"))
+TOKEN = os.environ.get("STRATA_API_TOKEN", "1234")
+HF_TOKEN = os.environ.get("HF_TOKEN", "")
+HF_BASE = os.environ.get("HF_BASE", "https://huggingface.co").rstrip("/")
+STATE_PATH = os.environ.get("DOWNLOAD_STATE_PATH", os.path.join(MODELS_DIR, ".download-state.json"))
+CHUNK = 1024 * 1024
+
+# Пресеты — зеркало download-model.sh (repo/file/bytes/sha256/min_disk).
+PRESETS = {
+    "ornith": {"repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF",
+               "file": "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf",
+               "bytes": 23718411808,
+               "sha256": "2cedb760ebafb9f4943b4eac92628306110fc04eeea45dae2e1396aad626e691",
+               "min_disk_gb": 25, "size": "23.7 GB", "note": "4-6 bit + MTP, по умолчанию"},
+    "ornith-compact": {"repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF",
+                       "file": "Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf",
+                       "bytes": 17437861408,
+                       "sha256": "67e6cdff678e67180d3cd4eef55277277563319057de287b8855c4d1fbff4165",
+                       "min_disk_gb": 19, "size": "17.4 GB", "note": "экономный по RAM"},
+    "nail": {"repo": "peculiar-ragdoll/Nail-Qwen3.6-35B-A3B-GGUF-MTP",
+             "file": "Nail-Qwen3.6-35B-A3B-MTP-UD-Q4_K_XL.gguf",
+             "bytes": None, "sha256": None,
+             "min_disk_gb": 25, "size": "22.9 GB", "note": "родной Qwen3.6 + фикс шаблона"},
+    "kat": {"repo": "gbuzhf/KAT-Coder-V2.5-Dev-APEX-MTP-GGUF",
+            "file": "Kwaipilot_KAT-Coder-V2.5-Dev-APEX-MTP-I-Balanced.gguf",
+            "bytes": None, "sha256": None,
+            "min_disk_gb": 28, "size": "26.2 GB", "note": "RL-агент + MTP"},
+    "tiel": {"repo": "peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF-MTP",
+             "file": "Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL.gguf",
+             "bytes": 22749880160,
+             "sha256": "54f46c4ce544c225122b0f066c2336f10404be7bc53b0cc94d1dbbc5e826bdc1",
+             "min_disk_gb": 25, "size": "22.7 GB", "note": "Sharp-шаблон + MTP"},
+}
+
+LOCK = threading.Lock()
+JOB = None            # текущая загрузка (dict) или None
+HISTORY = []          # последние завершённые
+CANCEL = threading.Event()
+
+
+def _save_state():
+    try:
+        with open(STATE_PATH + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"job": JOB, "history": HISTORY[-5:]}, f, ensure_ascii=False)
+        os.replace(STATE_PATH + ".tmp", STATE_PATH)
+    except OSError:
+        pass
+
+
+def _snapshot():
+    with LOCK:
+        return {
+            "busy": JOB is not None and JOB.get("state") == "downloading",
+            "job": dict(JOB) if JOB else None,
+            "history": list(HISTORY[-5:]),
+            "presets": PRESETS,
+            "models_dir": MODELS_DIR,
+            "disk_free_gb": round(shutil.disk_usage(MODELS_DIR).free / 1e9, 1),
+        }
+
+
+def _finish_job(state, error=None):
+    global JOB
+    with LOCK:
+        if JOB:
+            JOB["state"] = state
+            if error:
+                JOB["error"] = error
+            JOB["updated"] = time.time()
+            HISTORY.append({k: JOB.get(k) for k in
+                            ("preset", "repo", "file", "state", "error", "bytes_total", "started")})
+            del HISTORY[:-5]
+        _save_state()
+    # короткая пауза, чтобы веб успел показать финал, затем освободить слот;
+    # по job_id — чтобы таймер прошлого job не убил состояние нового
+    threading.Timer(15.0, _clear_job, args=(JOB.get("job_id"),)).start()
+
+
+def _clear_job(job_id):
+    global JOB
+    with LOCK:
+        if JOB is not None and JOB.get("job_id") == job_id:
+            JOB = None
+            _save_state()
+
+
+def download_job(spec):
+    global JOB
+    try:
+        repo = spec["repo"].strip().strip("/")
+        fname = os.path.basename(spec["file"].strip())
+        if not repo or "/" not in repo or not fname:
+            _finish_job("error", "bad repo/file")
+            return
+        total_hint = spec.get("bytes")
+        url = f"{HF_BASE}/{repo}/resolve/main/{urllib.request.quote(fname)}"
+        dest = os.path.join(MODELS_DIR, fname)
+        part = dest + ".part"
+        sha = spec.get("sha256")
+
+        # свободное место
+        need = (total_hint or 0) / 1e9 + 2.0
+        free = shutil.disk_usage(MODELS_DIR).free / 1e9
+        if free < max(need, float(spec.get("min_disk_gb", 20))):
+            _finish_job("error", f" мало места: свободно {free:.1f} ГБ, нужно ≥{max(need, float(spec.get('min_disk_gb', 20))):.0f} ГБ")
+            return
+
+        with LOCK:
+            if JOB:
+                JOB.update({"url": url, "dest": dest, "state": "downloading", "error": None,
+                            "bytes_done": 0, "bytes_total": total_hint or 0, "pct": 0.0,
+                            "speed_mibs": 0.0, "eta_s": None, "phase": "download"})
+                _save_state()
+
+        done = os.path.getsize(part) if os.path.exists(part) else 0
+        req = urllib.request.Request(url)
+        if HF_TOKEN:
+            req.add_header("Authorization", "Bearer " + HF_TOKEN)
+        if done > 0:
+            req.add_header("Range", f"bytes={done}-")
+        try:
+            resp = urllib.request.urlopen(req, timeout=60)
+        except urllib.error.HTTPError as e:
+            _finish_job("error", f"HTTP {e.code} от Hugging Face")
+            return
+
+        supports_range = (resp.status == 206)
+        if not supports_range:
+            done = 0
+            mode = "wb"
+        else:
+            mode = "ab"
+        clen = resp.headers.get("Content-Length")
+        total = (int(clen) + done) if (supports_range and clen) else (int(clen) if clen else (total_hint or 0))
+
+        started = time.time()
+        last_t = started
+        last_b = done
+        speed = 0.0
+        h = hashlib.sha256()
+        resumed = supports_range and done > 0      # докачка: hash посчитаем целиком в checking
+        with open(part, mode) as f, resp:
+            while True:
+                if CANCEL.is_set():
+                    _finish_job("cancelled")
+                    return
+                chunk = resp.read(CHUNK)
+                if not chunk:
+                    break
+                f.write(chunk)
+                done += len(chunk)
+                if sha and not resumed:
+                    h.update(chunk)
+                now = time.time()
+                if now - last_t >= 0.5:
+                    inst = (done - last_b) / max(now - last_t, 1e-6)
+                    speed = inst if speed == 0 else speed * 0.6 + inst * 0.4
+                    last_t, last_b = now, done
+                    with LOCK:
+                        if JOB:
+                            JOB["bytes_done"] = done
+                            JOB["bytes_total"] = total or total_hint or 0
+                            JOB["pct"] = round(100.0 * done / max(total or total_hint or 1, 1), 1)
+                            JOB["speed_mibs"] = round(speed / 1048576, 1)
+                            JOB["eta_s"] = int((total - done) / speed) if (speed > 0 and total > done) else None
+                            JOB["updated"] = now
+                            _save_state()
+        if supports_range and sha:
+            # докачивали — считаем хеш по готовому файлу (фаза "проверка")
+            with LOCK:
+                if JOB:
+                    JOB["phase"], JOB["state"] = "checking", "checking"
+            h = hashlib.sha256()
+            with open(part, "rb") as f:
+                while True:
+                    b = f.read(CHUNK)
+                    if not b:
+                        break
+                    h.update(b)
+        if sha and h.hexdigest() != sha:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            _finish_job("error", "SHA-256 не совпал — файл удалён, попробуйте ещё раз")
+            return
+        os.replace(part, dest)
+        _finish_job("finished")
+    except Exception as e:                                   # noqa: BLE001 — сервис не должен умирать
+        _finish_job("error", str(e))
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+
+    def _json(self, code, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authed(self):
+        if not TOKEN:
+            return True
+        h = self.headers.get("Authorization", "")
+        return h == "Bearer " + TOKEN
+
+    def log_message(self, fmt, *args):
+        print("[downloader] " + fmt % args, flush=True)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self._cors()
+        self.end_headers()
+
+    def do_GET(self):
+        if not self._authed():
+            self._json(401, {"error": {"message": "нужен API-ключ"}})
+            return
+        if self.path.split("?")[0] == "/api/downloads":
+            self._json(200, _snapshot())
+            return
+        self._json(404, {"error": {"message": "not found"}})
+
+    def do_POST(self):
+        global JOB
+        if not self._authed():
+            self._json(401, {"error": {"message": "нужен API-ключ"}})
+            return
+        path = self.path.split("?")[0]
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            spec = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._json(400, {"error": {"message": "bad JSON"}})
+            return
+        if path == "/api/downloads/cancel":
+            with LOCK:
+                if JOB and JOB.get("state") in ("downloading", "checking"):
+                    CANCEL.set()
+                    self._json(200, {"cancelled": True})
+                else:
+                    self._json(409, {"error": {"message": "нет активной загрузки"}})
+            return
+        if path != "/api/downloads":
+            self._json(404, {"error": {"message": "not found"}})
+            return
+        with LOCK:
+            if JOB and JOB.get("state") in ("downloading", "checking"):
+                self._json(409, {"error": {"message": "загрузка уже идёт — сначала отмените"}})
+                return
+            preset = spec.get("preset")
+            if preset:
+                p = PRESETS.get(preset)
+                if not p:
+                    self._json(400, {"error": {"message": f"неизвестный пресет '{preset}'"}})
+                    return
+                run = {"preset": preset, "repo": p["repo"], "file": p["file"],
+                       "bytes": p.get("bytes"), "sha256": p.get("sha256"),
+                       "min_disk_gb": p.get("min_disk_gb", 20)}
+            elif spec.get("repo") and spec.get("file"):
+                run = {"preset": None, "repo": str(spec["repo"]), "file": str(spec["file"]),
+                       "bytes": spec.get("bytes"), "sha256": None, "min_disk_gb": 20}
+            else:
+                self._json(400, {"error": {"message": "нужен preset или repo+file"}})
+                return
+            JOB = {"job_id": time.time(), "state": "downloading", "phase": "download", "started": time.time(),
+                   "bytes_done": 0, "bytes_total": run.get("bytes") or 0, "pct": 0.0,
+                   "speed_mibs": 0.0, "eta_s": None, **run}
+            _save_state()
+        CANCEL.clear()
+        threading.Thread(target=download_job, args=(run,), daemon=True).start()
+        self._json(202, {"started": True, "job": dict(JOB)})
+
+
+if __name__ == "__main__":
+    os.makedirs(MODELS_DIR, exist_ok=True)
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print(f"[downloader] listening on :{PORT}, models={MODELS_DIR}, auth={'on' if TOKEN else 'off'}", flush=True)
+    srv.serve_forever()

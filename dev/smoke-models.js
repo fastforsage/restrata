@@ -1,4 +1,5 @@
-// DOM-смоук restrata-models.js: стаб DOM + /api/models; рендер карточек, клик Load → POST, RU-перевод проблем.
+// DOM-смоук restrata-models.js: стаб DOM + /api/models + /api/downloads; рендер карточек,
+// клик Load → POST, RU-перевод проблем, VRAM-оценки, пресеты/старт/отмена качалки.
 "use strict";
 const fs = require("fs");
 const realSetTimeout = setTimeout;
@@ -14,37 +15,57 @@ function fakeEl(tag) {
   return el;
 }
 const byId = {};
-for (const id of ["models-list", "models-note", "models-refresh", "view-models"]) byId[id] = fakeEl("div");
+for (const id of ["models-list", "models-note", "models-refresh", "view-models",
+  "dl-card", "dl-presets", "dl-progress", "dl-bar", "dl-status", "dl-name", "dl-msg",
+  "dl-cancel", "dl-custom-start", "dl-repo", "dl-file"]) byId[id] = fakeEl("div");
+byId["dl-cancel"].hidden = false;
 byId["models-list"].closest = () => null;
 const src = fs.readFileSync(__dirname + "/../scripts/restrata-models.js", "utf8");
 global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
   const RU = { "models.st.unavailable": "недоступна", "models.st.available": "доступна", "models.st.loaded": "в памяти",
     "models.load": "Загрузить", "models.unload": "Выгрузить", "models.empty": "Модели не найдены — каталог моделей смонтирован?",
-    "models.chip.ctx": "ctx {c}", "models.chip.mm": "мультимодальная", "models.est.vram": "≈{v} GiB VRAM", "models.est.ram": "≈{r} GiB RAM", "models.current": "текущая" };
+    "models.chip.ctx": "ctx {c}", "models.chip.mm": "мультимодальная", "models.est.vram": "≈{v} GiB VRAM",
+    "models.est.vramleast": "от ≈{v} GiB VRAM", "models.est.ram": "≈{r} GiB весов в RAM", "models.current": "текущая",
+    "dl.done": "готово", "dl.checking": "проверяю sha256…", "dl.cancelled": "отменено", "dl.failed": "не удалось",
+    "dl.needrepo": "Укажите репозиторий org/repo и имя .gguf файла.",
+    "dl.preset.ornith": "4–6 bit + MTP, по умолчанию", "dl.preset.kat": "RL-агент + MTP" };
   let s = (k in RU) ? RU[k] : en;
   if (vars) for (const [k2, v2] of Object.entries(vars)) s = s.replace("{" + k2 + "}", String(v2));
   return s;
-} } };
+} }, RESTRATA_DOWNLOADER_PORT: "8091" };
+global.location = { protocol: "http:", hostname: "127.0.0.1" };
 global.document = { getElementById: (id) => byId[id] || null, addEventListener(){}, hidden: false };
 global.sessionStorage = { getItem(){ return null; } };
 global.localStorage = { getItem(){ return null; } };
 global.setInterval = () => 1;
 const posts = [];
 let PAYLOAD = { current: "m1", models: [
-  { id: "m1", display_name: "Ornith 35B", status: "loaded", current: true, params_total: 35e9, params_active: 3e9, quantization: "4bit", context: 32768, size_label: "23 GiB", vram_gb: { least: 12, full: 20 }, ram_gb: 24 },
+  { id: "m1", display_name: "Ornith 35B", status: "loaded", current: true, params_total: 35e9, params_active: 3e9, quantization: "4bit", context: 32768, size_label: "23 GiB", vram_gb: { least: 12, all: 20 }, ram_gb: 24 },
   { id: "m2", display_name: "Broken 1B", status: "unavailable", problem: "no engine here runs a 'gguf' model" },
   { id: "m3", display_name: "Qwen 8B", status: "available" },
 ] };
+let DL = { busy: false, job: null, presets: {
+  ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP" },
+  kat: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent" },
+} };
+let cancelPost = 0;
 global.fetch = async (u, opts) => {
   const url = String(u);
   if (url.indexOf("api/models/load") >= 0) { posts.push({ url, body: opts && JSON.parse(opts.body) }); PAYLOAD.models[2].status = "loaded"; return { ok: true, json: async () => ({ status: "loaded" }) }; }
   if (url.indexOf("api/models") >= 0) return { ok: true, json: async () => PAYLOAD };
+  if (url.indexOf(":8091/api/downloads/cancel") >= 0) { cancelPost++; return { ok: true, json: async () => ({ cancelling: true }) }; }
+  if (url.indexOf(":8091/api/downloads") >= 0 && opts && opts.method === "POST") {
+    posts.push({ url, body: opts && JSON.parse(opts.body) });
+    DL.busy = true; DL.job = Object.assign({ state: "downloading", pct: 5, bytes_total: 100 }, opts && JSON.parse(opts.body));
+    return { ok: true, json: async () => ({ started: true, job: DL.job }) };
+  }
+  if (url.indexOf(":8091/api/downloads") >= 0) return { ok: true, json: async () => DL };
   throw new Error("unexpected: " + url);
 };
 (async () => {
   let bad = 0;
   try { eval(src); } catch (e) { console.error("EVAL FAIL:", e); process.exit(1); }
-  await new Promise(r => realSetTimeout(r, 30));
+  await new Promise(r => realSetTimeout(r, 40));
   const html = byId["models-list"].innerHTML;
   for (const [name, ok] of [
     ["RU: в памяти", html.includes("в памяти")],
@@ -52,7 +73,8 @@ global.fetch = async (u, opts) => {
     ["RU: недоступна + причина", html.includes("недоступна") && html.includes("нет движка для backend «gguf»")],
     ["params 35B · A3B", html.includes("35B") && html.includes("A3B")],
     ["ctx 32k", html.includes("ctx 32k")],
-    ["VRAM 12–20", html.includes("12–20")],
+    ["VRAM: от ≈12 GiB", html.includes("от ≈12 GiB VRAM")],
+    ["RAM: весов в RAM", html.includes("GiB весов в RAM")],
     ["current чип", html.includes("текущая")],
     ["нет EN статусов", !/(>loaded<|>available<)/.test(html)],
   ]) { console.log(ok ? "✓" : "✗", name); if (!ok) bad++; }
@@ -66,6 +88,46 @@ global.fetch = async (u, opts) => {
     console.log(okP ? "✓" : "✗", "клик Load → POST {model:m3}");
     if (!okP) bad++;
   } else console.log("✗ нет click-обработчика"), bad++;
+  // качалка: карточка видна, пресеты отрендерены с RU-нотками
+  const cardOk = byId["dl-card"].hidden === false;
+  console.log(cardOk ? "✓" : "✗", "dl-card видна при включённом downloader");
+  if (!cardOk) bad++;
+  const chips = byId["dl-presets"].innerHTML;
+  const chipsOk = chips.includes('data-preset="ornith"') && chips.includes("23.7 GB")
+    && chips.includes('title="4–6 bit + MTP, по умолчанию"');
+  console.log(chipsOk ? "✓" : "✗", "пресет-чипы + RU-нотка");
+  if (!chipsOk) bad++;
+  // клик пресета → POST /api/downloads {preset}
+  const hCard = byId["dl-card"]._h.click;
+  if (hCard) {
+    await hCard({ target: { getAttribute: (a) => (a === "data-preset" ? "kat" : null), closest: () => null } });
+    const p = posts.find(x => x.url.indexOf(":8091/api/downloads") >= 0 && x.url.indexOf("cancel") < 0);
+    const okP = !!p && p.body && p.body.preset === "kat";
+    console.log(okP ? "✓" : "✗", "клик пресета → POST {preset:kat}");
+    if (!okP) bad++;
+    await new Promise(r => realSetTimeout(r, 30));
+  } else console.log("✗ нет click-обработчика dl-card"), bad++;
+  // прогресс: имя + проценты
+  const progOk = byId["dl-progress"].hidden === false && byId["dl-status"].textContent.includes("5%")
+    && byId["dl-name"].textContent.includes("kat");
+  console.log(progOk ? "✓" : "✗", "прогресс-бар: имя + %");
+  if (!progOk) bad++;
+  // отмена
+  const hCancel = byId["dl-cancel"]._h.click;
+  if (hCancel) {
+    await hCancel({});
+    const okC = cancelPost === 1;
+    console.log(okC ? "✓" : "✗", "кнопка Отменить → POST /api/downloads/cancel");
+    if (!okC) bad++;
+  } else console.log("✗ нет click-обработчика dl-cancel"), bad++;
+  // валидация кастома: пустой repo → needrepo
+  const hStart = byId["dl-custom-start"]._h.click;
+  if (hStart) {
+    await hStart({});
+    const okN = byId["dl-msg"].textContent.includes("org/repo");
+    console.log(okN ? "✓" : "✗", "кастом без repo → dl.needrepo");
+    if (!okN) bad++;
+  } else console.log("✗ нет click-обработчика dl-custom-start"), bad++;
   console.log(bad === 0 ? "SMOKE OK" : "SMOKE FAIL (" + bad + ")");
   process.exit(bad ? 1 : 0);
 })().catch(e => { console.error("ASYNC FAIL:", e); process.exit(1); });
