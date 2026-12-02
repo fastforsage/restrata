@@ -276,14 +276,16 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
 
     # 14) карточка скачивания в секции Models (+ строка места на диске, CSS таблички описания)
     if all(s in html for s in ('id="dl-card"', 'data-i18n="dl.title"', 'id="dl-presets"',
-                               'id="dl-repo"', 'id="dl-progress"', 'id="dl-cancel"', 'id="dl-disk"')):
-        print("✓ index.html: карточка скачивания (dl-*) + dl-disk в секции Models")
+                               'id="dl-repo"', 'id="dl-progress"', 'id="dl-cancel"', 'id="dl-disk"',
+                               'id="dl-desc"')):
+        print("✓ index.html: карточка скачивания (dl-*) + dl-disk + dl-desc в секции Models")
     else:
-        print("✗ index.html: нет карточки скачивания/dl-disk"); bad += 1
-    if ".m-desc{" in html and ".m-del{" in html and ".m-card{cursor:pointer}" in html:
-        print("✓ CSS: табличка описания (.m-desc), кнопка удаления (.m-del), cursor карточки")
+        print("✗ index.html: нет карточки скачивания/dl-disk/dl-desc"); bad += 1
+    if ".m-desc{" in html and ".m-del{" in html and ".m-card{cursor:pointer}" in html \
+            and ".dl-preset.sel{" in html:
+        print("✓ CSS: .m-desc, .m-del, cursor карточки, выбор пресета .dl-preset.sel")
     else:
-        print("✗ CSS: нет .m-desc/.m-del/cursor"); bad += 1
+        print("✗ CSS: нет .m-desc/.m-del/cursor/.dl-preset.sel"); bad += 1
 
     # 15) dl-ключи + описание/удаление/диск на всех языках
     for code in LOCALES:
@@ -297,7 +299,8 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
         f2 = flat2(data)
         miss = [k for k in ("dl.title", "dl.hint", "dl.start", "dl.cancel", "dl.needrepo",
                             "models.est.vramleast", "dl.preset.ornith",
-                            "models.desc.title", "models.delete.confirm", "dl.disk", "dl.left")
+                            "models.desc.title", "models.delete.confirm", "dl.disk", "dl.left",
+                            "dl.desc.repo", "dl.desc.need", "dl.desc.note")
                 if k not in f2]
         if miss:
             print(f"✗ локали dl ({code}): нет {miss}"); bad += 1
