@@ -5,7 +5,7 @@ const realSetTimeout = setTimeout;
 
 function fakeEl(tag) {
   const el = {
-    tagName: tag, id: "", textContent: "", innerHTML: "", hidden: false, disabled: false, value: "",
+    tagName: tag, id: "", textContent: "", hidden: false, disabled: false, value: "",
     style: {}, dataset: {}, children: [], className: "",
     classList: { add(){}, remove(){}, toggle(){}, contains(){ return false; } },
     setAttribute(name, val) { if (name === "id" && typeof byId !== "undefined") byId[val] = this; else if (String(name).indexOf("dataset.") === 0) this.dataset[String(name).slice(8)] = val; else if (name === "hidden") this.hidden = true; },
@@ -17,6 +17,12 @@ function fakeEl(tag) {
     querySelector(){ return null; }, querySelectorAll(){ return []; },
     onclick: null, oninput: null, onchange: null, onsubmit: null,
   };
+  let _html = "";
+  Object.defineProperty(el, "innerHTML", {
+    get() { return _html; },
+    set(v) { _html = v; el.children = []; },
+    configurable: true,
+  });
   return el;
 }
 const byId = {};
@@ -37,7 +43,8 @@ global.document = {
 global.localStorage = { getItem(){ return null; }, setItem(){}, removeItem(){} };
 global.sessionStorage = { getItem(){ return null; }, setItem(){} };
 Object.defineProperty(global, "navigator", { value: { clipboard: { async writeText(){ return; } } }, configurable: true });
-global.setInterval = () => 1;
+const intervalFns = [];
+global.setInterval = (fn) => { intervalFns.push(fn); return intervalFns.length; };
 global.clearInterval = () => {};
 global.setTimeout = (fn, ms) => realSetTimeout(fn, ms || 0);
 global.clearTimeout = () => {};
@@ -113,6 +120,16 @@ global.fetch = async (path) => {
   try { eval(src.replace(/\(function \(\) \{/, "/* rerun skipped: modules are IIFE-guarded */ (function () {")); } catch (e) {}
   // IIFE-guard не даст перестроить — проверяем EN на свежем руте невозможно; вместо этого проверяем t() напрямую нельзя (замкнуто).
   // Достаточно RU-проверок + словарь уже сверен отдельным скриптом.
+  // --- переключение языка ru→en: buildDom при следующем refresh ---
+  LANG = "en";
+  for (const fn of intervalFns) { try { await fn(); } catch (e) {} }
+  await new Promise(r => realSetTimeout(r, 30));
+  const allEN = collect(root, 0);
+  for (const [name, ok] of [
+    ["EN rebuild: Select a request…", allEN.includes("Select a request on the left")],
+    ["EN rebuild: MODEL stat label", allEN.includes("Model")],
+    ["EN rebuild: без «Выберите запрос»", !allEN.includes("Выберите запрос")],
+  ]) { console.log((ok ? "✓" : "✗"), name); if (!ok) bad++; }
   console.log(bad === 0 ? "SMOKE OK" : "SMOKE FAIL (" + bad + ")");
   process.exit(bad === 0 ? 0 : 1);
 })().catch(e => { console.error("ASYNC FAIL:", e); process.exit(1); });
