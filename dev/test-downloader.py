@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # E2E-тест scripts/downloader.py: мини Range-файл-сервер + полный цикл (старт → прогресс →
-# отмена → повтор → завершение → файл на диске; busy 409; 401 без ключа). Всё в одном процессе.
+# отмена с удалением .part → докачка → завершение → файл на диске; 507 при нехватке места;
+# 409 без активной; 401 без ключа). Всё в одном процессе.
 import hashlib
 import http.server
 import json
@@ -96,10 +97,18 @@ def main():
         code, _ = api("GET", "/api/downloads", auth=False)
         print("✓ 401 без ключа" if code == 401 else f"✗ ждали 401, получили {code}")
         bad += code != 401
-        # 2) статус: пресеты
+        # 2) статус: пресеты + свободное/total место
         code, d = api("GET", "/api/downloads")
-        ok = code == 200 and len(d.get("presets", {})) == 5 and not d["busy"]
-        print("✓ статус: 5 пресетов, не busy" if ok else f"✗ статус: {code} {str(d)[:120]}")
+        ok = (code == 200 and len(d.get("presets", {})) == 5 and not d["busy"]
+              and d.get("disk_free_gb", 0) > 0 and d.get("disk_total_gb", 0) > d["disk_free_gb"])
+        print("✓ статус: 5 пресетов, диск free/total" if ok else f"✗ статус: {code} {str(d)[:120]}")
+        bad += not ok
+        # 2b) проверка места ДО старта: заведомо непомещающийся файл → 507, слот не занят
+        code, d = api("POST", "/api/downloads", {"repo": "test/repo", "file": "huge.gguf",
+                                                 "bytes": 999_000_000_000})
+        _, d2 = api("GET", "/api/downloads")
+        ok = code == 507 and not d2.get("job")
+        print("✓ мало места → 507, job не создан" if ok else f"✗ precheck: {code} {str(d)[:120]}")
         bad += not ok
         # 3) custom repo/file → файл скачивается (3 MiB, докачка не нужна)
         code, d = api("POST", "/api/downloads", {"repo": "test/repo", "file": "fake.gguf"})
@@ -143,7 +152,7 @@ def main():
         code, _ = api("POST", "/api/downloads", {"preset": "nope"})
         print("✓ неизвестный пресет → 400" if code == 400 else f"✗ unknown preset: {code}")
         bad += code != 400
-        # 7) отмена → .part остаётся → повторная загрузка докачивает и завершается
+        # 7) отмена → .part УДАЛЯЕТСЯ (приёмка спринта 29); докачка — через заранее созданный .part
         code, _ = api("POST", "/api/downloads", {"repo": "test/repo", "file": "slow.gguf",
                                                  "bytes": len(DATA)})
         ok = code == 202
@@ -154,11 +163,17 @@ def main():
         ok = code == 200
         print("✓ cancel активной: 200" if ok else f"✗ cancel активной: {code}")
         bad += not ok
-        time.sleep(0.3)
         part = os.path.join(models, "slow.gguf.part")
-        ok = os.path.exists(part) and 0 < os.path.getsize(part) < len(DATA)
-        print("✓ .part частично скачан" if ok else f"✗ .part: exists={os.path.exists(part)}")
+        for _ in range(30):                            # поток успевает закрыть файл и удалить .part
+            if not os.path.exists(part):
+                break
+            time.sleep(0.1)
+        ok = not os.path.exists(part)
+        print("✓ cancel: .part удалён" if ok else f"✗ .part остался: {os.path.exists(part)}")
         bad += not ok
+        # докачка: кладём первый мегабайт сами — Range возьмёт остаток
+        with open(part, "wb") as f:
+            f.write(DATA[:1024 * 1024])
         code, _ = api("POST", "/api/downloads", {"repo": "test/repo", "file": "slow.gguf",
                                                  "bytes": len(DATA)})
         for _ in range(200):

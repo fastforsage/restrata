@@ -17,9 +17,12 @@ function fakeEl(tag) {
 const byId = {};
 for (const id of ["models-list", "models-note", "models-refresh", "view-models",
   "dl-card", "dl-presets", "dl-progress", "dl-bar", "dl-status", "dl-name", "dl-msg",
-  "dl-cancel", "dl-custom-start", "dl-repo", "dl-file"]) byId[id] = fakeEl("div");
+  "dl-cancel", "dl-custom-start", "dl-repo", "dl-file", "dl-disk"]) byId[id] = fakeEl("div");
 byId["dl-cancel"].hidden = false;
+byId["dl-disk"].hidden = true;              // в разметке скрыт до первого опроса
 byId["models-list"].closest = () => null;
+let confirms = 0;
+global.confirm = () => { confirms++; return true; };
 const src = fs.readFileSync(__dirname + "/../scripts/restrata-models.js", "utf8");
 global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
   const RU = { "models.st.unavailable": "недоступна", "models.st.available": "доступна", "models.st.loaded": "в памяти",
@@ -29,7 +32,15 @@ global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
     "dl.done": "готово", "dl.checking": "проверяю sha256…", "dl.cancelled": "отменено", "dl.failed": "не удалось",
     "dl.needrepo": "Укажите репозиторий org/repo и имя .gguf файла.",
     "dl.unavailable": "Сервис скачивания недоступен — выполните ./manage.sh restart.",
-    "dl.preset.ornith": "4–6 bit + MTP, по умолчанию", "dl.preset.kat": "RL-агент + MTP" };
+    "dl.disk": "Свободно {free} GB из {total} GB",
+    "dl.left": "осталось {v}",
+    "dl.preset.ornith": "4–6 bit + MTP, по умолчанию", "dl.preset.kat": "RL-агент + MTP",
+    "models.desc.title": "Описание модели", "models.desc.id": "Идентификатор",
+    "models.desc.file": "Файл", "models.desc.path": "Путь", "models.desc.status": "Статус",
+    "models.delete": "Удалить",
+    "models.delete.confirm": "Удалить модель «{name}»? Файл и конфиг будут удалены безвозвратно.",
+    "models.deleted": "Модель «{name}» удалена",
+    "models.fail.delete": "Не удалось удалить — {msg}" };
   let s = (k in RU) ? RU[k] : en;
   if (vars) for (const [k2, v2] of Object.entries(vars)) s = s.replace("{" + k2 + "}", String(v2));
   return s;
@@ -42,25 +53,38 @@ global.localStorage = { getItem(){ return null; } };
 global.setInterval = () => 1;
 const posts = [];
 let PAYLOAD = { current: "m1", models: [
-  { id: "m1", display_name: "Ornith 35B", status: "loaded", current: true, params_total: 35e9, params_active: 3e9, quantization: "4bit", context: 32768, size_label: "23 GiB", vram_gb: { least: 12, all: 20 }, ram_gb: 24 },
-  { id: "m2", display_name: "Broken 1B", status: "unavailable", problem: "no engine here runs a 'gguf' model" },
-  { id: "m3", display_name: "Qwen 8B", status: "available" },
+  { id: "m1", display_name: "Ornith 35B", status: "loaded", current: true, params_total: 35e9, params_active: 3e9, quantization: "4bit", context: 32768, size_label: "23 GiB", vram_gb: { least: 12, all: 20 }, ram_gb: 24,
+    path: "/models/ornith.gguf", config: "/work/strata-ornith.json", backend: "qwen4exp" },
+  { id: "m2", display_name: "Broken 1B", status: "unavailable", problem: "no engine here runs a 'gguf' model",
+    path: "/models/broken.gguf", config: "/work/strata-broken.json" },
+  { id: "m3", display_name: "Qwen 8B", status: "available",
+    path: "/models/qwen8b.gguf", config: "/work/strata-qwen8b.json", backend: "qwen4exp",
+    params_total: 8e9, quantization: "Q4_K_M", context: 32768, ram_gb: 8.5, vram_gb: { least: 5.1, all: 9.0 } },
 ] };
-let DL = { busy: false, job: null, presets: {
-  ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP" },
-  kat: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent" },
+let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, presets: {
+  ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25 },
+  kat: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28 },
 } };
 let cancelPost = 0;
 let FAIL_DL = false;
 global.fetch = async (u, opts) => {
   const url = String(u);
+  if (url.indexOf("api/models/delete") >= 0) {
+    const body = opts && JSON.parse(opts.body);
+    posts.push({ url, body });
+    return { ok: true, json: async () => ({ id: body && body.model, config_removed: true, file_removed: true }) };
+  }
   if (url.indexOf("api/models/load") >= 0) { posts.push({ url, body: opts && JSON.parse(opts.body) }); PAYLOAD.models[2].status = "loaded"; return { ok: true, json: async () => ({ status: "loaded" }) }; }
   if (url.indexOf("api/models") >= 0) return { ok: true, json: async () => PAYLOAD };
   if (url.indexOf("api/downloads/cancel") >= 0) { cancelPost++; return { ok: true, json: async () => ({ cancelling: true }) }; }
   if (url.indexOf("api/downloads") >= 0 && opts && opts.method === "POST") {
     if (FAIL_DL) throw new Error("downloader down");
-    posts.push({ url, body: opts && JSON.parse(opts.body) });
-    DL.busy = true; DL.job = Object.assign({ state: "downloading", pct: 5, bytes_total: 100 }, opts && JSON.parse(opts.body));
+    const body = opts && JSON.parse(opts.body);
+    posts.push({ url, body });
+    const meta = body && body.preset && DL.presets[body.preset];
+    DL.busy = true;
+    DL.job = Object.assign({ state: "downloading", pct: 5, bytes_done: 5e9,
+      bytes_total: meta ? meta.bytes : (body && body.bytes) || 100e9, speed_mibs: 42.5 }, body);
     return { ok: true, json: async () => ({ started: true, job: DL.job }) };
   }
   if (url.indexOf("api/downloads") >= 0) {
@@ -119,6 +143,17 @@ global.fetch = async (u, opts) => {
     && byId["dl-name"].textContent.includes("kat");
   console.log(progOk ? "✓" : "✗", "прогресс-бар: имя + %");
   if (!progOk) bad++;
+  // прогресс: скачано/осталось/скорость
+  const stTxt = byId["dl-status"].textContent;
+  const szOk = stTxt.includes("5.0 GB / 26.2 GB") && stTxt.includes("осталось 21.2 GB")
+    && stTxt.includes("42.5 MiB/s");
+  console.log(szOk ? "✓" : "✗", "прогресс: размеры скачано/осталось + скорость (" + stTxt + ")");
+  if (!szOk) bad++;
+  // строка свободного места на диске (первый dlPoll)
+  const diskOk = byId["dl-disk"].hidden === false && byId["dl-disk"].textContent.includes("500.5")
+    && byId["dl-disk"].textContent.includes("1000");
+  console.log(diskOk ? "✓" : "✗", "свободно на диске: 500.5/1000.0 GB показаны");
+  if (!diskOk) bad++;
   // отмена
   const hCancel = byId["dl-cancel"]._h.click;
   if (hCancel) {
@@ -140,6 +175,35 @@ global.fetch = async (u, opts) => {
     && posts.some(x => x.url.indexOf("/api/downloads") === 0);
   console.log(relOk ? "✓" : "✗", "URL качалки относительные (/api/downloads, без порта)");
   if (!relOk) bad++;
+  // табличка описания: авто-текущая модель (m1), клик по m3 переключает, повторный — закрывает
+  const t1 = byId["models-list"].innerHTML;
+  const autoOk = t1.includes("m-desc") && t1.includes("/models/ornith.gguf") && t1.includes("Описание модели");
+  console.log(autoOk ? "✓" : "✗", "описание: раскрыта карточка текущей модели (m1)");
+  if (!autoOk) bad++;
+  const hList = byId["models-list"]._h.click;
+  if (hList) {
+    await hList({ target: { getAttribute: (a) => (a === "data-id" ? "m3" : null) } });
+    const t2 = byId["models-list"].innerHTML;
+    const selOk = t2.includes("/models/qwen8b.gguf") && t2.includes("Q4_K_M") && !t2.includes("/models/ornith.gguf");
+    console.log(selOk ? "✓" : "✗", "клик по карточке → табличка описания m3");
+    if (!selOk) bad++;
+    await hList({ target: { getAttribute: (a) => (a === "data-id" ? "m3" : null) } });
+    const closed = !byId["models-list"].innerHTML.includes("m-desc");
+    console.log(closed ? "✓" : "✗", "повторный клик — табличка закрыта");
+    if (!closed) bad++;
+    await hList({ target: { getAttribute: (a) => (a === "data-id" ? "m3" : null) } });
+  } else console.log("✗ нет click-обработчика моделей"), bad++;
+  // удаление модели: confirm → POST api/models/delete → заметка об успехе
+  if (hList) {
+    const before = confirms;
+    await hList({ target: { getAttribute: (a) => (a === "data-delete" ? "m2" : null) } });
+    await new Promise(r => realSetTimeout(r, 20));
+    const dp = posts.find(x => x.url.indexOf("api/models/delete") >= 0);
+    const delOk = confirms === before + 1 && !!dp && dp.body && dp.body.model === "m2"
+      && byId["models-note"].textContent.includes("удалена");
+    console.log(delOk ? "✓" : "✗", "Удалить: confirm → POST delete {model:m2} → «удалена»");
+    if (!delOk) bad++;
+  }
   // сервис недоступен: карточка НЕ прячется, сообщение локализовано
   FAIL_DL = true;
   const docClick = document._h && document._h.click;

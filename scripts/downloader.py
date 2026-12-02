@@ -6,12 +6,13 @@
 # те же пресеты, но работает как сервис в контейнере (models-каталог смонтирован)
 # и не требует SSH. Без сторонних зависимостей — только stdlib.
 #
-#   GET  /api/downloads            — статус, пресеты, свободное место
+#   GET  /api/downloads            — статус, пресеты, свободное/total место на диске
 #   POST /api/downloads            — {"preset": "ornith"} или {"repo": "org/repo", "file": "m.gguf"}
-#   POST /api/downloads/cancel     — прервать текущую загрузку
+#   POST /api/downloads/cancel     — прервать загрузку и УДАЛИТЬ временный .part
 #
 # Авторизация: Bearer STRATA_API_TOKEN (как у основного сервера; пустое значение — без ключа).
-# Порт: DOWNLOADER_PORT (по умолчанию 8091). Докачка резюмится по Range (файл .part).
+# Порт: DOWNLOADER_PORT (по умолчанию 8091). Докачка резюмится по Range (файл .part),
+# но отмена — это отказ от файла: .part удаляется (в т.ч. при ошибке места во время записи).
 # =============================================================================
 import hashlib
 import json
@@ -76,15 +77,27 @@ def _save_state():
         pass
 
 
+def _remove_part(part):
+    """Временный файл отменённой/прерванной загрузки — на диск не тащим."""
+    if not part:
+        return
+    try:
+        os.remove(part)
+    except OSError:
+        pass
+
+
 def _snapshot():
     with LOCK:
+        du = shutil.disk_usage(MODELS_DIR)
         return {
             "busy": JOB is not None and JOB.get("state") == "downloading",
             "job": dict(JOB) if JOB else None,
             "history": list(HISTORY[-5:]),
             "presets": PRESETS,
             "models_dir": MODELS_DIR,
-            "disk_free_gb": round(shutil.disk_usage(MODELS_DIR).free / 1e9, 1),
+            "disk_free_gb": round(du.free / 1e9, 1),
+            "disk_total_gb": round(du.total / 1e9, 1),
         }
 
 
@@ -115,6 +128,7 @@ def _clear_job(job_id):
 
 def download_job(spec):
     global JOB
+    part = None
     try:
         repo = spec["repo"].strip().strip("/")
         fname = os.path.basename(spec["file"].strip())
@@ -165,12 +179,14 @@ def download_job(spec):
         started = time.time()
         last_t = started
         last_b = done
+        last_disk = started
         speed = 0.0
         h = hashlib.sha256()
         resumed = supports_range and done > 0      # докачка: hash посчитаем целиком в checking
         with open(part, mode) as f, resp:
             while True:
                 if CANCEL.is_set():
+                    _remove_part(part)             # отмена: временный файл не оставляем
                     _finish_job("cancelled")
                     return
                 chunk = resp.read(CHUNK)
@@ -194,6 +210,12 @@ def download_job(spec):
                             JOB["eta_s"] = int((total - done) / speed) if (speed > 0 and total > done) else None
                             JOB["updated"] = now
                             _save_state()
+                if now - last_disk >= 5.0:         # место проверяем и по ходу: не дописывать
+                    last_disk = now                # мусор, когда диск забит под завязку
+                    free_b = shutil.disk_usage(MODELS_DIR).free
+                    if free_b < 1024 ** 3:
+                        _finish_job("error", f"место на диске закончилось (свободно {free_b / 1e9:.1f} ГБ)")
+                        return
         if supports_range and sha:
             # докачивали — считаем хеш по готовому файлу (фаза "проверка")
             with LOCK:
@@ -202,6 +224,10 @@ def download_job(spec):
             h = hashlib.sha256()
             with open(part, "rb") as f:
                 while True:
+                    if CANCEL.is_set():             # отмена во время проверки хеша — тоже чистим
+                        _remove_part(part)
+                        _finish_job("cancelled")
+                        return
                     b = f.read(CHUNK)
                     if not b:
                         break
@@ -216,6 +242,10 @@ def download_job(spec):
         os.replace(part, dest)
         _finish_job("finished")
     except Exception as e:                                   # noqa: BLE001 — сервис не должен умирать
+        if CANCEL.is_set():                                  # отмена, пока read/timer бросил исключение
+            _remove_part(part)
+            _finish_job("cancelled")
+            return
         _finish_job("error", str(e))
 
 
@@ -301,6 +331,13 @@ class Handler(BaseHTTPRequestHandler):
                        "bytes": spec.get("bytes"), "sha256": None, "min_disk_gb": 20}
             else:
                 self._json(400, {"error": {"message": "нужен preset или repo+file"}})
+                return
+            # проверка свободного места ДО старта: 507 сразу, без слота и мусора в очереди
+            need_gb = max((run.get("bytes") or 0) / 1e9 + 2.0, float(run.get("min_disk_gb", 20)))
+            free_gb = shutil.disk_usage(MODELS_DIR).free / 1e9
+            if free_gb < need_gb:
+                self._json(507, {"error": {"message":
+                    f"мало места: свободно {free_gb:.1f} ГБ, нужно ≥{need_gb:.0f} ГБ"}})
                 return
             JOB = {"job_id": time.time(), "state": "downloading", "phase": "download", "started": time.time(),
                    "bytes_done": 0, "bytes_total": run.get("bytes") or 0, "pct": 0.0,

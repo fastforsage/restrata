@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Врезка прокси /api/downloads* в serve/server.py (restrata, идемпотентно).
+"""Врезка в serve/server.py (restrata, идемпотентно, два независимых прохода).
 
 Запускается bootstrap-командой docker-compose.run.yml ДО os.execv:
-сервер на :8085 отдаёт API качалки, сам downloader слушает только
-127.0.0.1:8091 внутри контейнера — внешних портов не публикуется.
+  1) прокси /api/downloads* → локальный downloader (127.0.0.1:8091);
+  2) POST /api/models/delete — удаление модели (конфиг strata-*.json + .gguf).
 
-Поведение:
-  * уже пропатчен (маркер def _proxy_downloads) → no-op, exit 0;
-  * якоря не найдены (образ обновился) → предупреждение, exit 0,
-    файл НЕ меняется — старт сервера не ломается, качалка просто
-    станет недоступной (UI покажет локализованное сообщение);
-  * иначе → три вставки, compile()-проверка, запись, exit 0.
+Каждый проход со своим маркером: установлен после спринта 28 прокси уже
+врезан — delete-проход всё равно добавится (и наоборот). Якоря не найдены
+(образ обновился) → предупреждение, файл не меняется — старт сервера не
+ломается, функция просто будет недоступна (UI покажет сообщение).
 """
 import sys
 from pathlib import Path
 
-MARKER = "def _proxy_downloads"
+PROXY_MARKER = "def _proxy_downloads"
+DELETE_MARKER = "def _restrata_delete_model"
+
+# ---------- проход 1: прокси скачивания ----------
 
 # do_GET: путь + уникальная ветка _foreign_page(body=False) — только в do_GET
 GET_ANCHOR = (
@@ -46,7 +47,7 @@ POST_NEW = (
 
 # метод перед do_GET (def do_GET в файле один)
 METHOD_ANCHOR = "        def do_GET(self):\n"
-METHOD_BLOCK = '''        def _proxy_downloads(self, method: str) -> None:
+PROXY_BLOCK = '''        def _proxy_downloads(self, method: str) -> None:
             # restrata: прокси /api/downloads* -> локальный downloader (127.0.0.1:8091)
             body = None
             n = int(self.headers.get("Content-Length") or 0)
@@ -80,6 +81,117 @@ METHOD_BLOCK = '''        def _proxy_downloads(self, method: str) -> None:
 
 '''
 
+# ---------- проход 2: удаление модели ----------
+
+# маршрут в _post: якорь — существующая ветка load/unload (уникальна)
+ROUTE_ANCHOR = (
+    '            if path in ("/api/models/load", "/api/models/unload"):\n'
+    '                self._models_post(path)\n'
+    '                return'
+)
+ROUTE_NEW = (
+    ROUTE_ANCHOR + '\n'
+    '            if path == "/api/models/delete":\n'
+    '                return self._restrata_delete_model()'
+)
+
+DELETE_BLOCK = '''        def _restrata_delete_model(self):
+            # restrata: удаление модели — конфиг strata-*.json + её .gguf; текущую нельзя
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if not 0 <= length <= 65536:
+                self._json(400, {"error": {"message": "send a JSON object of at most 64 KiB"}})
+                return
+            raw = self.rfile.read(length) if length else b""
+            if not self._own_page("the model can be deleted"):
+                return
+            try:
+                req = json.loads(raw or b"{}")
+                if not isinstance(req, dict):
+                    raise ValueError
+            except ValueError:
+                self._json(400, {"error": {"message": "send a JSON object"}})
+                return
+            name = req.get("model")
+            if not isinstance(name, str) or not name.strip():
+                self._json(400, {"error": {"message": 'send {"model": "<name>"}; GET /api/models lists the names'}})
+                return
+            models = svc.models()               # models() — метод Service, у Handler к нему через svc
+            low = name.strip().lower()
+            # только точное имя (в отличие от find()): удаление не должно угадывать по подстроке
+            target = next((e for e in models if low in (e["id"].lower(),
+                                                        Path(e["config"]).name.lower(),
+                                                        Path(e["config"]).stem.lower())), None)
+            if target is None:
+                self._json(404, {"error": {"message": f"no model named {name!r}",
+                                           "models": [e["id"] for e in models]}})
+                return
+            if target.get("current"):
+                self._json(409, {"error": {"message": "this model is current — switch to another one first"}})
+                return
+            if target.get("status") == "loading":
+                self._json(409, {"error": {"message": "the model is loading — wait for it"}})
+                return
+            p = target.get("path")
+            if p and Path(str(p) + ".part").exists():
+                self._json(409, {"error": {"message": "this model's file is being downloaded — cancel it first"}})
+                return
+            shared = bool(p) and any(e is not target and e.get("path") == p for e in models)
+            out = {"id": target["id"], "config_removed": False, "file_removed": False, "file_shared": shared}
+            try:
+                Path(target["config"]).unlink()
+                out["config_removed"] = True
+            except OSError as e:
+                self._json(500, {"error": {"message": f"config: {e}"}})
+                return
+            if p and not shared:
+                try:
+                    Path(p).unlink()
+                    out["file_removed"] = True
+                except FileNotFoundError:
+                    out["file_removed"] = False          # файла уже нет — конфиг убран
+                except OSError as e:
+                    out["file_error"] = str(e)
+            self._json(200, out)
+
+'''
+
+
+def patch_text(text):
+    """(новый текст, был_ли_изменен, список заметок) — каждый проход независим."""
+    notes = []
+    changed = False
+
+    if PROXY_MARKER in text:
+        notes.append("proxy: уже пропатчен — no-op")
+    else:
+        missing = [n for a, n in ((GET_ANCHOR, "do_GET"), (POST_ANCHOR, "_post"),
+                                  (METHOD_ANCHOR, "def do_GET")) if text.count(a) != 1]
+        if missing:
+            notes.append(f"proxy: якоря не найдены/не уникальны ({', '.join(missing)}) — НЕ врезано")
+        else:
+            text = text.replace(GET_ANCHOR, GET_NEW, 1).replace(POST_ANCHOR, POST_NEW, 1)
+            text = text.replace(METHOD_ANCHOR, PROXY_BLOCK + METHOD_ANCHOR, 1)
+            changed = True
+            notes.append("proxy: врезан прокси /api/downloads -> 127.0.0.1:8091")
+
+    if DELETE_MARKER in text:
+        notes.append("delete: уже пропатчен — no-op")
+    else:
+        missing = [n for a, n in ((ROUTE_ANCHOR, "_post route"), (METHOD_ANCHOR, "def do_GET"))
+                   if text.count(a) != 1]
+        if missing:
+            notes.append(f"delete: якоря не найдены/не уникальны ({', '.join(missing)}) — НЕ врезано")
+        else:
+            text = text.replace(ROUTE_ANCHOR, ROUTE_NEW, 1)
+            text = text.replace(METHOD_ANCHOR, DELETE_BLOCK + METHOD_ANCHOR, 1)
+            changed = True
+            notes.append("delete: врезан POST /api/models/delete")
+
+    return text, changed, notes
+
 
 def main(argv):
     if len(argv) < 2:
@@ -90,27 +202,17 @@ def main(argv):
         print(f"[patch-server] нет файла {path} — пропущено", flush=True)
         return 0
     text = path.read_text(encoding="utf-8")
-    if MARKER in text:
-        print("[patch-server] уже пропатчен — no-op", flush=True)
+    new, changed, notes = patch_text(text)
+    for n in notes:
+        print(f"[patch-server] {n}", flush=True)
+    if not changed:
         return 0
-    checks = [(GET_ANCHOR, "do_GET"), (POST_ANCHOR, "_post"), (METHOD_ANCHOR, "def do_GET")]
-    missing = [name for anchor, name in checks if text.count(anchor) != 1]
-    if missing:
-        print(
-            "[patch-server] якоря не найдены/не уникальны "
-            f"({', '.join(missing)}) — образ обновился? прокси НЕ врезан",
-            flush=True,
-        )
-        return 0
-    new = text.replace(GET_ANCHOR, GET_NEW, 1).replace(POST_ANCHOR, POST_NEW, 1)
-    new = new.replace(METHOD_ANCHOR, METHOD_BLOCK + METHOD_ANCHOR, 1)
     try:
         compile(new, str(path), "exec")
     except SyntaxError as e:
         print(f"[patch-server] синтаксис после врезки не сошёлся ({e}) — файл не изменён", flush=True)
         return 0
     path.write_text(new, encoding="utf-8")
-    print("[patch-server] врезан прокси /api/downloads -> 127.0.0.1:8091", flush=True)
     return 0
 
 

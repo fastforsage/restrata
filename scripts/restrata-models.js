@@ -1,6 +1,8 @@
 /* restrata: вкладка «Модели» (аналог Models Infos конфигуратора strata-gfx906).
  * GET /api/models — карточки моделей (параметры, квантизация, контекст, оценки VRAM/RAM,
- * статус, причина недоступности), POST /api/models/load|unload — переключение.
+ * статус, причина недоступности), POST /api/models/load|unload — переключение,
+ * POST /api/models/delete — удаление (конфиг + .gguf; текущую нельзя).
+ * Клик по карточке раскрывает табличку описания модели.
  * Локализация — родной StrataI18n.tr + каталоги web/locales (ключи models.*, tab.models). */
 (function () {
   "use strict";
@@ -33,6 +35,8 @@
   }
 
   var MODELS = null, BUSY = null, NOTE = "", pollTimer = null;
+  var SELECTED = null, CLOSED = false;     // карточка с раскрытой табличкой описания
+  var DL_SNAP = null, DL_PRESETS = null;   // последний снапшот качалки (место, пресеты)
 
   function fmtParams(n) {
     if (typeof n !== "number" || !n) return null;
@@ -62,6 +66,41 @@
   var ST_KEY = { loaded: "models.st.loaded", loading: "models.st.loading", available: "models.st.available",
                  unloaded: "models.st.unloaded", unavailable: "models.st.unavailable" };
 
+  /* табличка описания модели: раскрывается кликом по карточке */
+  function descTable(m) {
+    var rows = [];
+    function add(label, val) {
+      if (val === null || val === undefined || val === "" || val === false) return;
+      rows.push("<tr><th>" + esc(label) + "</th><td>" + esc(String(val)) + "</td></tr>");
+    }
+    var p = m.path || "";
+    add(tr("models.desc.id", "ID"), m.id);
+    add(tr("models.desc.file", "File"), p ? p.split("/").pop() : "");
+    add(tr("models.desc.path", "Path"), p);
+    add(tr("models.desc.config", "Config"), m.config || "");
+    add(tr("models.desc.backend", "Backend"), m.backend);
+    var prm = fmtParams(m.params_total);
+    if (prm) add(tr("models.desc.params", "Parameters"),
+      prm + (m.params_active && m.params_active !== m.params_total ? " · A" + fmtParams(m.params_active) : ""));
+    add(tr("models.desc.quant", "Quantization"), m.quantization);
+    add(tr("models.desc.ctx", "Context"), fmtCtx(m.context));
+    add(tr("models.desc.size", "File size"), typeof m.ram_gb === "number" && m.ram_gb ? m.ram_gb + " GiB" : "");
+    if (m.vram_gb) {
+      var v = "";
+      if (typeof m.vram_gb === "object" && m.vram_gb.least != null)
+        v = (m.vram_gb.all != null && m.vram_gb.all !== m.vram_gb.least)
+          ? m.vram_gb.least + "–" + m.vram_gb.all + " GiB" : m.vram_gb.least + " GiB";
+      else if (typeof m.vram_gb === "number") v = m.vram_gb + " GiB";
+      add(tr("models.desc.vram", "VRAM"), v);
+    }
+    add(tr("models.desc.mm", "Multimodal"), m.multimodal ? tr("models.desc.yes", "yes") : "");
+    add(tr("models.desc.mtp", "MTP (draft)"), m.mtp ? tr("models.desc.yes", "yes") : "");
+    add(tr("models.desc.status", "Status"), tr(ST_KEY[m.status] || m.status, m.status));
+    add(tr("models.desc.problem", "Problem"), m.problem ? problemText(m.problem) : "");
+    return '<div class="m-desc-title">' + esc(tr("models.desc.title", "Model description")) + "</div>"
+      + '<table class="m-desc">' + rows.join("") + "</table>";
+  }
+
   function render() {
     var note = document.getElementById("models-note");
     if (note) {
@@ -71,6 +110,11 @@
     if (!MODELS || !MODELS.models || !MODELS.models.length) {
       list.innerHTML = '<p class="muted small">' + esc(tr("models.empty", "No models found — is the models directory mounted?")) + "</p>";
       return;
+    }
+    var selId = SELECTED;
+    if (!selId && !CLOSED) {                       // по умолчанию раскрыта карточка текущей модели
+      for (var i = 0; i < MODELS.models.length; i++)
+        if (MODELS.models[i].current) { selId = MODELS.models[i].id; break; }
     }
     list.innerHTML = MODELS.models.map(function (m) {
       var st = m.status || "available";
@@ -97,7 +141,10 @@
       if (BUSY === m.id) btn = '<span class="muted small">' + esc(st === "loading" || st === "unloaded" || st === "unavailable" ? tr("models.loading", "Loading…") : tr("models.unloading", "Unloading…")) + "</span>";
       else if (st === "loaded") btn = '<button class="st-btn" type="button" data-unload="' + esc(m.id) + '">' + esc(tr("models.unload", "Unload")) + "</button>";
       else if (st === "available" || st === "unloaded") btn = '<button class="st-btn" type="button" data-load="' + esc(m.id) + '">' + esc(tr("models.load", "Load")) + "</button>";
-      return '<div class="m-card' + (m.current ? " current" : "") + '">'
+      var delBtn = (BUSY !== m.id && !m.current && st !== "loading")
+        ? '<button class="st-btn m-del" type="button" data-delete="' + esc(m.id) + '">' + esc(tr("models.delete", "Delete")) + "</button>"
+        : "";
+      return '<div class="m-card' + (m.current ? " current" : "") + (selId === m.id ? " open" : "") + '" data-id="' + esc(m.id) + '">'
         + '<div class="m-head"><strong>' + esc(m.display_name || m.id) + "</strong>"
         + '<span class="m-tag ' + esc(st) + '">' + esc(tr(ST_KEY[st] || st, st)) + "</span>"
         + (m.current ? '<span class="m-chip">' + esc(tr("models.current", "current")) + "</span>" : "")
@@ -105,7 +152,8 @@
         + (chips.length ? '<div class="m-chips">' + chips.map(function (c) { return '<span class="m-chip">' + c + "</span>"; }).join("") + "</div>" : "")
         + (est.length ? '<div class="m-est">' + est.map(esc).join(" · ") + "</div>" : "")
         + (st === "unavailable" && m.problem ? '<div class="m-problem">' + esc(problemText(m.problem)) + "</div>" : "")
-        + (btn ? '<div class="m-actions">' + btn + "</div>" : "")
+        + (selId === m.id ? descTable(m) : "")
+        + ((btn || delBtn) ? '<div class="m-actions">' + btn + delBtn + "</div>" : "")
         + "</div>";
     }).join("");
   }
@@ -143,12 +191,55 @@
       });
   }
 
+  function del(id) {
+    if (BUSY) return;
+    var ms = (MODELS && MODELS.models) || [], m = null;
+    for (var i = 0; i < ms.length; i++) if (ms[i].id === id) m = ms[i];
+    var name = m ? (m.display_name || m.id) : id;
+    if (!confirm(tr("models.delete.confirm",
+      "Delete model “{name}”? The file and its config are removed for good.", { name: name }))) return;
+    BUSY = id;
+    render();
+    fetch("api/models/delete", { method: "POST", headers: headers(true), body: JSON.stringify({ model: id }) })
+      .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, status: r.status, body: b }; }); })
+      .then(function (res) {
+        BUSY = null;
+        if (!res.ok) {
+          var e0 = res.body && res.body.error;
+          var msg = (e0 && (typeof e0 === "string" ? e0 : e0.message)) || "HTTP " + res.status;
+          NOTE = tr("models.fail.delete", "Failed to delete — {msg}", { msg: msg });
+        } else {
+          NOTE = tr("models.deleted", "Model “{name}” deleted", { name: name });
+          if (SELECTED === id) SELECTED = null;
+        }
+        poll();
+        render();
+      })
+      .catch(function (e) {
+        BUSY = null;
+        NOTE = tr("models.fail.delete", "Failed to delete — {msg}", { msg: (e && e.message) || e });
+        render();
+      });
+  }
+
   list.addEventListener("click", function (ev) {
     var b = ev.target;
-    while (b && b !== list && !(b.getAttribute && (b.getAttribute("data-load") || b.getAttribute("data-unload")))) b = b.parentNode;
-    if (!b || b === list) return;
-    if (b.getAttribute("data-load")) act(b.getAttribute("data-load"), "load");
-    else act(b.getAttribute("data-unload"), "unload");
+    while (b && b !== list && !(b.getAttribute && (b.getAttribute("data-load") || b.getAttribute("data-unload") || b.getAttribute("data-delete")))) b = b.parentNode;
+    if (b && b !== list) {
+      if (b.getAttribute("data-load")) act(b.getAttribute("data-load"), "load");
+      else if (b.getAttribute("data-unload")) act(b.getAttribute("data-unload"), "unload");
+      else del(b.getAttribute("data-delete"));
+      return;
+    }
+    // клик по карточке (не по кнопке) — раскрыть/скрыть табличку описания
+    var c = ev.target;
+    while (c && c !== list && !(c.getAttribute && c.getAttribute("data-id"))) c = c.parentNode;
+    if (c && c !== list) {
+      var id = c.getAttribute("data-id");
+      if (SELECTED === id) { SELECTED = null; CLOSED = true; }
+      else { SELECTED = id; CLOSED = false; }
+      render();
+    }
   });
   var refresh = document.getElementById("models-refresh");
   if (refresh) refresh.addEventListener("click", poll);
@@ -180,6 +271,7 @@
   }
   function fmtSize(b) { return b ? (b / 1e9).toFixed(1) + " GB" : ""; }
   function renderPresets(presets) {
+    DL_PRESETS = presets || null;
     var box = document.getElementById("dl-presets");
     if (!box) return;
     box.innerHTML = Object.keys(presets || {}).map(function (name) {
@@ -210,6 +302,11 @@
     else if (job.state === "error") { bits.push(tr("dl.failed", "failed") + (job.error ? " — " + job.error : "")); }
     else {
       if (job.pct != null) bits.push((job.pct || 0) + "%");
+      if (job.bytes_total > 0) {
+        bits.push((fmtSize(job.bytes_done || 0) || "0.0 GB") + " / " + fmtSize(job.bytes_total));
+        var left = job.bytes_total - (job.bytes_done || 0);
+        if (left > 0) bits.push(tr("dl.left", "{v} left", { v: fmtSize(left) }));
+      } else if (job.bytes_done) bits.push(fmtSize(job.bytes_done));
       if (job.speed_mibs) bits.push(job.speed_mibs + " MiB/s");
       if (job.eta_s != null) bits.push("ETA " + (job.eta_s > 90 ? Math.round(job.eta_s / 60) + " min" : job.eta_s + " s"));
     }
@@ -229,6 +326,13 @@
       .then(function (res) {
         if (!res.ok || !res.d) { dlMsg(tr("dl.unavailable", DL_UNAVAIL), "err"); return; }
         dlMsg("", "");
+        DL_SNAP = res.d;
+        var dEl = document.getElementById("dl-disk");
+        if (dEl && res.d.disk_free_gb != null) {
+          dEl.textContent = tr("dl.disk", "Free {free} GB of {total} GB",
+            { free: res.d.disk_free_gb, total: res.d.disk_total_gb != null ? res.d.disk_total_gb : "?" });
+          dEl.hidden = false;
+        }
         var card = document.getElementById("dl-card");
         if (!card) return;
         if (!card.dataset.presets) { renderPresets(res.d.presets); card.dataset.presets = "1"; }
@@ -248,6 +352,17 @@
   }
   function dlStart(spec) {
     if (dlBusy) return;
+    // проверка места ДО старта (для пресетов с известным размером); сервер дополнительно отвечает 507
+    if (spec.preset && DL_SNAP && DL_PRESETS && DL_PRESETS[spec.preset]
+        && typeof DL_SNAP.disk_free_gb === "number") {
+      var p = DL_PRESETS[spec.preset];
+      var need = Math.max((p.bytes || 0) / 1e9 + 2, p.min_disk_gb || 20);
+      if (DL_SNAP.disk_free_gb < need) {
+        dlMsg(tr("dl.diskshort", "Not enough space: {free} GB free, {need} GB needed",
+          { free: DL_SNAP.disk_free_gb, need: Math.ceil(need) }), "err");
+        return;
+      }
+    }
     dlBusy = true;
     dlApi("POST", "/api/downloads", spec).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, b: b }; }); })
       .then(function (res) {
