@@ -277,6 +277,8 @@
   var DL_COLS = [
     { key: "name", th: "dl.th.name", en: "Name",
       sort: function (p) { return String(p.title || "").toLowerCase(); } },
+    { key: "base", th: "dl.th.base", en: "Base model",
+      sort: function (p) { return String(p.base || "").toLowerCase(); } },
     { key: "quant", th: "dl.th.quant", en: "Quant",
       sort: function (p) { return p.quant || "zzz"; } },
     { key: "size", th: "dl.th.size", en: "Size",
@@ -294,7 +296,8 @@
   ];
   function presetCell(c, p) {
     var v = "";
-    if (c.key === "quant") v = p.quant || "—";
+    if (c.key === "base") v = p.base || "—";
+    else if (c.key === "quant") v = p.quant || "—";
     else if (c.key === "size") v = p.size || "—";
     else if (c.key === "ctx") v = p.ctx ? (p.ctx >= 1024 ? Math.round(p.ctx / 1024) + "k" : p.ctx) : "—";
     else if (c.key === "speed") v = p.speed || "—";

@@ -98,7 +98,7 @@ RESTATA_CSS = ('<style id="restrata-css">#view-settings,#view-models{overflow-y:
                '.m-del{color:#f85149!important;border-color:rgba(248,81,73,.5)!important}'
                '#dl-presets.m-chips{display:block}'
                '.dl-table-wrap{width:100%;overflow-x:auto}'
-               '.dl-table{width:100%;border-collapse:collapse;font-size:12px;min-width:680px}'
+               '.dl-table{width:100%;border-collapse:collapse;font-size:12px;min-width:860px}'
                '.dl-table th,.dl-table td{text-align:left;padding:6px 8px;border-top:1px solid rgba(128,128,128,.2);white-space:nowrap}'
                '.dl-table thead th{color:var(--muted,rgba(128,128,128,.8));font-weight:500;cursor:pointer;user-select:none}'
                '.dl-table thead th.sorted{color:#10b981}'

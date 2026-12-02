@@ -302,7 +302,9 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
                             "models.est.vramleast", "dl.preset.ornith",
                             "models.desc.title", "models.delete.confirm", "dl.disk", "dl.left",
                             "dl.desc.repo", "dl.desc.need", "dl.desc.note",
-                            "dl.th.name", "dl.th.quant", "dl.th.size", "dl.th.purpose",
+                            "dl.th.name", "dl.th.base", "dl.th.quant", "dl.th.size", "dl.th.purpose",
+                            "dl.preset.qwen36", "dl.preset.ornith-mini", "dl.preset.clover",
+                            "dl.preset.groot", "dl.preset.minicpmv",
                             "dl.th.speed", "dl.purpose.universal", "dl.purpose.coder",
                             "dl.purpose.coder-agent", "dl.downloaded", "dl.already")
                 if k not in f2]
@@ -320,7 +322,8 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
     else:
         print("✗ restrata-models.js: остались порт/URL-привязки"); bad += 1
     if "data-sort-col" in mjs and "function dlSort" in mjs and "DL_COLS" in mjs \
-            and "dl-t-name" in mjs and "exists" in mjs and "dl.already" in mjs:
+            and "dl-t-name" in mjs and "exists" in mjs and "dl.already" in mjs \
+            and "dl.th.base" in mjs and "p.base" in mjs:
         print("✓ restrata-models.js: таблица пресетов (DL_COLS), сортировка dlSort, exists/already")
     else:
         print("✗ restrata-models.js: нет DL_COLS/dlSort/exists/dl.already"); bad += 1
