@@ -282,10 +282,11 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
     else:
         print("✗ index.html: нет карточки скачивания/dl-disk/dl-desc"); bad += 1
     if ".m-desc{" in html and ".m-del{" in html and ".m-card{cursor:pointer}" in html \
-            and ".dl-preset.sel{" in html:
-        print("✓ CSS: .m-desc, .m-del, cursor карточки, выбор пресета .dl-preset.sel")
+            and ".dl-table-wrap{" in html and ".dl-t-name{" in html \
+            and ".dl-table tbody tr.sel{" in html:
+        print("✓ CSS: .m-desc, .m-del, cursor, таблица пресетов .dl-table-wrap/.dl-t-name/.sel")
     else:
-        print("✗ CSS: нет .m-desc/.m-del/cursor/.dl-preset.sel"); bad += 1
+        print("✗ CSS: нет .m-desc/.m-del/cursor/.dl-table-wrap/.dl-t-name/.sel"); bad += 1
 
     # 15) dl-ключи + описание/удаление/диск на всех языках
     for code in LOCALES:
@@ -300,7 +301,10 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
         miss = [k for k in ("dl.title", "dl.hint", "dl.start", "dl.cancel", "dl.needrepo",
                             "models.est.vramleast", "dl.preset.ornith",
                             "models.desc.title", "models.delete.confirm", "dl.disk", "dl.left",
-                            "dl.desc.repo", "dl.desc.need", "dl.desc.note")
+                            "dl.desc.repo", "dl.desc.need", "dl.desc.note",
+                            "dl.th.name", "dl.th.quant", "dl.th.size", "dl.th.purpose",
+                            "dl.th.speed", "dl.purpose.universal", "dl.purpose.coder",
+                            "dl.purpose.coder-agent", "dl.downloaded", "dl.already")
                 if k not in f2]
         if miss:
             print(f"✗ локали dl ({code}): нет {miss}"); bad += 1
@@ -315,6 +319,11 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
         print("✓ restrata-models.js: относительные /api/downloads, порт-инъекции нет")
     else:
         print("✗ restrata-models.js: остались порт/URL-привязки"); bad += 1
+    if "data-sort-col" in mjs and "function dlSort" in mjs and "DL_COLS" in mjs \
+            and "dl-t-name" in mjs and "exists" in mjs and "dl.already" in mjs:
+        print("✓ restrata-models.js: таблица пресетов (DL_COLS), сортировка dlSort, exists/already")
+    else:
+        print("✗ restrata-models.js: нет DL_COLS/dlSort/exists/dl.already"); bad += 1
     if 'id="dl-card" hidden' not in html2:
         print("✓ index.html: карточка скачивания без hidden (видна всегда)")
     else:

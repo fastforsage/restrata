@@ -36,6 +36,10 @@ global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
     "dl.disk": "Свободно {free} GB из {total} GB",
     "dl.left": "осталось {v}",
     "dl.desc.repo": "Репозиторий", "dl.desc.need": "Нужно места", "dl.desc.note": "Описание",
+    "dl.th.name": "Название", "dl.th.quant": "Квант", "dl.th.size": "Размер", "dl.th.ctx": "Контекст",
+    "dl.th.speed": "Скорость, ток/с", "dl.th.mtp": "MTP", "dl.th.ru": "Русский", "dl.th.purpose": "Назначение",
+    "dl.purpose.universal": "универсал", "dl.purpose.multilingual": "мультиязык", "dl.purpose.coder-agent": "кодер-агент",
+    "dl.purpose.coder": "кодер", "dl.downloaded": "скачана", "dl.already": "Модель уже скачана",
     "dl.preset.ornith": "4–6 bit + MTP, по умолчанию", "dl.preset.kat": "RL-агент + MTP",
     "models.desc.title": "Описание модели", "models.desc.id": "Идентификатор",
     "models.desc.file": "Файл", "models.desc.path": "Путь", "models.desc.status": "Статус",
@@ -64,8 +68,12 @@ let PAYLOAD = { current: "m1", models: [
     params_total: 8e9, quantization: "Q4_K_M", context: 32768, ram_gb: 8.5, vram_gb: { least: 5.1, all: 9.0 } },
 ] };
 let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, presets: {
-  ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25 },
-  kat: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28 },
+  ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
+            exists: true, title: "Ornith-1.5 APEX-MTP-I Quality", quant: "4–6 bit", ctx: 131072,
+            speed: "59–62", ru: "8.5–9/10", mtp: true, purpose: "universal" },
+  kat: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28,
+         exists: false, title: "KAT-Coder-V2.5-Dev APEX-MTP", quant: null, ctx: 131072,
+         speed: null, ru: "9/10", mtp: true, purpose: "coder-agent" },
 } };
 let cancelPost = 0;
 let FAIL_DL = false;
@@ -127,21 +135,49 @@ global.fetch = async (u, opts) => {
   if (!cardOk) bad++;
   const chips = byId["dl-presets"].innerHTML;
   const chipsOk = chips.includes('data-preset="ornith"') && chips.includes("23.7 GB")
-    && chips.includes('title="4–6 bit + MTP, по умолчанию"');
-  console.log(chipsOk ? "✓" : "✗", "пресет-чипы + RU-нотка");
+    && chips.includes("128k") && chips.includes("59–62") && chips.includes("8.5–9/10")
+    && chips.includes("универсал") && chips.includes("скачана")
+    && chips.includes('data-preset="kat"') && chips.includes("26.2 GB")
+    && chips.includes("9/10") && chips.includes("кодер-агент")
+    && chips.includes('data-sort-col="size"') && chips.includes("Ornith-1.5 APEX-MTP-I Quality")
+    && !chips.includes("Kwaipilot");
+  console.log(chipsOk ? "✓" : "✗", "таблица пресетов: ячейки ctx/speed/ru/purpose + бейдж «скачана»");
   if (!chipsOk) bad++;
   // выбор пресета: клик только выбирает (чип + описание), скачивание — кнопкой «Скачать»
   const hCard = byId["dl-card"]._h.click;
   if (hCard) {
     const dlPosts = () => posts.filter(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0).length;
+    // сортировка по шапке: «Размер» asc → ▲, повторно → desc (kat раньше ornith)
+    await hCard({ target: { getAttribute: (a) => (a === "data-sort-col" ? "size" : null), closest: () => null } });
+    const ascHtml = byId["dl-presets"].innerHTML;
+    const ascOk = /<th class="sorted" data-sort-col="size">[^<]*▲/.test(ascHtml)
+      && ascHtml.indexOf('data-preset="ornith"') < ascHtml.indexOf('data-preset="kat"');
+    await hCard({ target: { getAttribute: (a) => (a === "data-sort-col" ? "size" : null), closest: () => null } });
+    const descHtml = byId["dl-presets"].innerHTML;
+    const descSOk = /<th class="sorted" data-sort-col="size">[^<]*▼/.test(descHtml)
+      && descHtml.indexOf('data-preset="kat"') < descHtml.indexOf('data-preset="ornith"');
+    console.log(ascOk && descSOk ? "✓" : "✗", "сортировка по «Размер»: asc ▲ / desc ▼, порядок строк");
+    if (!(ascOk && descSOk)) bad++;
+    // скачанный пресет: старт → отказ dl.already без POST
+    await hCard({ target: { getAttribute: (a) => (a === "data-preset" ? "ornith" : null), closest: () => null } });
+    const beforeAl = dlPosts();
+    const hStartAl = byId["dl-custom-start"]._h.click;
+    if (hStartAl) {
+      await hStartAl({});
+      await new Promise(r => realSetTimeout(r, 15));
+      const alOk = dlPosts() === beforeAl && byId["dl-msg"].textContent.includes("уже скачана");
+      console.log(alOk ? "✓" : "✗", "уже скачана: старт отклонён, без POST + dl.already");
+      if (!alOk) bad++;
+    } else console.log("✗ нет обработчика кнопки dl-custom-start"), bad++;
     const before = dlPosts();
     await hCard({ target: { getAttribute: (a) => (a === "data-preset" ? "kat" : null), closest: () => null } });
     await new Promise(r => realSetTimeout(r, 10));
     const chipsHtml = byId["dl-presets"].innerHTML;
-    const selOk = /dl-preset sel[^>]*data-preset="kat"/.test(chipsHtml);
+    const selOk = /data-preset="kat"[^>]*class="sel"/.test(chipsHtml);
     const dsc = byId["dl-desc"];
-    const descOk = dsc.hidden === false && dsc.innerHTML.includes("k/r") && dsc.innerHTML.includes("26.2 GB")
-      && dsc.innerHTML.includes("RL-агент") && dsc.innerHTML.includes("Репозиторий");
+    const descOk = dsc.hidden === false && dsc.innerHTML.includes("k/r")
+      && dsc.innerHTML.includes("RL-агент") && dsc.innerHTML.includes("Репозиторий")
+      && dsc.innerHTML.includes("≥ 29 GB") && !dsc.innerHTML.includes("26.2 GB");
     const noPost = dlPosts() === before;
     console.log(selOk && descOk && noPost ? "✓" : "✗",
       "клик по пресету: выбор + описание, без POST"
@@ -154,7 +190,7 @@ global.fetch = async (u, opts) => {
       await new Promise(r => realSetTimeout(r, 30));
       const p = posts.find(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0);
       const okP = !!p && p.body && p.body.preset === "kat";
-      const cleared = !byId["dl-presets"].innerHTML.includes("dl-preset sel") && dsc.hidden === true;
+      const cleared = !byId["dl-presets"].innerHTML.includes('class="sel"') && dsc.hidden === true;
       console.log(okP && cleared ? "✓" : "✗", "кнопка Скачать → POST {preset:kat}, выбор сброшен"
         + (okP ? "" : " [post]") + (cleared ? "" : " [sel]"));
       if (!(okP && cleared)) bad++;

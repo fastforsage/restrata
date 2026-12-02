@@ -37,29 +37,42 @@ CHUNK = 1024 * 1024
 
 # Пресеты — зеркало download-model.sh (repo/file/bytes/sha256/min_disk).
 PRESETS = {
+    # title/quant/ctx/speed/ru/purpose — факты из README («Проверенные модели») и INSTALL:
+    # все пресеты 256/256 экспертов + MTP, контекст 128K (131072); speed — только
+    # реально замеренный ориентир, пусто → «—» в таблице (не выдумываем).
     "ornith": {"repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF",
                "file": "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf",
                "bytes": 23718411808,
                "sha256": "2cedb760ebafb9f4943b4eac92628306110fc04eeea45dae2e1396aad626e691",
-               "min_disk_gb": 25, "size": "23.7 GB", "note": "4-6 bit + MTP, по умолчанию"},
+               "min_disk_gb": 25, "size": "23.7 GB", "note": "4-6 bit + MTP, по умолчанию",
+               "title": "Ornith-1.5 APEX-MTP-I Quality", "quant": "4–6 bit", "ctx": 131072,
+               "speed": "59–62", "ru": "8.5–9/10", "mtp": True, "purpose": "universal"},
     "ornith-compact": {"repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF",
                        "file": "Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf",
                        "bytes": 17437861408,
                        "sha256": "67e6cdff678e67180d3cd4eef55277277563319057de287b8855c4d1fbff4165",
-                       "min_disk_gb": 19, "size": "17.4 GB", "note": "экономный по RAM"},
+                       "min_disk_gb": 19, "size": "17.4 GB", "note": "экономный по RAM",
+                       "title": "Ornith-1.5 APEX-MTP-I Compact", "quant": None, "ctx": 131072,
+                       "speed": None, "ru": None, "mtp": True, "purpose": "universal"},
     "nail": {"repo": "peculiar-ragdoll/Nail-Qwen3.6-35B-A3B-GGUF-MTP",
              "file": "Nail-Qwen3.6-35B-A3B-MTP-UD-Q4_K_XL.gguf",
              "bytes": None, "sha256": None,
-             "min_disk_gb": 25, "size": "22.9 GB", "note": "родной Qwen3.6 + фикс шаблона"},
+             "min_disk_gb": 25, "size": "22.9 GB", "note": "родной Qwen3.6 + фикс шаблона",
+             "title": "Nail-Qwen3.6-35B-A3B-MTP", "quant": "Q4_K_XL", "ctx": 131072,
+             "speed": None, "ru": "10/10", "mtp": True, "purpose": "multilingual"},
     "kat": {"repo": "gbuzhf/KAT-Coder-V2.5-Dev-APEX-MTP-GGUF",
             "file": "Kwaipilot_KAT-Coder-V2.5-Dev-APEX-MTP-I-Balanced.gguf",
             "bytes": None, "sha256": None,
-            "min_disk_gb": 28, "size": "26.2 GB", "note": "RL-агент + MTP"},
+            "min_disk_gb": 28, "size": "26.2 GB", "note": "RL-агент + MTP",
+            "title": "KAT-Coder-V2.5-Dev APEX-MTP", "quant": None, "ctx": 131072,
+            "speed": None, "ru": "9/10", "mtp": True, "purpose": "coder-agent"},
     "tiel": {"repo": "peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF-MTP",
              "file": "Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL.gguf",
              "bytes": 22749880160,
              "sha256": "54f46c4ce544c225122b0f066c2336f10404be7bc53b0cc94d1dbbc5e826bdc1",
-             "min_disk_gb": 25, "size": "22.7 GB", "note": "Sharp-шаблон + MTP"},
+             "min_disk_gb": 25, "size": "22.7 GB", "note": "Sharp-шаблон + MTP",
+             "title": "Tiel-Coder-35B-A3B-MTP", "quant": "Q4_K_XL", "ctx": 131072,
+             "speed": None, "ru": "7.5–8/10", "mtp": True, "purpose": "coder"},
 }
 
 LOCK = threading.Lock()
@@ -94,7 +107,9 @@ def _snapshot():
             "busy": JOB is not None and JOB.get("state") == "downloading",
             "job": dict(JOB) if JOB else None,
             "history": list(HISTORY[-5:]),
-            "presets": PRESETS,
+            # exists — файл уже лежит в каталоге (бейдж «скачана» в таблице пресетов)
+            "presets": {k: {**v, "exists": os.path.isfile(os.path.join(MODELS_DIR, v.get("file") or ""))}
+                        for k, v in PRESETS.items()},
             "models_dir": MODELS_DIR,
             "disk_free_gb": round(du.free / 1e9, 1),
             "disk_total_gb": round(du.total / 1e9, 1),
