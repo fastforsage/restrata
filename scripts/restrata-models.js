@@ -85,11 +85,14 @@
       if (m.multimodal) chips.push(esc(tr("models.chip.mm", "multimodal")));
       var est = [];
       if (m.vram_gb) {
-        if (typeof m.vram_gb === "object" && m.vram_gb.least)
-          est.push(tr("models.est.vramrange", "≈{a}–{b} GiB VRAM", { a: m.vram_gb.least, b: m.vram_gb.full || m.vram_gb.least }));
-        else if (typeof m.vram_gb === "number") est.push(tr("models.est.vram", "≈{v} GiB VRAM", { v: m.vram_gb }));
+        if (typeof m.vram_gb === "object" && m.vram_gb.least != null) {
+          if (m.vram_gb.all != null && m.vram_gb.all !== m.vram_gb.least)
+            est.push(tr("models.est.vramleast", "от ≈{v} GiB VRAM", { v: m.vram_gb.least }));
+          else
+            est.push(tr("models.est.vram", "≈{v} GiB VRAM", { v: m.vram_gb.least }));
+        } else if (typeof m.vram_gb === "number") est.push(tr("models.est.vram", "≈{v} GiB VRAM", { v: m.vram_gb }));
       }
-      if (typeof m.ram_gb === "number" && m.ram_gb) est.push(tr("models.est.ram", "≈{r} GiB RAM", { r: m.ram_gb }));
+      if (typeof m.ram_gb === "number" && m.ram_gb) est.push(tr("models.est.ram", "≈{r} GiB весов в RAM", { r: m.ram_gb }));
       var btn = "";
       if (BUSY === m.id) btn = '<span class="muted small">' + esc(st === "loading" || st === "unloaded" || st === "unavailable" ? tr("models.loading", "Loading…") : tr("models.unloading", "Unloading…")) + "</span>";
       else if (st === "loaded") btn = '<button class="st-btn" type="button" data-unload="' + esc(m.id) + '">' + esc(tr("models.unload", "Unload")) + "</button>";
@@ -160,4 +163,129 @@
     if (!sec || sec.hidden || document.hidden) return;
     poll();
   }, 3000);
+
+  /* ---------- качалка: restrata-downloader (:PORT, тот же API-ключ) ---------- */
+  var DL_PORT = String(window.RESTRATA_DOWNLOADER_PORT || "");
+  var dlBusy = false, dlTimer = null;
+  function dlUrl(path) { return location.protocol + "//" + location.hostname + ":" + DL_PORT + path; }
+  function dlApi(method, path, body) {
+    var h = headers(!!body);
+    if (DL_PORT) h["Authorization"] = "Bearer " + apiKeyOf(); // тот же ключ, что у сервера
+    return fetch(dlUrl(path), { method: method, headers: h,
+      body: body !== undefined ? JSON.stringify(body) : undefined });
+  }
+  function dlMsg(msg, cls) {
+    var e = document.getElementById("dl-msg");
+    if (!e) return;
+    e.textContent = msg || "";
+    e.hidden = !msg;
+    e.style.color = cls === "err" ? "#f85149" : "";
+  }
+  function fmtSize(b) { return b ? (b / 1e9).toFixed(1) + " GB" : ""; }
+  function renderPresets(presets) {
+    var box = document.getElementById("dl-presets");
+    if (!box) return;
+    box.innerHTML = Object.keys(presets || {}).map(function (name) {
+      var p = presets[name];
+      var note = tr("dl.preset." + name, p.note || "");
+      return '<button class="st-btn dl-preset" type="button" data-preset="' + esc(name) + '" title="' + esc(note) + '">'
+        + esc(name) + (p.size ? " · " + esc(p.size) : "") + "</button>";
+    }).join("");
+  }
+  function renderJob(job) {
+    var prog = document.getElementById("dl-progress"), bar = document.getElementById("dl-bar"),
+        st = document.getElementById("dl-status"), name = document.getElementById("dl-name");
+    if (!prog) return;
+    if (!job) {
+      prog.hidden = true;
+      return;
+    }
+    prog.hidden = false;
+    name.textContent = (job.preset ? job.preset + " · " : "") + (job.file || "");
+    var cancel = document.getElementById("dl-cancel");
+    if (cancel) cancel.hidden = !(job.state === "downloading" || job.state === "checking");
+    var live = job.state === "downloading" || job.state === "checking";
+    bar.style.width = (job.state === "checking" ? 100 : Math.min(100, job.pct || 0)) + "%";
+    var bits = [];
+    if (job.state === "finished") bits.push(tr("dl.done", "done"));
+    else if (job.state === "checking") bits.push(tr("dl.checking", "verifying sha256…"));
+    else if (job.state === "cancelled") bits.push(tr("dl.cancelled", "cancelled"));
+    else if (job.state === "error") { bits.push(tr("dl.failed", "failed") + (job.error ? " — " + job.error : "")); }
+    else {
+      if (job.pct != null) bits.push((job.pct || 0) + "%");
+      if (job.speed_mibs) bits.push(job.speed_mibs + " MiB/s");
+      if (job.eta_s != null) bits.push("ETA " + (job.eta_s > 90 ? Math.round(job.eta_s / 60) + " min" : job.eta_s + " s"));
+    }
+    st.textContent = bits.join(" · ");
+    if (job.state === "finished") {
+      dlMsg(tr("dl.appear", "Готово — модель появится в списке выше через пару секунд."), "");
+      setTimeout(function () { dlBusy = false; poll(); renderJob(null); }, 2500);
+    } else if (job.state === "error" || job.state === "cancelled") {
+      dlMsg(job.state === "error" ? tr("dl.failed", "failed") + (job.error ? " — " + job.error : "") : tr("dl.cancelled", "cancelled"), "err");
+      dlBusy = false;
+    } else {
+      dlMsg("", "");
+    }
+  }
+  function dlPoll() {
+    if (!DL_PORT) return;
+    dlApi("GET", "/api/downloads").then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        var card = document.getElementById("dl-card");
+        if (!card) return;
+        if (!res.ok || !res.d) { card.hidden = true; return; }
+        card.hidden = false;
+        if (!card.dataset.presets) { renderPresets(res.d.presets); card.dataset.presets = "1"; }
+        var j = res.d.job;
+        renderJob(j && (j.state === "downloading" || j.state === "checking") ? j : null);
+        if (j && (j.state === "downloading" || j.state === "checking") && !dlTimer) {
+          dlTimer = setInterval(function () {
+            var sec = document.getElementById("view-models");
+            if (!sec || sec.hidden) return;
+            dlPoll();
+          }, 1200);
+        } else if (!(j && (j.state === "downloading" || j.state === "checking")) && dlTimer) {
+          clearInterval(dlTimer); dlTimer = null;
+        }
+      })
+      .catch(function () { var card = document.getElementById("dl-card"); if (card) card.hidden = true; });
+  }
+  function dlStart(spec) {
+    if (dlBusy) return;
+    dlBusy = true;
+    dlApi("POST", "/api/downloads", spec).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, b: b }; }); })
+      .then(function (res) {
+        if (!res.ok) {
+          dlMsg(tr("dl.failed", "failed") + (res.b && res.b.error ? " — " + (res.b.error.message || "") : ""), "err");
+          dlBusy = false;
+          return;
+        }
+        dlMsg("", "");
+        renderJob(res.b.job);
+        dlPoll();
+      })
+      .catch(function (e) { dlMsg(tr("dl.failed", "failed") + " — " + (e && e.message || e), "err"); dlBusy = false; });
+  }
+  // делегирование: пресеты (в dl-card), старт кастома и отмена — ниже
+  var dlCard = document.getElementById("dl-card");
+  if (dlCard) dlCard.addEventListener("click", function (ev) {
+    var t = ev.target;
+    if (t && t.getAttribute && t.getAttribute("data-preset")) dlStart({ preset: t.getAttribute("data-preset") });
+  });
+  var dlStartBtn = document.getElementById("dl-custom-start");
+  if (dlStartBtn) dlStartBtn.addEventListener("click", function () {
+    var repo = (document.getElementById("dl-repo") || {}).value || "";
+    var file = (document.getElementById("dl-file") || {}).value || "";
+    if (!repo || repo.indexOf("/") < 0 || !file) {
+      dlMsg(tr("dl.needrepo", "Укажите репозиторий org/repo и имя .gguf файла."), "err");
+      return;
+    }
+    dlStart({ repo: repo, file: file });
+  });
+  var dlCancelBtn = document.getElementById("dl-cancel");
+  if (dlCancelBtn) dlCancelBtn.addEventListener("click", function () { dlApi("POST", "/api/downloads/cancel", {}).catch(function () {}); });
+  document.addEventListener("click", function (ev) {
+    if (ev.target && ev.target.closest && ev.target.closest('.st-tab[data-tab="models"]')) setTimeout(dlPoll, 10);
+  });
+  if (DL_PORT) dlPoll(); else { var dc = document.getElementById("dl-card"); if (dc) dc.hidden = true; }
 })();

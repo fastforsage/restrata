@@ -10,3 +10,20 @@ services:
   restrata:
     volumes:
       - ./web-native:/workspace/terminal/serve/web
+
+  # Качалка моделей из веба (:PORT веба → :8091). Тот же образ python:3.11-alpine,
+  # что уже тянется для restrata; скрипт монтируется из репозитория. Bearer-ключ
+  # и каталог моделей — как у сервера, поэтому скачанный .gguf сразу виден вкладке.
+  downloader:
+    image: python:3.11-alpine
+    command: ["python", "-u", "/downloader.py"]
+    environment:
+      STRATA_API_TOKEN: "${STRATA_API_TOKEN:-1234}"
+      DOWNLOADER_PORT: "8091"
+      MODELS_DIR: /models
+    ports:
+      - "${DOWNLOADER_PORT:-8091}:8091"
+    volumes:
+      - ./scripts/downloader.py:/downloader.py:ro
+      - ${MODELS_DIR:-~/models}:/models
+    restart: unless-stopped
