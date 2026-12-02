@@ -22,10 +22,61 @@
   }
   function el(id) { return document.getElementById(id); }
   function text(id, v) { var e = el(id); if (e && e.textContent !== String(v)) e.textContent = String(v); }
-  var STATE_RU = { completed: "готов", done: "готов", error: "ошибка", cancelled: "отменён",
-                   disconnected: "обрыв", queued: "в очереди", reading: "чтение",
-                   generating: "генерация", loading: "загрузка" };
-  var seconds = function (n) { return typeof n === "number" ? n.toFixed(2) + " с" : "—"; };
+  /* --- локализация: следует выбору языка родного веба (Настройки → Language); RU-словарь, остальные языки → EN --- */
+  function langOf() {
+    try { if (window.StrataI18n && window.StrataI18n.lang) return window.StrataI18n.lang; } catch (e) {}
+    try { return JSON.parse(localStorage.getItem("strata.lang") || '"en"') || "en"; } catch (e) { return "en"; }
+  }
+  var RU = {
+    "Done": "готов", "Error": "ошибка", "Cancelled": "отменён", "Disconnected": "обрыв",
+    "Queued": "в очереди", "Reading": "чтение", "Generating": "генерация", "Loading": "загрузка",
+    "API monitor is off": "API-монитор выключен",
+    "It keeps the prompts and answers of the last 100 requests in memory, so it is off by default. Enable: <code>\"api_monitor\": true</code> in the model config (<code>strata-&lt;model&gt;.json</code>) or the <code>--api-monitor</code> flag, then <code>./manage.sh restart</code>.":
+      "Он держит в памяти промпты и ответы последних 100 запросов, поэтому по умолчанию выключен. Включить: <code>\"api_monitor\": true</code> в конфиге модели (<code>strata-&lt;модель&gt;.json</code>) или флаг <code>--api-monitor</code>, затем <code>./manage.sh restart</code>.",
+    "Model": "Модель", "Requests": "Запросов", "Activity": "Активность",
+    "Last duration": "Последняя длит.", "Avg decode, tok/s": "Средняя decode, т/с",
+    "Load": "Загрузить", "Unload": "Выгрузить", "Key": "Ключ", "Save": "Сохранить",
+    "API key (stored in this browser): ": "API-ключ (хранится в этом браузере): ",
+    "not needed": "не нужен",
+    "Search: id, path, model…": "Поиск: id, путь, модель…",
+    "All": "Все", "Active": "Активные", "Completed": "Завершённые", "Errors": "Ошибки",
+    "Cancelled requests": "Отменённые", "Disconnects": "Обрывы",
+    "Select a request on the left — prompt, answer and timings will appear here.":
+      "Выберите запрос слева — промпт, ответ и тайминги появятся здесь.",
+    "Duration": "Длительность", "Weight load": "Загрузка весов", "Queue": "Очередь", "First token": "Первый токен",
+    "Prompt, tokens": "Промпт, токенов", "Answer, tokens": "Ответ, токенов", "Decode, tok/s": "Decode, т/с", "Format": "Формат",
+    "Prompt": "Промпт", "Answer": "Ответ", "Reasoning": "Рассуждения", "API response": "API-ответ",
+    "Copy": "Копировать", "Copied": "Скопировано", "Click the text and copy it manually": "Кликните в текст и скопируйте вручную",
+    "s": "с", "stream": "стрим",
+    "Nothing matches the filter.": "Под фильтр ничего не попало.",
+    "No requests yet — API calls will appear here.": "Запросов пока нет — вызовы API появятся здесь сами.",
+    "Raw request body.": "Тело исходного запроса.",
+    "Model answer. JSON is pretty-printed.": "Ответ модели. JSON отформатирован для читаемости.",
+    "Separate reasoning stream (if enabled).": "Отдельный поток рассуждений (если включён).",
+    "API response body.": "Тело ответа API.",
+    "Streaming answer: the text is in «Answer» (and in the request error, if any).":
+      "Стриминговый ответ: текст — в «Ответ» (и в ошибке запроса, если есть).",
+    "Empty.": "Пусто.",
+    " · capture truncated at 256K chars (the API answer was not cut)": " · захват обрезан на 256K символов (ответ API не урезался)",
+    "Request evicted from history (last 100 kept).": "Запрос вытеснен из истории (хранится 100).",
+    "{0} active": "{0} активных", "will load on the next request": "загрузится по следующему запросу", "none": "нет",
+    "Live · updated {0}": "Живой поток · обновлено {0}",
+    "Offline · retry in 2 s": "Отключено · повтор через 2 с",
+    "Loading…": "Загрузка…", "Unloading…": "Выгрузка…",
+    "Monitor is off — see the card above.": "Монитор выключен — см. карточку выше.",
+    "Off (api_monitor: false)": "Выключено (api_monitor: false)",
+    "JSON": "JSON"
+  };
+  function t(en) {
+    var s = langOf() === "ru" ? (RU[en] || en) : en;
+    for (var i = 1; i < arguments.length; i++) s = s.replace("{" + (i - 1) + "}", String(arguments[i]));
+    return s;
+  }
+  var STATE_EN = { completed: "Done", done: "Done", error: "Error", cancelled: "Cancelled",
+                   disconnected: "Disconnected", queued: "Queued", reading: "Reading",
+                   generating: "Generating", loading: "Loading" };
+  function stateName(s) { return t(STATE_EN[s] || s); }
+  var seconds = function (n) { return typeof n === "number" ? n.toFixed(2) + " " + t("s") : "—"; };
   var speed = function (n) { return typeof n === "number" ? n.toFixed(1) : "—"; };
   var active = function (r) { return ["completed", "error", "disconnected", "cancelled"].indexOf(r.state) < 0; };
   function averageDecodeSpeed(rows) {
@@ -103,39 +154,39 @@
   root.appendChild(h("div", [["class", "am"]], [
     h("div", [["class", "am-top"], ["id", "am-off-card"], ["hidden", "hidden"]], [
       h("div", [["style", "flex:1;min-width:240px"]], [
-        h("div", [["class", "k"], ["text", "API-монитор выключен"]]),
-        h("div", [["class", "am-note"], ["html", "Он держит в памяти промпты и ответы последних 100 запросов, поэтому по умолчанию выключен. Включить: <code>\"api_monitor\": true</code> в конфиге модели (<code>strata-&lt;модель&gt;.json</code>) или флаг <code>--api-monitor</code>, затем <code>./manage.sh restart</code>."]])
+        h("div", [["class", "k"], ["text", t("API monitor is off")]]),
+        h("div", [["class", "am-note"], ["html", t("It keeps the prompts and answers of the last 100 requests in memory, so it is off by default. Enable: <code>\"api_monitor\": true</code> in the model config (<code>strata-&lt;model&gt;.json</code>) or the <code>--api-monitor</code> flag, then <code>./manage.sh restart</code>.")]]),
       ])
     ]),
     h("div", [["class", "am-top"], ["id", "am-live"]], [
-      stat("Модель", "am-model"), stat("Запросов", "am-count"), stat("Активность", "am-active"),
-      stat("Последняя длит.", "am-wall"), stat("Средняя decode, т/с", "am-speed"),
+      stat(t("Model"), "am-model"), stat(t("Requests"), "am-count"), stat(t("Activity"), "am-active"),
+      stat(t("Last duration"), "am-wall"), stat(t("Avg decode, tok/s"), "am-speed"),
       h("span", [["class", "am-spacer"]]),
-      h("button", [["class", "am-btn"], ["id", "am-load"], ["text", "Загрузить"]]),
-      h("button", [["class", "am-btn"], ["id", "am-unload"], ["text", "Выгрузить"]]),
-      h("button", [["class", "am-btn"], ["id", "am-key"], ["text", "Ключ"]])
+      h("button", [["class", "am-btn"], ["id", "am-load"], ["text", t("Load")]]),
+      h("button", [["class", "am-btn"], ["id", "am-unload"], ["text", t("Unload")]]),
+      h("button", [["class", "am-btn"], ["id", "am-key"], ["text", t("Key")]])
     ]),
     h("form", [["class", "am-card am-auth"], ["id", "am-auth"], ["hidden", "hidden"]], [
-      h("span", [["class", "k"], ["text", "API-ключ (хранится в этом браузере): "]]),
-      h("input", [["class", "am-input"], ["id", "am-api-key"], ["type", "password"], ["autocomplete", "off"], ["placeholder", "не нужен"]]),
-      h("button", [["class", "am-btn primary"], ["type", "submit"], ["text", "Сохранить"]])
+      h("span", [["class", "k"], ["text", t("API key (stored in this browser): ")]]),
+      h("input", [["class", "am-input"], ["id", "am-api-key"], ["type", "password"], ["autocomplete", "off"], ["placeholder", t("not needed")]]),
+      h("button", [["class", "am-btn primary"], ["type", "submit"], ["text", t("Save")]])
     ]),
     h("div", [["class", "am-err"], ["id", "am-error"], ["hidden", "hidden"]]),
     h("div", [["class", "am-filters"]], [
-      h("input", [["class", "am-input am-search"], ["id", "am-search"], ["placeholder", "Поиск: id, путь, модель…"], ["oninput", ""]]),
+      h("input", [["class", "am-input am-search"], ["id", "am-search"], ["placeholder", t("Search: id, path, model…")], ["oninput", ""]]),
       h("select", [["class", "am-input"], ["id", "am-filter"], ["onchange", ""]], [
-        h("option", [["value", "all"], ["text", "Все"]]),
-        h("option", [["value", "active"], ["text", "Активные"]]),
-        h("option", [["value", "completed"], ["text", "Завершённые"]]),
-        h("option", [["value", "error"], ["text", "Ошибки"]]),
-        h("option", [["value", "cancelled"], ["text", "Отменённые"]]),
-        h("option", [["value", "disconnected"], ["text", "Обрывы"]])
+        h("option", [["value", "all"], ["text", t("All")]]),
+        h("option", [["value", "active"], ["text", t("Active")]]),
+        h("option", [["value", "completed"], ["text", t("Completed")]]),
+        h("option", [["value", "error"], ["text", t("Errors")]]),
+        h("option", [["value", "cancelled"], ["text", t("Cancelled requests")]]),
+        h("option", [["value", "disconnected"], ["text", t("Disconnects")]])
       ])
     ]),
     h("div", [["class", "am-split"]], [
       h("div", [["class", "am-list"], ["id", "am-requests"]]),
       h("div", [["class", "am-detail"]], [
-        h("div", [["class", "am-empty"], ["id", "am-no-selection"], ["text", "Выберите запрос слева — промпт, ответ и тайминги появятся здесь."]]),
+        h("div", [["class", "am-empty"], ["id", "am-no-selection"], ["text", t("Select a request on the left — prompt, answer and timings will appear here.")]]),
         h("div", [["class", "am-card"], ["id", "am-selection"], ["hidden", "hidden"]], [
           h("div", [["style", "display:flex;align-items:center;gap:10px;flex-wrap:wrap"]], [
             h("span", [["id", "am-detail-title"], ["style", "font-weight:700"]]),
@@ -144,20 +195,20 @@
             h("span", [["class", "am-note"], ["id", "am-detail-time"]])
           ]),
           h("div", [["class", "am-facts"]], [
-            stat("Длительность", "am-detail-wall"), stat("Загрузка весов", "am-detail-load"),
-            stat("Очередь", "am-detail-queue"), stat("Первый токен", "am-detail-first"),
-            stat("Промпт, токенов", "am-detail-prompt"), stat("Ответ, токенов", "am-detail-tokens"),
-            stat("Decode, т/с", "am-detail-speed"), stat("Формат", "am-detail-format")
+            stat(t("Duration"), "am-detail-wall"), stat(t("Weight load"), "am-detail-load"),
+            stat(t("Queue"), "am-detail-queue"), stat(t("First token"), "am-detail-first"),
+            stat(t("Prompt, tokens"), "am-detail-prompt"), stat(t("Answer, tokens"), "am-detail-tokens"),
+            stat(t("Decode, tok/s"), "am-detail-speed"), stat(t("Format"), "am-detail-format")
           ]),
           h("div", [["class", "am-err"], ["id", "am-detail-error"], ["hidden", "hidden"], ["style", "margin-bottom:0"]]),
           h("div", [["class", "am-panes"], ["id", "am-panes"]], ["input", "output", "reasoning", "response"].map(function (p, i) {
-            return h("button", [["data-pane", p], ["text", { input: "Промпт", output: "Ответ", reasoning: "Рассуждения", response: "API-ответ" }[p]],
+            return h("button", [["data-pane", p], ["text", t({ input: "Prompt", output: "Answer", reasoning: "Reasoning", response: "API response" }[p])],
               ["aria-selected", i === 0 ? "true" : "false"]]);
           })),
           h("pre", [["id", "am-content"], ["text", ""]]),
           h("div", [["style", "display:flex;align-items:center;gap:10px"]], [
             h("div", [["class", "am-note am-spacer"], ["id", "am-content-note"]]),
-            h("button", [["class", "am-btn"], ["id", "am-copy"], ["text", "Копировать"]])
+            h("button", [["class", "am-btn"], ["id", "am-copy"], ["text", t("Copy")]])
           ])
         ])
       ])
@@ -181,16 +232,16 @@
     var focusId = document.activeElement && document.activeElement.dataset.request;
     var box = el("am-requests"); box.replaceChildren();
     if (!visible.length) {
-      box.appendChild(h("div", [["class", "am-empty"], ["text", records.length ? "Под фильтр ничего не попало." : "Запросов пока нет — вызовы API появятся здесь сами."]]));
+      box.appendChild(h("div", [["class", "am-empty"], ["text", records.length ? t("Nothing matches the filter.") : t("No requests yet — API calls will appear here.")]]));
     }
     visible.forEach(function (r) {
       var btn = h("button", [["class", "am-req" + (selected === r.id ? " selected" : "")], ["dataset.request", r.id], ["aria-pressed", String(selected === r.id)]], [
         h("div", [["class", "row"]], [
           h("span", [["text", new Date(r.started_at * 1000).toLocaleTimeString()]]),
-          h("span", [["class", "tag " + r.state], ["text", STATE_RU[r.state] || r.state]])
+          h("span", [["class", "tag " + r.state], ["text", stateName(r.state)]])
         ]),
         h("div", [["class", "endpoint"], ["text", "POST " + r.path]]),
-        h("div", [["class", "meta"], ["text", r.id + " · " + seconds(r.wallclock_s) + " · " + (r.stream ? "стрим" : "JSON") + (r.http_status ? " · HTTP " + r.http_status : "")]])
+        h("div", [["class", "meta"], ["text", r.id + " · " + seconds(r.wallclock_s) + " · " + (r.stream ? t("stream") : t("JSON")) + (r.http_status ? " · HTTP " + r.http_status : "")]])
       ]);
       btn.onclick = async function () { selected = r.id; detail = null; list(); await showDetail(); };
       box.appendChild(btn);
@@ -199,21 +250,21 @@
   }
   function content() {
     if (!detail) return;
-    var PANE_RU = { input: "Тело исходного запроса.", output: "Ответ модели. JSON отформатирован для читаемости.",
-                    reasoning: "Отдельный поток рассуждений (если включён).", response: "Тело ответа API." };
-    var value = detail[pane] || (pane === "output" && detail.stream ? "Стриминговый ответ: текст — в «Ответ» (и в ошибке запроса, если есть)." : "Пусто.");
+    var PANE_HINT = { input: t("Raw request body."), output: t("Model answer. JSON is pretty-printed."),
+                    reasoning: t("Separate reasoning stream (if enabled)."), response: t("API response body.") };
+    var value = detail[pane] || (pane === "output" && detail.stream ? t("Streaming answer: the text is in «Answer» (and in the request error, if any).") : t("Empty."));
     if (pane === "output") { try { value = JSON.stringify(JSON.parse(value), null, 2); } catch (e) {} }
     text("am-content", value);
-    text("am-content-note", PANE_RU[pane] + (detail[pane + "_truncated"] ? " · захват обрезан на 256K символов (ответ API не урезался)" : ""));
+    text("am-content-note", PANE_HINT[pane] + (detail[pane + "_truncated"] ? t(" · capture truncated at 256K chars (the API answer was not cut)") : ""));
   }
   async function showDetail() {
     if (!selected) return;
     var id = selected;
     var value = await api("/api/requests?id=" + encodeURIComponent(id)).catch(function () { return null; });
-    if (selected !== id || !value) { if (!value) { text("am-content", "Запрос вытеснен из истории (хранится 100)."); } return; }
+    if (selected !== id || !value) { if (!value) { text("am-content", t("Request evicted from history (last 100 kept).")); } return; }
     detail = value; el("am-selection").hidden = false; el("am-no-selection").hidden = true;
     text("am-detail-title", value.id + " · " + value.path);
-    text("am-detail-status", STATE_RU[value.state] || value.state);
+    text("am-detail-status", stateName(value.state));
     el("am-detail-status").className = "tag " + value.state;
     text("am-detail-time", new Date(value.started_at * 1000).toLocaleString());
     text("am-detail-wall", seconds(value.wallclock_s ?? ((Date.now() / 1000) - value.started_at)));
@@ -239,17 +290,17 @@
       text("am-model", status.model || "—");
       el("am-model").className = "v " + (inflight || loading ? "busy" : status.loaded ? "loaded" : "");
       text("am-count", records.length);
-      text("am-active", inflight ? inflight + " активных" : status.auto_load ? "загрузится по следующему запросу" : "нет");
+      text("am-active", inflight ? t("{0} active", inflight) : status.auto_load ? t("will load on the next request") : t("none"));
       var last = records.filter(function (r) { return !active(r); })[0];
       text("am-wall", last ? seconds(last.wallclock_s) : "—");
       text("am-speed", speed(averageDecodeSpeed(records.filter(function (r) { return !active(r); }))));
       el("am-load").disabled = operating || Boolean(inflight) || status.loaded;
       el("am-unload").disabled = operating || Boolean(inflight) || !status.loaded;
       list(); if (selected) await showDetail();
-      text("am-updated", "Живой поток · обновлено " + new Date().toLocaleTimeString());
+      text("am-updated", t("Live · updated {0}", new Date().toLocaleTimeString()));
       if (!operating) { el("am-error").hidden = !actionError; text("am-error", actionError); }
     } catch (error) {
-      text("am-updated", "Отключено · повтор через 2 с");
+      text("am-updated", t("Offline · retry in 2 s"));
       el("am-error").hidden = false; text("am-error", error.message);
       el("am-load").disabled = el("am-unload").disabled = true;
     }
@@ -257,16 +308,16 @@
   async function control(load) {
     actionError = ""; operating = true;
     el("am-load").disabled = el("am-unload").disabled = true;
-    text("am-model", load ? "Загрузка…" : "Выгрузка…");
+    text("am-model", load ? t("Loading…") : t("Unloading…"));
     try { await api(load ? "/load" : "/unload", {}); el("am-error").hidden = true; }
     catch (error) { actionError = error.message; }
     finally { operating = false; await refresh(); }
   }
   function renderOff() {
     el("am-off-card").hidden = false; el("am-live").hidden = true;
-    el("am-requests").replaceChildren(h("div", [["class", "am-empty"], ["text", "Монитор выключен — см. карточку выше."]]));
+    el("am-requests").replaceChildren(h("div", [["class", "am-empty"], ["text", t("Monitor is off — see the card above.")]]));
     el("am-no-selection").hidden = true;
-    text("am-updated", "Выключено (api_monitor: false)");
+    text("am-updated", t("Off (api_monitor: false)"));
   }
   el("am-load").onclick = function () { control(true); };
   el("am-unload").onclick = function () { control(false); };
@@ -287,8 +338,8 @@
     };
   });
   el("am-copy").onclick = async function () {
-    try { await navigator.clipboard.writeText(el("am-content").textContent); text("am-copy", "Скопировано"); setTimeout(function () { text("am-copy", "Копировать"); }, 1500); }
-    catch (e) { text("am-copy", "Кликните в текст и скопируйте вручную"); }
+    try { await navigator.clipboard.writeText(el("am-content").textContent); text("am-copy", t("Copied")); setTimeout(function () { text("am-copy", t("Copy")); }, 1500); }
+    catch (e) { text("am-copy", t("Click the text and copy it manually")); }
   };
 
   /* ---------- цикл ---------- */
