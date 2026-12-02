@@ -36,7 +36,7 @@ global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
     "dl.disk": "Свободно {free} GB из {total} GB",
     "dl.left": "осталось {v}",
     "dl.desc.repo": "Репозиторий", "dl.desc.need": "Нужно места", "dl.desc.note": "Описание",
-    "dl.th.name": "Название", "dl.th.quant": "Квант", "dl.th.size": "Размер", "dl.th.ctx": "Контекст",
+    "dl.th.name": "Название", "dl.th.base": "Базовая модель", "dl.th.quant": "Квант", "dl.th.size": "Размер", "dl.th.ctx": "Контекст",
     "dl.th.speed": "Скорость, ток/с", "dl.th.mtp": "MTP", "dl.th.ru": "Русский", "dl.th.purpose": "Назначение",
     "dl.purpose.universal": "универсал", "dl.purpose.multilingual": "мультиязык", "dl.purpose.coder-agent": "кодер-агент",
     "dl.purpose.coder": "кодер", "dl.downloaded": "скачана", "dl.already": "Модель уже скачана",
@@ -70,10 +70,12 @@ let PAYLOAD = { current: "m1", models: [
 let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, presets: {
   ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
             exists: true, title: "Ornith-1.5 APEX-MTP-I Quality", quant: "4–6 bit", ctx: 131072,
-            speed: "59–62", ru: "8.5–9/10", mtp: true, purpose: "universal" },
+            speed: "59–62", ru: "8.5–9/10", mtp: true, purpose: "universal",
+            base: "Qwen3.6-35B-A3B" },
   kat: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28,
          exists: false, title: "KAT-Coder-V2.5-Dev APEX-MTP", quant: null, ctx: 131072,
-         speed: null, ru: "9/10", mtp: true, purpose: "coder-agent" },
+         speed: null, ru: "9/10", mtp: true, purpose: "coder-agent",
+         base: "Qwen3.6-35B-A3B" },
 } };
 let cancelPost = 0;
 let FAIL_DL = false;
@@ -139,7 +141,9 @@ global.fetch = async (u, opts) => {
     && chips.includes("универсал") && chips.includes("скачана")
     && chips.includes('data-preset="kat"') && chips.includes("26.2 GB")
     && chips.includes("9/10") && chips.includes("кодер-агент")
-    && chips.includes('data-sort-col="size"') && chips.includes("Ornith-1.5 APEX-MTP-I Quality")
+    && chips.includes('data-sort-col="size"') && chips.includes('data-sort-col="base"')
+    && chips.includes("Ornith-1.5 APEX-MTP-I Quality") && chips.includes("Qwen3.6-35B-A3B")
+    && chips.includes("Базовая модель")
     && !chips.includes("Kwaipilot");
   console.log(chipsOk ? "✓" : "✗", "таблица пресетов: ячейки ctx/speed/ru/purpose + бейдж «скачана»");
   if (!chipsOk) bad++;
