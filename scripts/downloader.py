@@ -25,6 +25,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
 PORT = int(os.environ.get("DOWNLOADER_PORT", "8091"))
+# сервис внутренний: слушает только loopback контейнера, наружу идёт
+# исключительно прокси /api/downloads на основном порту веба (8085)
+HOST = os.environ.get("DOWNLOADER_HOST", "127.0.0.1")
 TOKEN = os.environ.get("STRATA_API_TOKEN", "1234")
 HF_TOKEN = os.environ.get("HF_TOKEN", "")
 HF_BASE = os.environ.get("HF_BASE", "https://huggingface.co").rstrip("/")
@@ -310,6 +313,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(MODELS_DIR, exist_ok=True)
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print(f"[downloader] listening on :{PORT}, models={MODELS_DIR}, auth={'on' if TOKEN else 'off'}", flush=True)
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"[downloader] listening on {HOST}:{PORT}, models={MODELS_DIR}, auth={'on' if TOKEN else 'off'}", flush=True)
     srv.serve_forever()

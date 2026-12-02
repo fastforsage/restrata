@@ -28,13 +28,15 @@ global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
     "models.est.vramleast": "от ≈{v} GiB VRAM", "models.est.ram": "≈{r} GiB весов в RAM", "models.current": "текущая",
     "dl.done": "готово", "dl.checking": "проверяю sha256…", "dl.cancelled": "отменено", "dl.failed": "не удалось",
     "dl.needrepo": "Укажите репозиторий org/repo и имя .gguf файла.",
+    "dl.unavailable": "Сервис скачивания недоступен — выполните ./manage.sh restart.",
     "dl.preset.ornith": "4–6 bit + MTP, по умолчанию", "dl.preset.kat": "RL-агент + MTP" };
   let s = (k in RU) ? RU[k] : en;
   if (vars) for (const [k2, v2] of Object.entries(vars)) s = s.replace("{" + k2 + "}", String(v2));
   return s;
-} }, RESTRATA_DOWNLOADER_PORT: "8091" };
+} } };
 global.location = { protocol: "http:", hostname: "127.0.0.1" };
-global.document = { getElementById: (id) => byId[id] || null, addEventListener(){}, hidden: false };
+global.document = { getElementById: (id) => byId[id] || null, hidden: false,
+  addEventListener(type, fn) { (global.document._h = global.document._h || {})[type] = fn; } };
 global.sessionStorage = { getItem(){ return null; } };
 global.localStorage = { getItem(){ return null; } };
 global.setInterval = () => 1;
@@ -49,17 +51,22 @@ let DL = { busy: false, job: null, presets: {
   kat: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent" },
 } };
 let cancelPost = 0;
+let FAIL_DL = false;
 global.fetch = async (u, opts) => {
   const url = String(u);
   if (url.indexOf("api/models/load") >= 0) { posts.push({ url, body: opts && JSON.parse(opts.body) }); PAYLOAD.models[2].status = "loaded"; return { ok: true, json: async () => ({ status: "loaded" }) }; }
   if (url.indexOf("api/models") >= 0) return { ok: true, json: async () => PAYLOAD };
-  if (url.indexOf(":8091/api/downloads/cancel") >= 0) { cancelPost++; return { ok: true, json: async () => ({ cancelling: true }) }; }
-  if (url.indexOf(":8091/api/downloads") >= 0 && opts && opts.method === "POST") {
+  if (url.indexOf("api/downloads/cancel") >= 0) { cancelPost++; return { ok: true, json: async () => ({ cancelling: true }) }; }
+  if (url.indexOf("api/downloads") >= 0 && opts && opts.method === "POST") {
+    if (FAIL_DL) throw new Error("downloader down");
     posts.push({ url, body: opts && JSON.parse(opts.body) });
     DL.busy = true; DL.job = Object.assign({ state: "downloading", pct: 5, bytes_total: 100 }, opts && JSON.parse(opts.body));
     return { ok: true, json: async () => ({ started: true, job: DL.job }) };
   }
-  if (url.indexOf(":8091/api/downloads") >= 0) return { ok: true, json: async () => DL };
+  if (url.indexOf("api/downloads") >= 0) {
+    if (FAIL_DL) throw new Error("downloader down");
+    return { ok: true, json: async () => DL };
+  }
   throw new Error("unexpected: " + url);
 };
 (async () => {
@@ -101,7 +108,7 @@ global.fetch = async (u, opts) => {
   const hCard = byId["dl-card"]._h.click;
   if (hCard) {
     await hCard({ target: { getAttribute: (a) => (a === "data-preset" ? "kat" : null), closest: () => null } });
-    const p = posts.find(x => x.url.indexOf(":8091/api/downloads") >= 0 && x.url.indexOf("cancel") < 0);
+    const p = posts.find(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0);
     const okP = !!p && p.body && p.body.preset === "kat";
     console.log(okP ? "✓" : "✗", "клик пресета → POST {preset:kat}");
     if (!okP) bad++;
@@ -128,6 +135,22 @@ global.fetch = async (u, opts) => {
     console.log(okN ? "✓" : "✗", "кастом без repo → dl.needrepo");
     if (!okN) bad++;
   } else console.log("✗ нет click-обработчика dl-custom-start"), bad++;
+  // относительные URL (тот же :8085, без :8091)
+  const relOk = posts.every(x => !x.url.includes("8091") && !x.url.includes("127.0.0.1"))
+    && posts.some(x => x.url.indexOf("/api/downloads") === 0);
+  console.log(relOk ? "✓" : "✗", "URL качалки относительные (/api/downloads, без порта)");
+  if (!relOk) bad++;
+  // сервис недоступен: карточка НЕ прячется, сообщение локализовано
+  FAIL_DL = true;
+  const docClick = document._h && document._h.click;
+  if (docClick) {
+    await docClick({ target: { closest: (sel) => (String(sel).indexOf("models") >= 0 ? {} : null) } });
+    await new Promise(r => realSetTimeout(r, 40));
+    const visOk = byId["dl-card"].hidden === false
+      && byId["dl-msg"].textContent.includes("недоступен");
+    console.log(visOk ? "✓" : "✗", "downloader недоступен: карточка видна + dl.unavailable (RU)");
+    if (!visOk) bad++;
+  } else console.log("✗ нет document click-обработчика"), bad++;
   console.log(bad === 0 ? "SMOKE OK" : "SMOKE FAIL (" + bad + ")");
   process.exit(bad ? 1 : 0);
 })().catch(e => { console.error("ASYNC FAIL:", e); process.exit(1); });

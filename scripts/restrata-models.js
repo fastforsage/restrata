@@ -164,16 +164,13 @@
     poll();
   }, 3000);
 
-  /* ---------- качалка: restrata-downloader (:PORT, тот же API-ключ) ---------- */
-  var DL_PORT = String(window.RESTRATA_DOWNLOADER_PORT || "");
+  /* ---------- качалка: /api/downloads на том же :8085 (прокси → downloader в контейнере) ---------- */
   var dlBusy = false, dlTimer = null;
-  function dlUrl(path) { return location.protocol + "//" + location.hostname + ":" + DL_PORT + path; }
   function dlApi(method, path, body) {
-    var h = headers(!!body);
-    if (DL_PORT) h["Authorization"] = "Bearer " + apiKeyOf(); // тот же ключ, что у сервера
-    return fetch(dlUrl(path), { method: method, headers: h,
+    return fetch(path, { method: method, headers: headers(!!body),
       body: body !== undefined ? JSON.stringify(body) : undefined });
   }
+  var DL_UNAVAIL = "Download service unavailable — run ./manage.sh restart.";
   function dlMsg(msg, cls) {
     var e = document.getElementById("dl-msg");
     if (!e) return;
@@ -228,13 +225,12 @@
     }
   }
   function dlPoll() {
-    if (!DL_PORT) return;
     dlApi("GET", "/api/downloads").then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
+        if (!res.ok || !res.d) { dlMsg(tr("dl.unavailable", DL_UNAVAIL), "err"); return; }
+        dlMsg("", "");
         var card = document.getElementById("dl-card");
         if (!card) return;
-        if (!res.ok || !res.d) { card.hidden = true; return; }
-        card.hidden = false;
         if (!card.dataset.presets) { renderPresets(res.d.presets); card.dataset.presets = "1"; }
         var j = res.d.job;
         renderJob(j && (j.state === "downloading" || j.state === "checking") ? j : null);
@@ -248,7 +244,7 @@
           clearInterval(dlTimer); dlTimer = null;
         }
       })
-      .catch(function () { var card = document.getElementById("dl-card"); if (card) card.hidden = true; });
+      .catch(function () { dlMsg(tr("dl.unavailable", DL_UNAVAIL), "err"); });
   }
   function dlStart(spec) {
     if (dlBusy) return;
@@ -287,5 +283,5 @@
   document.addEventListener("click", function (ev) {
     if (ev.target && ev.target.closest && ev.target.closest('.st-tab[data-tab="models"]')) setTimeout(dlPoll, 10);
   });
-  if (DL_PORT) dlPoll(); else { var dc = document.getElementById("dl-card"); if (dc) dc.hidden = true; }
+  dlPoll();
 })();

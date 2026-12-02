@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import os
 import re
 import shutil
 import sys
@@ -191,7 +190,7 @@ MODELS_SECTION = (
     '        <div class="models-list" id="models-list"></div>\n'
     '        <p class="muted small" id="models-note" hidden></p>\n'
     '      </div>\n'
-    '      <div class="st-card" id="dl-card" hidden>\n'
+    '      <div class="st-card" id="dl-card">\n'
     '        <div class="req-head"><span class="card-title" data-i18n="dl.title">Download a model</span></div>\n'
     '        <p class="muted small" data-i18n="dl.hint">Pick a preset or paste any Hugging Face repo — the GGUF lands in the models directory and appears in the list above when done.</p>\n'
     '        <div class="m-chips" id="dl-presets"></div>\n'
@@ -401,6 +400,11 @@ def patch_index(html: str, done: list[str]) -> str:
             _step(done, "index.html: секция вкладки Models")
         else:
             _skip(done, "вкладка Models (секция: не найден якорь About)")
+    # установки после PR #38: карточка скачивания была скрыта до успешного
+    # опроса — показываем её всегда (сообщение о недоступности — в dl-msg)
+    if 'id="dl-card" hidden' in html:
+        html = html.replace('id="dl-card" hidden', 'id="dl-card"')
+        _step(done, "index.html: dl-card показана всегда")
     # --- data-i18n для статических надписей, которые апстрим не разметил ---
     MARKS = [
         ('<span>Experts</span>', '<span data-i18n="tab.experts">Experts</span>'),
@@ -617,26 +621,6 @@ def patch(web_dir: pathlib.Path, repo_root: pathlib.Path) -> list[str]:
         if src.is_file() and (not dst.is_file() or dst.read_text(encoding="utf-8") != src.read_text(encoding="utf-8")):
             shutil.copyfile(src, dst)
             done.append(f"{name} обновлён")
-    # конфиг качалки: порт из .env/env (пусто — скрыть карточку скачивания)
-    dl_port = os.environ.get("DOWNLOADER_PORT")          # None = не задан, "" = явно отключён
-    env_file = repo_root / ".env"
-    if dl_port is None and env_file.is_file():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            if line.strip().startswith("DOWNLOADER_PORT="):
-                dl_port = line.split("=", 1)[1].strip().strip('"')
-                break
-    if dl_port is None:
-        dl_port = "8091"                                 # дефолт совпадает с compose
-    dl_port = dl_port or ""                              # "" → карточка скачивания скрыта
-    dl_js = web_dir / "restrata-models.js"
-    if dl_js.is_file():
-        marker = f'window.RESTRATA_DOWNLOADER_PORT = "{dl_port or ""}";'
-        cfg_line = f'\n/* restrata: порт downloader-сервиса (manage.sh web-patch из .env) */\n{marker}\n'
-        txt = dl_js.read_text(encoding="utf-8")
-        new_txt = txt.split("/* restrata: порт downloader-сервиса")[0].rstrip() + cfg_line
-        if new_txt != txt:
-            dl_js.write_text(new_txt, encoding="utf-8")
-            done.append(f"restrata-models.js: порт downloader {'выключен' if not dl_port else dl_port}")
     for name in ("panel.js", "apimon.js", "restrata-models.js"):
         tag = f'<script src="web/{name}"></script>'
         if tag not in html and "</body>" in html:

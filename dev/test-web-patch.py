@@ -299,20 +299,51 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
     else:
         print("✓ локали: dl-ключи + vramleast на всех языках")
 
-    # 16) restrata-models.js: порт-инъекция (в дефолте 8091 включает качалку)
+    # 16) качалка через :8085: относительные URL, без порт-инъекции, карточка видна
     mjs = (web / "restrata-models.js").read_text(encoding="utf-8")
-    if 'window.RESTRATA_DOWNLOADER_PORT = "8091";' in mjs:
-        print("✓ restrata-models.js: порт downloader инжектирован (8091)")
+    if "RESTRATA_DOWNLOADER_PORT" not in mjs and "DL_PORT" not in mjs \
+            and '/api/downloads' in mjs and "location.protocol" not in mjs:
+        print("✓ restrata-models.js: относительные /api/downloads, порт-инъекции нет")
     else:
-        print("✗ restrata-models.js: нет инъекции RESTRATA_DOWNLOADER_PORT"); bad += 1
+        print("✗ restrata-models.js: остались порт/URL-привязки"); bad += 1
+    if 'id="dl-card" hidden' not in html2:
+        print("✓ index.html: карточка скачивания без hidden (видна всегда)")
+    else:
+        print("✗ index.html: dl-card всё ещё скрыта (hidden)"); bad += 1
+    # fix-up для установок PR #38: секция уже вшита со hidden — повторный патч снимает
+    (web / "index.html").write_text(
+        html2.replace('id="dl-card"', 'id="dl-card" hidden', 1), encoding="utf-8")
+    P.patch(web, REPO)
+    html3 = (web / "index.html").read_text(encoding="utf-8")
+    if 'id="dl-card" hidden' not in html3:
+        print("✓ fix-up: повторный патч снимает hidden со старой установки")
+    else:
+        print("✗ fix-up: hidden не снят"); bad += 1
+    if "dl.unavailable" not in json.dumps(json.loads(
+            (web / "locales" / "ru.json").read_text(encoding="utf-8"))):
+        print("✗ ru.json: нет dl.unavailable"); bad += 1
+    else:
+        print("✓ ru.json: dl.unavailable (сообщение при недоступности сервиса)")
 
-    # 17) compose override: сервис downloader
+    # 17) compose: БЕЗ отдельного контейнера/внешних портов; bootstrap в run.yml
     compose = (REPO / "docker-compose.web.yml").read_text(encoding="utf-8")
-    if "downloader:" in compose and "scripts/downloader.py:/downloader.py" in compose \
-            and "${DOWNLOADER_PORT:-8091}:8091" in compose:
-        print("✓ docker-compose.web.yml: сервис downloader (8091, монтирует scripts/downloader.py)")
+    runyml = (REPO / "docker-compose.run.yml").read_text(encoding="utf-8")
+    if "downloader:" not in compose and "8091:8091" not in compose \
+            and "./scripts/downloader.py:/workspace/downloader.py:ro" in compose \
+            and "./scripts/patch-server-downloads.py:/workspace/patch-server-downloads.py:ro" in compose:
+        print("✓ docker-compose.web.yml: сервиса downloader/портов нет, монтирования на месте")
     else:
-        print("✗ docker-compose.web.yml: нет сервиса downloader"); bad += 1
+        print("✗ docker-compose.web.yml: лишний сервис/порт или нет монтирований"); bad += 1
+    if "downloader.py" in runyml and "patch-server-downloads" in runyml \
+            and "DOWNLOADER_HOST" in runyml and "os.execv(PY, srv_cmd)" in runyml \
+            and runyml.index("downloader.py") < runyml.index("os.execv(PY, srv_cmd)"):
+        print("✓ docker-compose.run.yml: bootstrap запускает качалку до execv")
+    else:
+        print("✗ docker-compose.run.yml: нет врезки качалки в bootstrap"); bad += 1
+    if "DOWNLOADER_HOST" in (REPO / "scripts" / "downloader.py").read_text(encoding="utf-8"):
+        print("✓ downloader.py: бинд DOWNLOADER_HOST (по умолчанию 127.0.0.1)")
+    else:
+        print("✗ downloader.py: нет DOWNLOADER_HOST"); bad += 1
 
     print("TEST OK" if bad == 0 else f"TEST FAIL ({bad})")
     shutil.rmtree(root, ignore_errors=True)
