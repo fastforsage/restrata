@@ -52,6 +52,24 @@ ensure_native_web() {
 
 cmd_web_patch() { ensure_native_web; }
 
+# Сетевые миграции: если существующий контейнер ссылается на сеть, которой больше нет
+# (например, старая restrata_default после перехода на llm-net), `compose up
+# --force-recreate` падает с "container ... is not connected to the network ...".
+# Убираем контейнер сами — start/restart всё равно пересоздают его (force-recreate).
+prep_network_migration() {
+  local want net
+  want="$(read_env_var STRATA_NETWORK "${ENV_FILE}")"
+  want="${want:-llm-net}"
+  if ! docker inspect -f '{{.Id}}' restrata >/dev/null 2>&1; then
+    return 0
+  fi
+  net="$(docker inspect -f '{{range $k, $_ := .NetworkSettings.Networks}}{{$k}} {{end}}' restrata 2>/dev/null || true)"
+  if [[ " ${net} " != *" ${want} "* ]]; then
+    echo "[network] контейнер restrata смотрит на сеть «${net:-нет}», а нужна «${want}» — убираю старый контейнер (пересоздастся)"
+    docker rm -f restrata >/dev/null 2>&1 || true
+  fi
+}
+
 PORT="$(read_env_var STRATA_PORT "${ENV_FILE}")"
 PORT="${PORT:-8085}"
 API_TOKEN="$(read_env_var STRATA_API_TOKEN "${ENV_FILE}")"
@@ -565,9 +583,9 @@ shift || true
 
 case "${ACTION}" in
   status)      cmd_status ;;
-  start)       ensure_native_web; compose_cmd up -d --remove-orphans && cmd_status ;;
+  start)       ensure_native_web; prep_network_migration; compose_cmd up -d --remove-orphans && cmd_status ;;
   stop)        compose_cmd stop ;;
-  restart)     ensure_native_web; compose_cmd up -d --force-recreate --remove-orphans ;;
+  restart)     ensure_native_web; prep_network_migration; compose_cmd up -d --force-recreate --remove-orphans ;;
   pull)        compose_cmd pull ;;
   logs)        compose_cmd logs -f --tail=100 ;;
   test)        cmd_test ;;
