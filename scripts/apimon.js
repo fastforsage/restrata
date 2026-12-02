@@ -39,6 +39,7 @@
   var apiKey = "";
   try { apiKey = sessionStorage.getItem("strata.monitor.key") || ""; } catch (e) {}
   try { apiKey = apiKey || JSON.parse(localStorage.getItem("strata.apikey") || '""'); } catch (e) {}
+  if (!apiKey) apiKey = "1234"; // дефолт сервера (STRATA_API_TOKEN в compose); сервер без ключа просто игнорирует Bearer
   async function api(path, body) {
     var response = await fetch(path, { cache: "no-store",
       headers: Object.assign({}, apiKey ? { Authorization: "Bearer " + apiKey } : {},
@@ -273,6 +274,7 @@
   el("am-auth").onsubmit = async function (ev) {
     ev.preventDefault();
     apiKey = el("am-api-key").value.trim();
+    if (!apiKey) apiKey = "1234";
     try { sessionStorage.setItem("strata.monitor.key", apiKey); } catch (e) {}
     el("am-auth").hidden = true; await refresh();
   };
