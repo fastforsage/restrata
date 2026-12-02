@@ -37,6 +37,7 @@
   var MODELS = null, BUSY = null, NOTE = "", pollTimer = null;
   var SELECTED = null, CLOSED = false;     // карточка с раскрытой табличкой описания
   var DL_SNAP = null, DL_PRESETS = null;   // последний снапшот качалки (место, пресеты)
+  var DL_SEL = null;                       // выбранный пресет: клик = выбор, «Скачать» = старт
 
   function fmtParams(n) {
     if (typeof n !== "number" || !n) return null;
@@ -277,9 +278,40 @@
     box.innerHTML = Object.keys(presets || {}).map(function (name) {
       var p = presets[name];
       var note = tr("dl.preset." + name, p.note || "");
-      return '<button class="st-btn dl-preset" type="button" data-preset="' + esc(name) + '" title="' + esc(note) + '">'
+      return '<button class="st-btn dl-preset' + (DL_SEL === name ? " sel" : "") + '" type="button"'
+        + ' data-preset="' + esc(name) + '" title="' + esc(note) + '">'
         + esc(name) + (p.size ? " · " + esc(p.size) : "") + "</button>";
     }).join("");
+  }
+  /* клик по пресету — только ВЫБОР (описание ниже); скачивание — по кнопке «Скачать» */
+  function dlSelect(name) {
+    DL_SEL = DL_SEL === name ? null : name;
+    var ri = document.getElementById("dl-repo"), fi = document.getElementById("dl-file");
+    if (DL_SEL && ri) ri.value = "";
+    if (DL_SEL && fi) fi.value = "";
+    renderPresets(DL_PRESETS);
+    renderDlDesc();
+  }
+  /* табличка описания выбранного пресета: репозиторий, файл, вес, нужное место, нотка */
+  function renderDlDesc() {
+    var box = document.getElementById("dl-desc");
+    if (!box) return;
+    var p = DL_SEL && DL_PRESETS && DL_PRESETS[DL_SEL];
+    if (!p) { box.hidden = true; box.innerHTML = ""; return; }
+    var rows = [];
+    function add(label, val) {
+      if (val === null || val === undefined || val === "") return;
+      rows.push("<tr><th>" + esc(label) + "</th><td>" + esc(String(val)) + "</td></tr>");
+    }
+    add(tr("dl.desc.repo", "Repository"), p.repo);
+    add(tr("models.desc.file", "File"), p.file);
+    add(tr("models.desc.size", "File size"), p.size || (p.bytes ? fmtSize(p.bytes) : ""));
+    var need = Math.ceil(Math.max((p.bytes || 0) / 1e9 + 2, p.min_disk_gb || 20));
+    add(tr("dl.desc.need", "Space needed"), "≥ " + need + " GB");
+    add(tr("dl.desc.note", "Description"), tr("dl.preset." + DL_SEL, p.note || ""));
+    box.innerHTML = '<div class="m-desc-title">' + esc(tr("models.desc.title", "Model description")) + "</div>"
+      + '<table class="m-desc">' + rows.join("") + "</table>";
+    box.hidden = false;
   }
   function renderJob(job) {
     var prog = document.getElementById("dl-progress"), bar = document.getElementById("dl-bar"),
@@ -372,6 +404,9 @@
           return;
         }
         dlMsg("", "");
+        DL_SEL = null;                       // стартовал — выбор сброшен, чипы без подсветки
+        renderPresets(DL_PRESETS);
+        renderDlDesc();
         renderJob(res.b.job);
         dlPoll();
       })
@@ -381,18 +416,26 @@
   var dlCard = document.getElementById("dl-card");
   if (dlCard) dlCard.addEventListener("click", function (ev) {
     var t = ev.target;
-    if (t && t.getAttribute && t.getAttribute("data-preset")) dlStart({ preset: t.getAttribute("data-preset") });
+    if (t && t.getAttribute && t.getAttribute("data-preset")) dlSelect(t.getAttribute("data-preset"));
   });
   var dlStartBtn = document.getElementById("dl-custom-start");
   if (dlStartBtn) dlStartBtn.addEventListener("click", function () {
     var repo = (document.getElementById("dl-repo") || {}).value || "";
     var file = (document.getElementById("dl-file") || {}).value || "";
-    if (!repo || repo.indexOf("/") < 0 || !file) {
-      dlMsg(tr("dl.needrepo", "Укажите репозиторий org/repo и имя .gguf файла."), "err");
-      return;
-    }
-    dlStart({ repo: repo, file: file });
+    if (repo && repo.indexOf("/") >= 0 && file) { dlStart({ repo: repo, file: file }); return; }
+    if (DL_SEL) { dlStart({ preset: DL_SEL }); return; }
+    dlMsg(tr("dl.needrepo", "Pick a preset or enter an org/repo and the .gguf file name."), "err");
   });
+  // ввод в поля кастома сбрасывает выбор пресета (взаимоисключающие режимы)
+  function dlClearSel() {
+    if (!DL_SEL) return;
+    DL_SEL = null;
+    renderPresets(DL_PRESETS);
+    renderDlDesc();
+  }
+  var repoI = document.getElementById("dl-repo"), fileI = document.getElementById("dl-file");
+  if (repoI) repoI.addEventListener("input", dlClearSel);
+  if (fileI) fileI.addEventListener("input", dlClearSel);
   var dlCancelBtn = document.getElementById("dl-cancel");
   if (dlCancelBtn) dlCancelBtn.addEventListener("click", function () { dlApi("POST", "/api/downloads/cancel", {}).catch(function () {}); });
   document.addEventListener("click", function (ev) {

@@ -17,9 +17,10 @@ function fakeEl(tag) {
 const byId = {};
 for (const id of ["models-list", "models-note", "models-refresh", "view-models",
   "dl-card", "dl-presets", "dl-progress", "dl-bar", "dl-status", "dl-name", "dl-msg",
-  "dl-cancel", "dl-custom-start", "dl-repo", "dl-file", "dl-disk"]) byId[id] = fakeEl("div");
+  "dl-cancel", "dl-custom-start", "dl-repo", "dl-file", "dl-disk", "dl-desc"]) byId[id] = fakeEl("div");
 byId["dl-cancel"].hidden = false;
 byId["dl-disk"].hidden = true;              // в разметке скрыт до первого опроса
+byId["dl-desc"].hidden = true;              // описание пресета — только после выбора
 byId["models-list"].closest = () => null;
 let confirms = 0;
 global.confirm = () => { confirms++; return true; };
@@ -30,10 +31,11 @@ global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
     "models.chip.ctx": "ctx {c}", "models.chip.mm": "мультимодальная", "models.est.vram": "≈{v} GiB VRAM",
     "models.est.vramleast": "от ≈{v} GiB VRAM", "models.est.ram": "≈{r} GiB весов в RAM", "models.current": "текущая",
     "dl.done": "готово", "dl.checking": "проверяю sha256…", "dl.cancelled": "отменено", "dl.failed": "не удалось",
-    "dl.needrepo": "Укажите репозиторий org/repo и имя .gguf файла.",
+    "dl.needrepo": "Выберите пресет или укажите репозиторий org/repo и имя .gguf файла.",
     "dl.unavailable": "Сервис скачивания недоступен — выполните ./manage.sh restart.",
     "dl.disk": "Свободно {free} GB из {total} GB",
     "dl.left": "осталось {v}",
+    "dl.desc.repo": "Репозиторий", "dl.desc.need": "Нужно места", "dl.desc.note": "Описание",
     "dl.preset.ornith": "4–6 bit + MTP, по умолчанию", "dl.preset.kat": "RL-агент + MTP",
     "models.desc.title": "Описание модели", "models.desc.id": "Идентификатор",
     "models.desc.file": "Файл", "models.desc.path": "Путь", "models.desc.status": "Статус",
@@ -128,15 +130,35 @@ global.fetch = async (u, opts) => {
     && chips.includes('title="4–6 bit + MTP, по умолчанию"');
   console.log(chipsOk ? "✓" : "✗", "пресет-чипы + RU-нотка");
   if (!chipsOk) bad++;
-  // клик пресета → POST /api/downloads {preset}
+  // выбор пресета: клик только выбирает (чип + описание), скачивание — кнопкой «Скачать»
   const hCard = byId["dl-card"]._h.click;
   if (hCard) {
+    const dlPosts = () => posts.filter(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0).length;
+    const before = dlPosts();
     await hCard({ target: { getAttribute: (a) => (a === "data-preset" ? "kat" : null), closest: () => null } });
-    const p = posts.find(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0);
-    const okP = !!p && p.body && p.body.preset === "kat";
-    console.log(okP ? "✓" : "✗", "клик пресета → POST {preset:kat}");
-    if (!okP) bad++;
-    await new Promise(r => realSetTimeout(r, 30));
+    await new Promise(r => realSetTimeout(r, 10));
+    const chipsHtml = byId["dl-presets"].innerHTML;
+    const selOk = /dl-preset sel[^>]*data-preset="kat"/.test(chipsHtml);
+    const dsc = byId["dl-desc"];
+    const descOk = dsc.hidden === false && dsc.innerHTML.includes("k/r") && dsc.innerHTML.includes("26.2 GB")
+      && dsc.innerHTML.includes("RL-агент") && dsc.innerHTML.includes("Репозиторий");
+    const noPost = dlPosts() === before;
+    console.log(selOk && descOk && noPost ? "✓" : "✗",
+      "клик по пресету: выбор + описание, без POST"
+      + (selOk ? "" : " [chip]") + (descOk ? "" : " [desc]") + (noPost ? "" : " [post]"));
+    if (!(selOk && descOk && noPost)) bad++;
+    // старт — по кнопке «Скачать»
+    const hStart2 = byId["dl-custom-start"]._h.click;
+    if (hStart2) {
+      await hStart2({});
+      await new Promise(r => realSetTimeout(r, 30));
+      const p = posts.find(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0);
+      const okP = !!p && p.body && p.body.preset === "kat";
+      const cleared = !byId["dl-presets"].innerHTML.includes("dl-preset sel") && dsc.hidden === true;
+      console.log(okP && cleared ? "✓" : "✗", "кнопка Скачать → POST {preset:kat}, выбор сброшен"
+        + (okP ? "" : " [post]") + (cleared ? "" : " [sel]"));
+      if (!(okP && cleared)) bad++;
+    } else console.log("✗ нет обработчика кнопки Скачать"), bad++;
   } else console.log("✗ нет click-обработчика dl-card"), bad++;
   // прогресс: имя + проценты
   const progOk = byId["dl-progress"].hidden === false && byId["dl-status"].textContent.includes("5%")
