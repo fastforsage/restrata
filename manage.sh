@@ -55,6 +55,8 @@ cmd_web_patch() { ensure_native_web; }
 PORT="$(read_env_var STRATA_PORT "${ENV_FILE}")"
 PORT="${PORT:-8085}"
 API_TOKEN="$(read_env_var STRATA_API_TOKEN "${ENV_FILE}")"
+# compose подставляет дефолт 1234, когда переменной в .env нет — синхронно здесь:
+API_TOKEN="${API_TOKEN:-1234}"
 MODELS_DIR="$(resolve_models_dir "${ENV_FILE}")"
 DATA_DIR="$(resolve_data_dir "${ENV_FILE}" "${MODELS_DIR}")"
 

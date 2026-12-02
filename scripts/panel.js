@@ -479,10 +479,12 @@
   }
 
   /* API-ключ — то же хранилище, что у родного веба (Настройки → ключ);
-     перечитываем перед каждым опросом: сохранили в Настройках — панель подхватит без перезагрузки */
+     перечитываем перед каждым опросом: сохранили в Настройках — панель подхватит без перезагрузки.
+     Пока своего ключа нет — дефолт сервера (1234, см. STRATA_API_TOKEN в compose). */
   function apiKeyOf() {
     try { var k = sessionStorage.getItem("strata.monitor.key"); if (k) return k; } catch (e) {}
-    try { return JSON.parse(localStorage.getItem("strata.apikey") || '""') || ""; } catch (e) { return ""; }
+    try { k = JSON.parse(localStorage.getItem("strata.apikey") || '""') || ""; } catch (e) { k = ""; }
+    return k || "1234";
   }
   function mstate(msg) {
     var t = el("rp-mstate");
@@ -502,7 +504,7 @@
         clearTimeout(t); mPolling = false;
         var m = (e && e.name === "AbortError") ? "сервер не ответил за 8 с (нагрузка?)" : ((e && e.message) || String(e));
         mstate("live-метрики недоступны: " + m + (String(m).indexOf("401") >= 0
-          ? ' — сервер запущен с API-ключом: сохраните его во вкладке «Настройки», панель подхватит без перезагрузки' : ""));
+          ? ' — сервер запущен с API-ключом, отличным от дефолта (1234): сохраните свой во вкладке «Настройки», панель подхватит без перезагрузки' : ""));
       });
   }
   function pollPanel() {

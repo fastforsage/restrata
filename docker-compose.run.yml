@@ -71,8 +71,9 @@ services:
       # Опциональный путь к ручному JSON-конфигу (например /work/strata-tiel.json);
       # если пусто — автоматически генерируется /work/strata-auto.json:
       STRATA_CONFIG: "${STRATA_CONFIG:-}"
-      # Опциональный Bearer / x-api-key для /v1/* (если не задан — доступ открыт с --no-api-key):
-      STRATA_API_TOKEN: "${STRATA_API_TOKEN:-}"
+      # Bearer / x-api-key для /v1/*, /metrics и /api/*. По умолчанию 1234 (гомелаб-дефолт —
+      # смените на свой в .env; пустое значение в .env = доступ вовсе без ключа):
+      STRATA_API_TOKEN: "${STRATA_API_TOKEN:-1234}"
       STRATA_LAZY: "${STRATA_LAZY:-0}"
       STRATA_IDLE_UNLOAD: "${STRATA_IDLE_UNLOAD:-}"
       STRATA_WATCHDOG_S: "${STRATA_WATCHDOG_S:-300}"
@@ -329,3 +330,9 @@ services:
             print(f"[restrata] metrics-writer не запущен ({exc}) — панель без живых данных", flush=True)
 
         os.execv(PY, srv_cmd)
+
+# Сеть по умолчанию — llm-net (контейнеры клиентов на том же хосте подключаются к ней
+# и достучаются до сервиса по имени restrata; переопределяется STRATA_NETWORK в .env):
+networks:
+  default:
+    name: "${STRATA_NETWORK:-llm-net}"

@@ -140,6 +140,9 @@ docker compose --env-file .env -f docker-compose.run.yml logs -f
 После запуска сервис доступен на порту `8085`:
 - **Web UI (чат)**: `http://<IP_хоста>:8085/` — вкладки: «Монитор» (системная панель), «Запросы»
   (встроенный API-монитор), «Настройки», «О программе»
+- **API-ключ по умолчанию**: `1234` (Bearer; задаётся `STRATA_API_TOKEN` в `.env`, пусто = без
+  ключа). Панель и вкладка «Запросы» подставляют его сами; клиентам укажите так же — `1234`,
+  либо свой ключ, если меняли.
 - **OpenAI API**: `http://<IP_хоста>:8085/v1` (`/v1/chat/completions`, `/v1/models`)
 - **Anthropic API (Claude Code)**: `http://<IP_хоста>:8085` (`/v1/messages`)
 - **Healthcheck**: `http://<IP_хоста>:8085/health`
@@ -183,7 +186,7 @@ sudo compsize /home/admin/models
 ### 7.1. Roo Code / Kilo Code / Cline (расширения VS Code)
 - **API Provider**: `OpenAI Compatible`
 - **Base URL**: `http://<IP_СЕРВЕРА>:8085/v1`
-- **API Key**: `none` *(или значение `STRATA_API_TOKEN` из `.env`, если задавали)*
+- **API Key**: `1234` *(дефолт `STRATA_API_TOKEN`; своё значение из `.env`, если меняли)*
 - **Model ID**: `ornith-1.5-35b-a3b-apex-mtp-i-quality`
 - **Context Window**: `131072` · **Temperature**: `0.6`
 
@@ -230,23 +233,23 @@ aider --model openai/ornith-1.5-35b-a3b-apex-mtp-i-quality --temperature 0.6
 
 ### 7.5. Агенты и GUI, которые сами живут в Docker-контейнерах (DeepSeek-Harness, Open WebUI и т.п.)
 
-Если клиент-приложение запущено как контейнер на том же хосте, **`127.0.0.1` внутри него указывает на сам этот контейнер** — до restrata он не достучится. Вместо IP подключите контейнер клиента к сети restrata и обращайтесь по имени контейнера:
+Если клиент-приложение запущено как контейнер на том же хосте, **`127.0.0.1` внутри него указывает на сам этот контейнер** — до restrata он не достучится. Вместо IP подключите контейнер клиента к docker-сети `llm-net` (дефолтная сеть restrata, переопределяется `STRATA_NETWORK` в `.env`) и обращайтесь по имени контейнера:
 
 ```yaml
 # в compose клиента:
 services:
   client:
     networks:
-      - restrata_default          # сеть проекта restrata (создаётся его compose)
+      - llm-net                   # дефолтная сеть restrata (создаётся её compose)
 networks:
-  restrata_default:
+  llm-net:
     external: true
 ```
 
 ```yaml
 # настройки провайдера внутри такого клиента:
 Base URL: http://restrata:8085/v1     # Docker DNS резолвит имя контейнера
-API Key:  <значение STRATA_API_TOKEN из .env restrata>
+API Key:  1234                          # дефолт STRATA_API_TOKEN (своё — если меняли в .env)
 Model ID: ornith-1.5-35b-a3b-apex-mtp-i-quality
 ```
 
@@ -255,7 +258,7 @@ Model ID: ornith-1.5-35b-a3b-apex-mtp-i-quality
 docker exec <контейнер_клиента> sh -c 'wget -qO- http://restrata:8085/v1/models 2>/dev/null || curl -s http://restrata:8085/v1/models'
 # если wget/curl в контейнере нет (многие node-образы) — используйте встроенный fetch:
 docker exec <контейнер_клиента> node -e "fetch('http://restrata:8085/v1/models').then(r=>r.text()).then(t=>console.log(t.slice(0,300))).catch(e=>console.error('ERR:',e.message))"
-# ERR getaddrinfo ENOTFOUND -> контейнер не в сети restrata_default: docker network connect restrata_default <контейнер_клиента>
+# ERR getaddrinfo ENOTFOUND -> контейнер не в сети llm-net: docker network connect llm-net <контейнер_клиента>
 ```
 
 Альтернатива без общей сети — обращение к хосту через спец-имя `host.docker.internal`. В compose клиента добавьте:
@@ -481,7 +484,7 @@ git pull                                  # новые версии скрипт
 7. **В системе есть встроенное видеоядро AMD (iGPU)** — посмотрите карты (`ls -l /sys/class/drm/card*/device/mem_info_vram_total`), укажите в `.env` индекс MI50 (`HIP_VISIBLE_DEVICES=0` или `1`) и выполните `./manage.sh restart`.
 8. **Добавили вторую MI50** — раскомментируйте в `.env` `HIP_VISIBLE_DEVICES=0,1` и `STRATA_GPUS=0,1` (вся модель целиком поместится в 32 ГБ HBM2 двух карт, CPU не участвует), затем `./manage.sh restart`.
 9. **Ошибка «недостаточно места» при скачивании** — проверьте `df -h /home/admin/models`; для мелких кастомных GGUF можно ослабить порог: `STRATA_MIN_DISK_GB=3 ./scripts/download-model.sh --repo ORG/REPO --file small.gguf`.
-10. **Сервер отвечает, но агенты получают 401** — в `.env` задан `STRATA_API_TOKEN`; укажите его же в настройках агента (или оставьте пустым для доступа без пароля в доверенной сети).
+10. **Сервер отвечает, но агенты/панель получают 401** — сервер запущен с ключом, отличным от дефолта `1234`: укажите своё значение `STRATA_API_TOKEN` в настройках агента и во вкладке «Настройки» веба (или задайте пустое значение в `.env` для доступа без ключа в доверенной сети).
 11. **`no VRAM for the expert staging buffer (630 MiB): out of memory` и контейнер циклически перезапускается** — VRAM занята кем-то ещё: остался запущен прежний GPU-сервис (например, старый `gpt-oss`), рабочий стол на iGPU или другой контейнер. Найдите виновника (`rocm-smi` / `docker ps`), остановите его (`docker stop ...`) и уберите из автозапуска (`docker update --restart=no <имя>`), иначе после ребута он снова отнимет VRAM. Если виноват рабочий стол — верните `STRATA_VRAM_RESERVE_MIB=1024` (или уменьшите `STRATA_CONTEXT` до `65536`).
 12. **В логах `engine priority: nice +5 (built-in Radeon graphics ...)`** — это не ошибка: движок заметил iGPU и просто вежливо уступил ему приоритет CPU. На сервере без монитора можно отключить: `STRATA_ENGINE_NICE=0` в `.env`.
 13. **`disk-check` прочитал сотни МБ при первом запросе** — первый запрос после старта может подчитывать служебные данные (импорты Python, прогрев), поэтому скрипт делает **прогревочный + измеряемый** запросы и меряет только второй. Если и второй замер большой — смотрите вывод строк лога движка (появится ниже итога) и `VmLck` процесса `strata-poly`: при `VmLck < 1 GiB` mlock не сработал из-за нехватки свободной RAM — закройте тяжёлые приложения (`free -h`), при необходимости уменьшите `STRATA_CONV_CACHE_MIB` и сделайте `./manage.sh restart`. Единичные **десятки МиБ** во втором замере — это фоновый шум хоста (рабочий стол, Docker, журналы), а не веса: скрипт печатает разбивку по устройствам, и чтение весов выглядело бы как сотни МиБ–ГиБ за запрос.
