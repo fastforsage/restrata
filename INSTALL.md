@@ -297,6 +297,9 @@ services:
 |---|---|---|
 | `STRATA_HIP_VALUE_SPLIT=1` | off | Разбиение value-редукции на части по 1024 ключа. Срабатывает **только на геометрии Qwen3.6-35B**: dim 256, 16 голов / 2 KV-головы (группа 8), полные attention-слои без sliding window, ≥ 12288 ключей в кэше. Выход побайтово идентичен обычному пути. **Уже включён в нашем Compose** |
 | `STRATA_HIP_SPLIT_ATTEND=1` | off | Flash-decoding всей attention по q8_0-кэшу: ключи/значения читаются по одному разу на все токены запуска. Условия: ≥ 4096 ключей, головы 256 значений группами по 8, q8_0 KV. Для длинных агентских промптов; включайте под свой A/B |
+| `STRATA_HIP_PREFILL_FP32=2` | off | Собственные prefill-GEMM-ядра (`hip_prefill_gemm.cuh`) читают q8-кэш как есть — без FP32-копии ключей и workspace под продукты. `=1` — те же продукты на FP32-входах (нужен workspace). **Кандидат A/B**; в Compose прокидывается |
+| `STRATA_POLY_STREAM_STAGE=1` | off | Streaming CPU stores при staging экспертов RAM→VRAM — копии перекрываются с расчётом. Движок пишет в лог `streaming CPU stores for expert staging` либо `unsupported CPU build; stock copies`. **Кандидат A/B**; в Compose прокидывается |
+| `STRATA_POLY_PROMPT_BLAS=1` | off | Все продукты промпта через BLAS вместо собственных MMQ-тайлов карты. На gfx906 чистый A/B (MFMA против dp4a) — может дать и плюс, и минус. **Кандидат A/B**; в Compose прокидывается |
 | `STRATA_ROUTE_TAIL_SKIP=7` (= `--tail-skip 7`) | off | CPU-эксперт, которого каждый токен вызова ставит в хвост (7-й или ниже), не считается вовсе: **decode +~2%** на одной MI50 (в layer-split эффект ~0%). Немного меняет ответы — включайте осознанно |
 | `STRATA_ENGINE_NICE=0` | auto | Убирает `nice +5` (движок уступает CPU, если видит десктопный iGPU). На headless-сервере — выключить. **Уже включён** |
 | `--prompt-batch N` | 1024 | Токенов промпта в одном `eval()`. Скретч ≈ **1.4 МиБ VRAM на токен**: 1024 → ~1.4 ГиБ, 4096 (максимум) → ~5.7 ГиБ. На заполненной карте (наш случай) больший батч вытеснит экспертов из VRAM в RAM и замедлит decode — **оставьте 1024** |
@@ -327,6 +330,8 @@ docker exec restrata bash -c "strings /usr/local/bin/strata-poly | grep -E 'STRA
 ### 9.3. `./manage.sh perf-check` — сводка тюнинга одной командой
 
 Печатает из лога движка: загрузку, раскладку экспертов, staging-буфер, значения переключателей (как их видит движок), GDN/MMA-статус, скорость последних запросов и попадания эксперт-кэша. Методика A/B: меняйте **один** переключатель, шлите один и тот же длинный промпт (2–8К токенов), сравнивайте строки `answering: ... tok/s` и `done: ... (NN tok/s)` **второго и третьего** запроса (первый — прогрев).
+
+Автопрогон: **`./ab-prefill.sh`** — применяет варианты по очереди (baseline, `SPLIT_ATTEND=1`, `PREFILL_FP32=2`, `STREAM_STAGE=1`, `PROMPT_BLAS=1`), после каждого делает `./manage.sh restart`, шлёт уникальные промпты ~4K токенов (прогрев + 3 замера, `-t`/`-n` — размер и число) и собирает строки движка `strata serve: prompt N tokens = R reused + K read in X ms (Y tok/s)` из `/data/strata.log` — Y и есть скорость префила, R должен быть 0. `.env` возвращается в исходное состояние, результат — таблица в stdout и файл `ab-prefill-results-<время>.txt` (**его скидывайте**). Фильтр вариантов: `--only baseline,split_attend`; прогон без перезапусков: `--dry`.
 
 ### 9.4. Huge pages для залоченных экспертов
 
@@ -384,7 +389,7 @@ sed -i 's/^STRATA_POLY_STAGED_TILES=.*/STRATA_POLY_STAGED_TILES=/' .env && ./man
 sed -i 's/^STRATA_POLY_STAGED_TILES=.*/STRATA_POLY_STAGED_TILES=8,16,32/' .env
 echo 'STRATA_HIP_SPLIT_ATTEND=1' >> .env && ./manage.sh restart                                  # замер 3: + split-attend
 ```
-Скорость prefill смотрите в `./manage.sh logs`: строки `reading the prompt: N of M tokens, T s` (tok/s = M/T). Если STAGED_TILES/SPLIT_ATTEND дадут мало и prefill останется узким местом — делаю патч из §9.7 и пересобираю образ через CI.
+Скорость prefill смотрите в `./manage.sh logs`: строки `strata serve: prompt N tokens = ... (Y tok/s)` — Y и есть prefill (для `strata-poly`; `./ab-prefill.sh` собирает их автоматически). Если STAGED_TILES/SPLIT_ATTEND дадут мало и prefill останется узким местом — делаю патч из §9.7 и пересобираю образ через CI.
 
 **Альтернатива пересборке уже сегодня**: держать оба контейнера (§10) и промпт-тяжёлые задачи (первичное чтение больших файлов агентом) гнать через A/B-движок на порту 8086 — его prefill-стек с таблицами уже собран и измерен.
 

@@ -1,0 +1,391 @@
+#!/usr/bin/env bash
+# ab-prefill.sh — автоматический A/B-замер префила strata-poly на gfx906
+# (методика INSTALL.md §9.3, переключатели §9.1).
+#
+# Что делает: по очереди применяет к .env по одному переключателю, перезапускает
+# контейнер (./manage.sh restart), шлёт длинные УНИКАЛЬНЫЕ промпты (прогрев + N замеров)
+# и собирает строки движка
+#   strata serve: prompt N tokens = R reused + K read in X ms (Y tok/s), ...
+# из /data/strata.log. Y (tok/s) — и есть скорость префила; R (reused) должен быть 0.
+#
+# В конце .env возвращается в исходное состояние и контейнер перезапускается.
+#
+# Использование:
+#   ./ab-prefill.sh                          # baseline + 4 варианта (~25–40 мин)
+#   ./ab-prefill.sh --only baseline,split_attend
+#   ./ab-prefill.sh -t 6000 -n 5             # промпт ~6000 токенов, 5 замеров на вариант
+#   ./ab-prefill.sh --dry                    # без перезапусков: один прогон на текущем окружении
+#
+# Результат: таблица в stdout и файл ab-prefill-results-<время>.txt — его и скиньте.
+
+set -u
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="${REPO_ROOT}/.env"
+BAK="${ENV_FILE}.ab-prefill.bak"
+CONTAINER="restrata"
+LOG="/data/strata.log"
+
+REQUESTS=3
+TARGET_TOKENS=4000
+MAX_TOKENS=64
+DRY=0
+ONLY=""
+OUT=""
+
+# вариант|KEY=VAL[,KEY=VAL...]  (baseline пустой = .env как есть)
+VARIANTS=(
+  "baseline|"
+  "split_attend|STRATA_HIP_SPLIT_ATTEND=1"
+  "prefill_fp32|STRATA_HIP_PREFILL_FP32=2"
+  "stream_stage|STRATA_POLY_STREAM_STAGE=1"
+  "prompt_blas|STRATA_POLY_PROMPT_BLAS=1"
+)
+
+usage() {
+  awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "${BASH_SOURCE[0]}"
+  exit 0
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n) REQUESTS="${2:?}"; shift 2 ;;
+    -t) TARGET_TOKENS="${2:?}"; shift 2 ;;
+    -k) MAX_TOKENS="${2:?}"; shift 2 ;;
+    -o) OUT="${2:?}"; shift 2 ;;
+    --only) ONLY="${2:?}"; shift 2 ;;
+    --dry) DRY=1; shift ;;
+    -h|--help) usage ;;
+    *) echo "неизвестный аргумент: $1 (см. --help)" >&2; exit 2 ;;
+  esac
+done
+
+log()  { printf '[ab] %s\n' "$*"; }
+die()  { printf '[ab] ОШИБКА: %s\n' "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------- preflight
+command -v curl >/dev/null || die "нет curl"
+command -v python3 >/dev/null || die "нет python3"
+[ -f "$ENV_FILE" ] || die ".env не найден — сначала ./manage.sh start"
+docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true \
+  || die "контейнер $CONTAINER не запущен — ./manage.sh start"
+
+env_get() { sed -n "s/^${1}=//p" "$ENV_FILE" | tail -n 1; }
+
+PORT="$(env_get STRATA_PORT)"; PORT="${PORT:-8085}"
+if grep -q '^STRATA_API_TOKEN=' "$ENV_FILE" 2>/dev/null; then
+  API_TOKEN="$(env_get STRATA_API_TOKEN)"        # пустое значение = без ключа
+else
+  API_TOKEN="1234"                               # дефолт compose
+fi
+
+if [ "$(sed -n 's/^HugePages_Total:[[:space:]]*//p' /proc/meminfo 2>/dev/null || echo 0)" = "0" ]; then
+  log "подсказка: huge pages не выставлены (INSTALL.md §9.4: vm.nr_hugepages=6144, апстрим мерил +6.6% префила)"
+fi
+
+TMP="$(mktemp -d /tmp/ab-prefill.XXXXXX)"
+
+restore_env() {
+  if [ -f "$BAK" ]; then cp "$BAK" "$ENV_FILE"; fi
+}
+# EXIT: при любом выходе (успех, die, Ctrl-C) вернуть .env, если бэкап ещё лежит;
+# на штатном пути бэкап удаляется перед финальной таблицей — сообщение не появится.
+on_exit() {
+  rm -rf "$TMP"
+  if [ -f "$BAK" ]; then
+    restore_env
+    printf '[ab] .env восстановлен из бэкапа; если контейнер перезапускался — ./manage.sh restart\n' >&2
+  fi
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
+
+cp "$ENV_FILE" "$BAK" || die "не удалось сделать бэкап .env"
+
+env_set() {  # key value — upsert строки KEY=VAL в .env
+  python3 - "$ENV_FILE" "$1" "$2" <<'PY'
+import pathlib, sys
+path, key, val = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+out, seen = [], False
+for ln in lines:
+    if ln.startswith(key + "="):
+        out.append(f"{key}={val}"); seen = True
+    else:
+        out.append(ln)
+if not seen:
+    if out and out[-1].strip():
+        out.append("")
+    out.append(f"{key}={val}")
+path.write_text("\n".join(out) + "\n", encoding="utf-8")
+PY
+}
+
+# ---------------------------------------------------------------- запросы
+build_prompt() {  # outfile seed target_tokens — уникальный текст для каждого seed
+  python3 - "$1" "$2" "$3" <<'PY'
+import random, sys
+out, seed, target = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+pool = [
+    "Серверная сборка ограничивает выделение памяти, поэтому драйвер держит крупные страницы отдельно.",
+    "The attention pass reads the key cache once for every token in the batch.",
+    "Профилировщик показывает, что копирование экспертов занимает больше времени, чем само умножение.",
+    "Routing sends each token to the experts that its router picked for that layer.",
+    "Чем длиннее промпт, тем заметнее доля staging-буфера в общем времени чтения.",
+    "Matrix products on the tensor cores prefer whole tiles of a fixed shape.",
+    "Контекст модели растёт, и свободной VRAM для кэша экспертов остаётся всё меньше.",
+    "A checkpoint in RAM lets a conversation resume without reading its prompt again.",
+    "Тестовый прогон повторяет запросы с одинаковой длиной, чтобы убрать шум первого запуска.",
+    "Decode and prefill share the same card, so their timings interfere with each other.",
+    "Настройка вентилятора держит температуру ниже порога троттлинга под нагрузкой.",
+    "The tokenizer splits numbers and identifiers differently across model families.",
+    "Медиана по нескольким запросам устойчивее среднего к единичным всплескам.",
+    "Power limits reset after a reboot, so every session starts from the factory value.",
+    "Системный промпт агента добавляет сотни токенов перед каждым пользовательским запросом.",
+    "Batched prompt processing fills the scratch buffer and then releases it back.",
+    "Кэш значений хранится в квантованном виде, и продукты внимания читают его напрямую.",
+    "Throughput in tokens per second is the number the comparison table should show.",
+    "Перезапуск контейнера перечитывает файл окружения и применяет новые значения.",
+    "Expert cache pressure rises when the prompt batch widens beyond its usual size.",
+    "Замер без прогрева занижает результат на первом запросе после загрузки модели.",
+    "The engine logs one summary line per finished request with both rates.",
+    "Один и тот же объём текста во всех вариантах делает сравнение честным.",
+    "Large pages reduce page table walks while the locked arena is scanned.",
+    "Слой за слоем attention отдаёт продукты в кэш состояния, и следующий блок читает его без копий.",
+]
+rng = random.Random(20261130 + seed)
+order = pool[:]
+rng.shuffle(order)
+# target — заявленные токены; в среднем предложение пула ~12 слов ~ 30 токенов (RU/EN + nonce)
+need = max(10, round(target / 30))
+words, idx, cycles = [], 0, 0
+while len(words) < need:
+    if idx == len(order):
+        cycles += 1
+        rng.shuffle(order)
+        idx = 0
+    s = order[idx]; idx += 1
+    words.append(f"{s} ({seed}.{cycles}.{idx})")
+with open(out, "w", encoding="utf-8") as f:
+    f.write(" ".join(words))
+PY
+}
+
+send_prompt() {  # $1 = файл с текстом промпта
+  local pf="$1" payload auth=() err
+  [ -n "$API_TOKEN" ] && auth=(-H "Authorization: Bearer ${API_TOKEN}")
+  payload="$(python3 - "$pf" "$MAX_TOKENS" <<'PY'
+import json, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+print(json.dumps({"messages": [{"role": "user", "content": text}],
+                  "temperature": 0, "max_tokens": int(sys.argv[2]), "stream": False}))
+PY
+)" || die "не собрался payload"
+  if ! err="$(curl -fsS --max-time 600 -X POST "http://127.0.0.1:${PORT}/v1/chat/completions" \
+      -H "Content-Type: application/json" ${auth[@]+"${auth[@]}"} -d "$payload" 2>&1 >/dev/null)"; then
+    die "запрос не прошёл: ${err} (проверьте STRATA_API_TOKEN в .env)"
+  fi
+}
+
+wait_health() {
+  local t0=$SECONDS elapsed hint=""
+  while :; do
+    if curl -fsS --max-time 3 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
+      log "health OK через $((SECONDS - t0)) с"
+      return 0
+    fi
+    elapsed=$((SECONDS - t0))
+    if [ "$elapsed" -gt 900 ]; then
+      die "движок не поднялся за 15 мин (health ${PORT}) — смотрите ./manage.sh logs"
+    fi
+    if [ $((elapsed % 30)) -lt 5 ]; then
+      hint="$(docker exec "$CONTAINER" sh -c "grep -aE 'loaded in|session is up|experts in VRAM' $LOG 2>/dev/null | tail -n 1" 2>/dev/null || true)"
+      log "ждём движок ${elapsed} с… ${hint}"
+    fi
+    sleep 5
+  done
+}
+
+log_offset() {
+  local n
+  n="$(docker exec "$CONTAINER" sh -c "wc -l < $LOG" 2>/dev/null | tr -d ' \r\n' || true)"
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  printf '%s\n' "$n"
+}
+
+fetch_serve_lines() {  # $1 = offset строк лога
+  docker exec "$CONTAINER" sh -c "tail -n +$(( $1 + 1 )) $LOG" 2>/dev/null \
+    | grep -a 'strata serve: prompt' || true
+}
+
+# ---------------------------------------------------------------- варианты
+wanted() {  # имя варианта входит в --only?
+  [ -z "$ONLY" ] && return 0
+  printf '%s' ",${ONLY}," | grep -q ",${1},"
+}
+
+[ -n "$OUT" ] || OUT="${REPO_ROOT}/ab-prefill-results-$(date +%Y%m%d-%H%M%S).txt"
+MANIFEST="$TMP/manifest"
+: > "$MANIFEST"
+
+{
+  echo "# A/B-замер префила strata-poly — $(date '+%Y-%m-%d %H:%M %Z')"
+  echo "# модель: $(env_get STRATA_MODEL) | context: $(env_get STRATA_CONTEXT) | порт: ${PORT}"
+  echo "# промпт-цель: ~${TARGET_TOKENS} токенов (оценка; факт — в строках прогрева), замеров: ${REQUESTS}, ответ: ${MAX_TOKENS} ток."
+  echo "#"
+} > "$OUT"
+
+power_snapshot() {
+  if command -v rocm-smi >/dev/null 2>&1; then
+    rocm-smi --showpower --showtemp 2>/dev/null | grep -aiE 'power|temperature' | head -n 4 || true
+  fi
+}
+
+run_variant() {  # $1 = имя, $2 = назначения KEY=VAL[,KEY=VAL]
+  local name="$1" assigns="$2"
+  local offset lines f="$TMP/${name}.lines"
+  local i t0=$SECONDS pair pairs
+
+  log "=== вариант: ${name}${assigns:+  ($assigns)} ==="
+  cp "$BAK" "$ENV_FILE"
+  if [ -n "$assigns" ]; then
+    local pair
+    IFS=',' read -ra pairs <<< "$assigns"
+    for pair in "${pairs[@]}"; do
+      env_set "${pair%%=*}" "${pair#*=}"
+      log "  .env: ${pair}"
+    done
+  fi
+
+  if [ "$DRY" -eq 0 ]; then
+    "${REPO_ROOT}/manage.sh" restart || die "restart не прошёл (вариант $name)"
+    wait_health
+  fi
+
+  offset="$(log_offset)"
+  [ "$offset" -gt 0 ] || die "не удалось получить offset лога $LOG (контейнер $CONTAINER?)"
+  : > "$f"
+
+  # прогрев (первый запрос после загрузки — не считаем)
+  build_prompt "$TMP/warm.txt" 0 "$TARGET_TOKENS"
+  log "  прогрев…"
+  send_prompt "$TMP/warm.txt"
+  sleep 1
+  log "  прогрев: $(fetch_serve_lines "$offset" | head -n 1)"
+
+  i=1
+  while [ "$i" -le "$REQUESTS" ]; do
+    build_prompt "$TMP/req.txt" "$i" "$TARGET_TOKENS"
+    log "  замер $i/$REQUESTS…"
+    send_prompt "$TMP/req.txt"
+    i=$((i + 1))
+  done
+
+  sleep 2  # дать логу дописаться
+  lines="$(fetch_serve_lines "$offset")"
+  if [ -z "$lines" ]; then
+    die "после запросов нет строк 'strata serve: prompt' в $LOG — пришлите лог вручную"
+  fi
+  printf '%s\n' "$lines" > "$f"
+
+  {
+    echo "## ${name}  (${assigns:-.env без изменений}, $((SECONDS - t0)) с на вариант)"
+    power_snapshot | sed 's/^/   /'
+    cat "$f"
+    echo
+  } >> "$OUT"
+
+  printf '%s\t%s\n' "$name" "${assigns:-}" >> "$MANIFEST"
+  log "  получено строк: $(wc -l < "$f" | tr -d ' ')"
+}
+
+log "переключатели: ${#VARIANTS[@]} шт; режим: $([ "$DRY" -eq 1 ] && echo 'dry (без перезапусков)' || echo 'полный')"
+
+for spec in "${VARIANTS[@]}"; do
+  name="${spec%%|*}"
+  assigns="${spec#*|}"
+  wanted "$name" || continue
+  if [ "$DRY" -eq 1 ]; then
+    [ "$name" = "baseline" ] || continue
+  fi
+  run_variant "$name" "$assigns"
+done
+
+# ---------------------------------------------------------------- возврат в исходное состояние
+if [ "$DRY" -eq 0 ]; then
+  log "возвращаю .env и перезапускаю контейнер…"
+  restore_env
+  "${REPO_ROOT}/manage.sh" restart >/dev/null || log "финальный restart не прошёл — выполните ./manage.sh restart вручную"
+  wait_health
+else
+  restore_env
+fi
+rm -f "$BAK"
+
+# ---------------------------------------------------------------- таблица
+python3 - "$TMP" "$MANIFEST" "$REQUESTS" "$TARGET_TOKENS" "$OUT" <<'PY'
+import re, sys, statistics, pathlib
+tmp, manifest, n_req, target, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
+pat = re.compile(
+    r"strata serve: prompt (\d+) tokens = (\d+) reused \+ (\d+) read in (\d+) ms \(([\d.]+) tok/s\), "
+    r"(\d+) generated in (\d+) ms \(([\d.]+) tok/s\)")
+rows = []
+for line in pathlib.Path(manifest).read_text(encoding="utf-8").splitlines():
+    if not line.strip():
+        continue
+    name, assigns = line.split("\t", 1)
+    f = pathlib.Path(tmp) / f"{name}.lines"
+    got = []
+    for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = pat.search(ln)
+        if m:
+            got.append(dict(prompt=int(m[1]), reused=int(m[2]), read=int(m[3]), ms=int(m[4]),
+                            pp=float(m[5]), gen=int(m[6]), gen_ms=int(m[7]), tg=float(m[8])))
+    if not got:
+        rows.append((name, assigns, None)); continue
+    warm, meas = got[0], got[1:1 + n_req]
+    if not meas:
+        meas = got  # --dry без прогрева и т.п.
+    pps = [r["pp"] for r in meas]
+    tgs = [r["tg"] for r in meas if r["gen"] > 0]
+    reused = sum(r["reused"] for r in meas)
+    med = lambda xs: statistics.median(xs) if xs else float("nan")
+    rows.append((name, assigns, dict(
+        tokens=int(statistics.median([r["prompt"] for r in meas])),
+        read=int(statistics.median([r["read"] for r in meas])),
+        pp=med(pps), lo=min(pps), hi=max(pps), tg=med(tgs),
+        reused=reused, n=len(meas), warm_pp=warm["pp"], warm_tokens=warm["prompt"])))
+
+hdr = ("| вариант | что изменено | промпт токенов | prefill ток/с (медиана) | разброс | decode ток/с | reused | замеров |",
+       "|---|---|---:|---:|---:|---:|---:|---:|")
+table = [hdr[0], hdr[1]]
+for name, assigns, s in rows:
+    if s is None:
+        table.append(f"| {name} | {assigns or '—'} | — | НЕТ ДАННЫХ | — | — | — | — |")
+        continue
+    warn = " ⚠️" if s["reused"] else ""
+    table.append(
+        f"| {name} | {assigns or 'как есть'} | {s['tokens']} | {s['pp']:.1f} "
+        f"| {s['lo']:.1f}–{s['hi']:.1f} | {s['tg']:.1f} | {s['reused']}{warn} | {s['n']} |")
+
+base = next((s for n, _, s in rows if n == "baseline" and s), None)
+deltas = []
+for name, _, s in rows:
+    if s and base and name != "baseline" and base["pp"] > 0:
+        deltas.append(f"  {name}: {s['pp'] - base['pp']:+.1f} ток/с ({100.0 * (s['pp'] / base['pp'] - 1):+.1f}%)")
+
+text = "\n".join([
+    "", "## Итоговая таблица (prefill = чтение промпта)", "",
+    *table, "",
+    f"Прогрев (первый запрос, не в таблице): " +
+    ", ".join(f"{n}={s['warm_pp']:.1f} ток/с" for n, _, s in rows if s), "",
+    "Дельты к baseline:", *(deltas or ["  —"]), "",
+    "⚠️ reused ≠ 0 = prompt-cache попал в замер — результат недостоверен, перезапустите вариант.", "",
+])
+with open(out, "a", encoding="utf-8") as f:
+    f.write(text)
+print(text)
+PY
+
+log "результаты: $OUT"
+log "скиньте этот файл (или скопированную таблицу) в чат."

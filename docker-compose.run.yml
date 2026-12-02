@@ -85,6 +85,15 @@ services:
       # Split-attend (opt-in, выключен): flash-decoding всей attention до q8_0-кэша при >= 4096
       # ключей — включайте под свой A/B (./manage.sh perf-check до/после):
       STRATA_HIP_SPLIT_ATTEND: "${STRATA_HIP_SPLIT_ATTEND:-0}"
+      # A/B префила (INSTALL.md §9.1, скрипт ./ab-prefill.sh):
+      # уровень FP32-путей продуктов attention в префиле (0 — как есть;
+      # 2 — свои ядра читают q8-кэш без FP32-копии и workspace):
+      STRATA_HIP_PREFILL_FP32: "${STRATA_HIP_PREFILL_FP32:-0}"
+      # streaming CPU stores при staging экспертов RAM→VRAM (1 = вкл; движок в лог
+      # напишет `streaming CPU stores for expert staging` либо `unsupported CPU build`):
+      STRATA_POLY_STREAM_STAGE: "${STRATA_POLY_STREAM_STAGE:-0}"
+      # все продукты промпта через BLAS вместо собственных MMQ-тайлов карты (1 = вкл):
+      STRATA_POLY_PROMPT_BLAS: "${STRATA_POLY_PROMPT_BLAS:-0}"
       # Упаковка staged-экспертов prefill в размерные классы запусков MMQ (медианный
       # staged-эксперт ~15 строк; без классов тайл 64 колонок заполнен на ~43%):
       STRATA_POLY_STAGED_TILES: "${STRATA_POLY_STAGED_TILES:-8,16,32}"

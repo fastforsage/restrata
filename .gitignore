@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 # извлечённый из образа родной веб (regenerate: ./manage.sh web-patch)
 web-native/
+
+# результаты A/B-замеров префила (./ab-prefill.sh) — локальные, в репозиторий не идут
+ab-prefill-results-*.txt
+.env.ab-prefill.bak
