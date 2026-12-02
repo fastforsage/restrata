@@ -329,6 +329,28 @@ services:
         except OSError as exc:
             print(f"[restrata] metrics-writer не запущен ({exc}) — панель без живых данных", flush=True)
 
+        # Качалка моделей (restrata, web-patch): прокси /api/downloads в server.py
+        # + дочерний процесс downloader на 127.0.0.1:8091. Внешних портов нет —
+        # UI ходит на основной :8085. Монтирования — в docker-compose.web.yml.
+        pdr = pathlib.Path("/workspace/patch-server-downloads.py")
+        if pdr.is_file():
+            try:
+                r = subprocess.run([PY, str(pdr), str(TERM / "serve" / "server.py")],
+                                   capture_output=True, text=True, timeout=60)
+                out = (r.stdout or r.stderr or "").strip().splitlines()
+                print(f"[restrata] {out[-1] if out else 'patch-server-downloads: нет вывода'}", flush=True)
+            except Exception as exc:
+                print(f"[restrata] patch-server-downloads: {exc}", flush=True)
+        dl_py = pathlib.Path("/workspace/downloader.py")
+        if dl_py.is_file():
+            try:
+                subprocess.Popen([PY, str(dl_py)], env={**os.environ,
+                    "MODELS_DIR": "/models", "DOWNLOADER_HOST": "127.0.0.1",
+                    "DOWNLOADER_PORT": "8091", "STRATA_API_TOKEN": api_tok})
+                print("[restrata] downloader запущен (127.0.0.1:8091, API: :8085/api/downloads)", flush=True)
+            except OSError as exc:
+                print(f"[restrata] downloader не запущен ({exc})", flush=True)
+
         os.execv(PY, srv_cmd)
 
 # Сеть по умолчанию — llm-net (контейнеры клиентов на том же хосте подключаются к ней

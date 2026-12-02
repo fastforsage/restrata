@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+# извлечённый из образа родной веб (regenerate: ./manage.sh web-patch)
+web-native/
