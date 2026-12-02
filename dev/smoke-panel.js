@@ -109,11 +109,13 @@ const MODELS_PAYLOAD = {
   ],
 };
 const posts = [];
+let unloadBusy = true;
 global.fetch = async (url, opts) => {
   const u = String(url);
   if (u.indexOf("api/models/load") >= 0 || u.indexOf("api/models/unload") >= 0) {
     posts.push({ url: u, body: opts && JSON.parse(opts.body) });
-    if (!opts || !opts.body) return { ok: false, json: async () => ({ error: "send {\"model\": \"<name>\"}" }) };
+    if (u.indexOf("api/models/unload") >= 0 && unloadBusy) { unloadBusy = false; return { ok: false, status: 409, json: async () => ({ status: "busy" }) }; }
+    if (!opts || !opts.body) return { ok: false, status: 400, json: async () => ({ error: { message: "send {\"model\": \"<name>\"}; GET /api/models lists the names" } }) };
     if (u.indexOf("api/models/load") >= 0) { MODELS_PAYLOAD.models[1].status = "loaded"; MODELS_PAYLOAD.current = "qwen-8b"; }
     else { MODELS_PAYLOAD.models[0].status = "unloaded"; MODELS_PAYLOAD.current = ""; }
     return { ok: true, json: async () => ({ ok: true }) };
@@ -194,6 +196,14 @@ Promise.resolve().then(async () => {
     const ok1 = !!p1 && p1.body && p1.body.model === "qwen-8b";
     console.log(ok1 ? "✓" : "✗", "click Load → POST /api/models/load {model:qwen-8b}", p1 ? JSON.stringify(p1.body) : "");
     if (!ok1) bad++;
+    // error-path: POST unload → 409 busy → RU-нот в rp-models-note
+    await new Promise(r => realSetTimeout(r, 30)); // дождаться завершения первой цепочки
+    rootEl.onclick({ target: { getAttribute: (a) => (a === "data-unload" ? "ornith-35b" : null), parentNode: null } });
+    await new Promise(r => realSetTimeout(r, 30));
+    const note = byId["rp-models-note"] && byId["rp-models-note"].textContent || "";
+    const okBusy = note.indexOf("движок занят") >= 0;
+    console.log(okBusy ? "✓" : "✗", "409 busy → RU-нот:", JSON.stringify(note));
+    if (!okBusy) bad++;
   } else { console.log("✗ нет обработчика onclick у rp-models"); bad++; }
   console.log(bad === 0 ? "SMOKE OK" : "SMOKE FAIL (" + bad + ")");
   process.exit(bad === 0 ? 0 : 1);

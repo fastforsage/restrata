@@ -81,6 +81,7 @@
     "Available": "Доступна", "Unavailable": "Недоступна", "Loaded": "В памяти",
     "ctx {0}": "ctx {0}", "multimodal": "мультимодальная", "no models found": "модели не найдены",
     "model {0}: {1} failed — {2}": "модель {0}: {1} не удалось — {2}",
+    "engine busy — wait for the current request to finish": "движок занят — дождитесь завершения текущего запроса",
     // алерты
     "Engine is swapping ({0} GiB) — decode will stall: free RAM or lower STRATA_CONV_CACHE_MIB.":
       "Движок свопится ({0} GiB) — decode просядет: освободите RAM или уменьшите STRATA_CONV_CACHE_MIB.",
@@ -678,11 +679,15 @@
     MODELS_BUSY = id;
     renderModels();
     fetch("api/models/" + kind, { method: "POST", headers: apiHdrs(true), body: JSON.stringify({ model: id }) })
-      .then(function (r) { return r.json().then(function (x) { return { ok: r.ok, body: x }; }); })
+      .then(function (r) { return r.json().then(function (x) { return { ok: r.ok, status: r.status, body: x }; }); })
       .then(function (res) {
         MODELS_BUSY = null;
         if (!res.ok) {
-          var msg = (res.body && (res.body.error || res.body.detail || res.body.message)) || "HTTP error";
+          var e0 = res.body && res.body.error;
+          var msg = (e0 && (typeof e0 === "string" ? e0 : e0.message))
+            || (res.body && res.body.status === "busy" ? t("engine busy — wait for the current request to finish") : "")
+            || (res.body && (res.body.detail || res.body.message))
+            || ("HTTP " + res.status);
           MODELS_NOTE = t("model {0}: {1} failed — {2}", id, kind, msg);
         } else MODELS_NOTE = "";
         pollModels(true);
