@@ -294,10 +294,16 @@
     return pts[pts.length - 1][1];
   }
 
+  var builtLang = null;   // язык, на котором собран статический DOM
   function build() {
-    var style = document.createElement("style");
-    style.textContent = CSS;
-    document.head.appendChild(style);
+    var old = el("restrata-panel");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (!document.getElementById("rp-style")) {
+      var style = document.createElement("style");
+      style.id = "rp-style";
+      style.textContent = CSS;
+      document.head.appendChild(style);
+    }
 
     var view = el("view-monitor") || el("view-about") || document.querySelector("main") || document.body;
     var root = document.createElement("div");
@@ -349,7 +355,21 @@
       + "</div>"
       + '<div class="rp-sub" style="margin-top:12px">' + t("restrata sensors: web/panel-data.js (metrics-writer in the container, every 2 s) · native metrics: GET /metrics · fan curve: ./manage.sh fan-gpu (INSTALL §13.2).") + '</div>';
     view.appendChild(root);
+    builtLang = langOf();
     return root;
+  }
+  function bindCompact() {
+    var cb = el("rp-compact");
+    if (cb) cb.onclick = function () {
+      COMPACT = !COMPACT;
+      try { localStorage.setItem("strata.compact", COMPACT ? "1" : "0"); } catch (e) {}
+      applyCompact();
+      if (D) renderPanel(D);
+    };
+  }
+  function rebuildIfLang() {
+    if (builtLang === langOf()) return;
+    build(); applyCompact(); bindCompact();
   }
 
   function set(id, html, cls) {
@@ -376,7 +396,7 @@
       ? t("Reading prompt… {0} / {1} tok.", fmt(live.prompt_read), fmt(live.prompt_total))
       : state === "generating" && live.generated !== undefined
         ? t("Generating… {0} / {1} tok. · {2} s", fmt(live.generated), fmt(live.max_tokens), fmt(live.elapsed_s, 1))
-        : state === "idle" ? t("Waiting for a request") : (live.phase || STATE_RU[state] || state);
+        : state === "idle" ? t("Waiting for a request") : (live.phase || stateName(state) || state);
     set("rp-state-lbl", lbl);
     var bar = el("rp-state-bar");
     if (bar) bar.style.width = (live.generated && live.max_tokens ? pct(live.generated, live.max_tokens)
@@ -573,6 +593,7 @@
   }
 
   function render() {
+    rebuildIfLang();
     try { renderMetrics(M); } catch (e) { console.error("restrata: renderMetrics:", e); mstate(t("metrics render error: {0}", (e && e.message) || e)); }
     try { renderPanel(D); } catch (e2) { console.error("restrata: renderPanel:", e2); }
   }
@@ -756,13 +777,9 @@
     if (el("restrata-panel")) return;
     build();
     applyCompact();
-    var cb = el("rp-compact");
-    if (cb) cb.onclick = function () {
-      COMPACT = !COMPACT;
-      try { localStorage.setItem("strata.compact", COMPACT ? "1" : "0"); } catch (e) {}
-      applyCompact();
-      if (D) renderPanel(D);
-    };
+    bindCompact();
+    var lsel = document.getElementById("lang");
+    if (lsel && lsel.addEventListener) lsel.addEventListener("change", rebuildIfLang);
     tabRouter();
     pollMetrics(); pollPanel(); pollModels(true);
     setInterval(pollMetrics, POLL_MS);

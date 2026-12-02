@@ -19,7 +19,12 @@ const documentStub = {
   readyState: "complete",
   body: fakeEl("body"), head: fakeEl("head"),
   getElementById(id) { return byId[id] || null; },
-  createElement(tag) { return fakeEl(tag); },
+  createElement(tag) {
+    const el = fakeEl(tag);
+    if (tag === "script") el.remove = () => {};
+    Object.defineProperty(el, "id", { set(v) { el._id = v; byId[v] = el; }, get() { return el._id || ""; }, configurable: true });
+    return el;
+  },
   querySelector(sel) {
     if (sel === "main") return fakeEl("main");
     if (sel === ".st-tabs") return fakeEl("tabs");
@@ -46,11 +51,6 @@ const realSetTimeout = setTimeout;
 global.setTimeout = (fn, ms) => realSetTimeout(fn, ms || 0);
 global.clearTimeout = () => {};
 global.scriptRef = null;
-documentStub.createElement = (tag) => {
-  const el = fakeEl(tag);
-  if (tag === "script") el.remove = () => {};
-  return el;
-};
 
 let renders = 0;
 const errors = [];
@@ -205,6 +205,18 @@ Promise.resolve().then(async () => {
     console.log(okBusy ? "✓" : "✗", "409 busy → RU-нот:", JSON.stringify(note));
     if (!okBusy) bad++;
   } else { console.log("✗ нет обработчика onclick у rp-models"); bad++; }
+  // --- переключение языка ru→en: статический DOM должен пересобраться ---
+  global.window.StrataI18n.lang = "en";
+  for (const fn of timers) { try { await fn(); } catch (e) {} }
+  await new Promise(r => realSetTimeout(r, 50));
+  const curEl = global.document.getElementById("restrata-panel");
+  console.log("DBG curEl:", curEl ? ("len=" + (curEl.innerHTML || "").length) : "null", "| lang:", global.window.StrataI18n.lang);
+  const panelEN = collectHTML(curEl, 0);
+  for (const [name, ok] of [
+    ["EN rebuild: Model state", panelEN.includes("Model state")],
+    ["EN rebuild: без «Состояние модели»", !panelEN.includes("Состояние модели")],
+    ["EN rebuild: Models card", panelEN.includes("Models")],
+  ]) { console.log((ok ? "✓" : "✗"), name); if (!ok) bad++; }
   console.log(bad === 0 ? "SMOKE OK" : "SMOKE FAIL (" + bad + ")");
   process.exit(bad === 0 ? 0 : 1);
 }).catch(e => { console.error("ASYNC FAIL:", e); process.exit(1); });

@@ -151,74 +151,10 @@
   function stat(label, id) {
     return h("div", [], [h("div", [["class", "k"], ["text", label]]), h("div", [["class", "v"], ["id", id], ["text", "—"]])]);
   }
-  root.appendChild(h("div", [["class", "am"]], [
-    h("div", [["class", "am-top"], ["id", "am-off-card"], ["hidden", "hidden"]], [
-      h("div", [["style", "flex:1;min-width:240px"]], [
-        h("div", [["class", "k"], ["text", t("API monitor is off")]]),
-        h("div", [["class", "am-note"], ["html", t("It keeps the prompts and answers of the last 100 requests in memory, so it is off by default. Enable: <code>\"api_monitor\": true</code> in the model config (<code>strata-&lt;model&gt;.json</code>) or the <code>--api-monitor</code> flag, then <code>./manage.sh restart</code>.")]]),
-      ])
-    ]),
-    h("div", [["class", "am-top"], ["id", "am-live"]], [
-      stat(t("Model"), "am-model"), stat(t("Requests"), "am-count"), stat(t("Activity"), "am-active"),
-      stat(t("Last duration"), "am-wall"), stat(t("Avg decode, tok/s"), "am-speed"),
-      h("span", [["class", "am-spacer"]]),
-      h("button", [["class", "am-btn"], ["id", "am-load"], ["text", t("Load")]]),
-      h("button", [["class", "am-btn"], ["id", "am-unload"], ["text", t("Unload")]]),
-      h("button", [["class", "am-btn"], ["id", "am-key"], ["text", t("Key")]])
-    ]),
-    h("form", [["class", "am-card am-auth"], ["id", "am-auth"], ["hidden", "hidden"]], [
-      h("span", [["class", "k"], ["text", t("API key (stored in this browser): ")]]),
-      h("input", [["class", "am-input"], ["id", "am-api-key"], ["type", "password"], ["autocomplete", "off"], ["placeholder", t("not needed")]]),
-      h("button", [["class", "am-btn primary"], ["type", "submit"], ["text", t("Save")]])
-    ]),
-    h("div", [["class", "am-err"], ["id", "am-error"], ["hidden", "hidden"]]),
-    h("div", [["class", "am-filters"]], [
-      h("input", [["class", "am-input am-search"], ["id", "am-search"], ["placeholder", t("Search: id, path, model…")], ["oninput", ""]]),
-      h("select", [["class", "am-input"], ["id", "am-filter"], ["onchange", ""]], [
-        h("option", [["value", "all"], ["text", t("All")]]),
-        h("option", [["value", "active"], ["text", t("Active")]]),
-        h("option", [["value", "completed"], ["text", t("Completed")]]),
-        h("option", [["value", "error"], ["text", t("Errors")]]),
-        h("option", [["value", "cancelled"], ["text", t("Cancelled requests")]]),
-        h("option", [["value", "disconnected"], ["text", t("Disconnects")]])
-      ])
-    ]),
-    h("div", [["class", "am-split"]], [
-      h("div", [["class", "am-list"], ["id", "am-requests"]]),
-      h("div", [["class", "am-detail"]], [
-        h("div", [["class", "am-empty"], ["id", "am-no-selection"], ["text", t("Select a request on the left — prompt, answer and timings will appear here.")]]),
-        h("div", [["class", "am-card"], ["id", "am-selection"], ["hidden", "hidden"]], [
-          h("div", [["style", "display:flex;align-items:center;gap:10px;flex-wrap:wrap"]], [
-            h("span", [["id", "am-detail-title"], ["style", "font-weight:700"]]),
-            h("span", [["class", "tag"], ["id", "am-detail-status"]]),
-            h("span", [["class", "am-spacer"]]),
-            h("span", [["class", "am-note"], ["id", "am-detail-time"]])
-          ]),
-          h("div", [["class", "am-facts"]], [
-            stat(t("Duration"), "am-detail-wall"), stat(t("Weight load"), "am-detail-load"),
-            stat(t("Queue"), "am-detail-queue"), stat(t("First token"), "am-detail-first"),
-            stat(t("Prompt, tokens"), "am-detail-prompt"), stat(t("Answer, tokens"), "am-detail-tokens"),
-            stat(t("Decode, tok/s"), "am-detail-speed"), stat(t("Format"), "am-detail-format")
-          ]),
-          h("div", [["class", "am-err"], ["id", "am-detail-error"], ["hidden", "hidden"], ["style", "margin-bottom:0"]]),
-          h("div", [["class", "am-panes"], ["id", "am-panes"]], ["input", "output", "reasoning", "response"].map(function (p, i) {
-            return h("button", [["data-pane", p], ["text", t({ input: "Prompt", output: "Answer", reasoning: "Reasoning", response: "API response" }[p])],
-              ["aria-selected", i === 0 ? "true" : "false"]]);
-          })),
-          h("pre", [["id", "am-content"], ["text", ""]]),
-          h("div", [["style", "display:flex;align-items:center;gap:10px"]], [
-            h("div", [["class", "am-note am-spacer"], ["id", "am-content-note"]]),
-            h("button", [["class", "am-btn"], ["id", "am-copy"], ["text", t("Copy")]])
-          ])
-        ])
-      ])
-    ]),
-    h("div", [["class", "am-note"], ["id", "am-updated"], ["style", "margin-top:10px"], ["text", "—"]])
-  ]));
-
+    var records = [], selected = null, detail = null, pane = "input", state = null,
+        stamp = "", operating = false, actionError = "", off = null;
+  var builtLang = null;   // язык, на котором собран статический DOM
   /* ---------- состояние и рендер ---------- */
-  var records = [], selected = null, detail = null, pane = "input", state = null,
-      stamp = "", operating = false, actionError = "", off = null;
 
   function list() {
     var q = el("am-search").value.toLowerCase(), f = el("am-filter").value || "all";
@@ -277,6 +213,7 @@
     content();
   }
   async function refresh() {
+    rebuildIfLang();
     try {
       var results = await Promise.all([api("/v1/status"), api("/api/requests")]);
       var status = results[0], history = results[1];
@@ -319,28 +256,102 @@
     el("am-no-selection").hidden = true;
     text("am-updated", t("Off (api_monitor: false)"));
   }
-  el("am-load").onclick = function () { control(true); };
-  el("am-unload").onclick = function () { control(false); };
-  el("am-key").onclick = function () { el("am-auth").hidden = !el("am-auth").hidden; if (!el("am-auth").hidden) el("am-api-key").focus(); };
-  el("am-auth").onsubmit = async function (ev) {
-    ev.preventDefault();
-    apiKey = el("am-api-key").value.trim();
-    if (!apiKey) apiKey = "1234";
-    try { sessionStorage.setItem("strata.monitor.key", apiKey); } catch (e) {}
-    el("am-auth").hidden = true; await refresh();
-  };
-  el("am-search").oninput = list; el("am-filter").onchange = list;
-  Array.prototype.forEach.call(el("am-panes").children, function (b) {
-    b.onclick = function () {
-      pane = b.dataset.pane;
-      Array.prototype.forEach.call(el("am-panes").children, function (x) { x.setAttribute("aria-selected", String(x === b)); });
-      content();
+  /* обработчики — на свежие узлы после каждой пересборки */
+
+  function buildDom() {
+    root.innerHTML = "";
+    root.appendChild(h("div", [["class", "am"]], [
+      h("div", [["class", "am-top"], ["id", "am-off-card"], ["hidden", "hidden"]], [
+        h("div", [["style", "flex:1;min-width:240px"]], [
+          h("div", [["class", "k"], ["text", t("API monitor is off")]]),
+          h("div", [["class", "am-note"], ["html", t("It keeps the prompts and answers of the last 100 requests in memory, so it is off by default. Enable: <code>\"api_monitor\": true</code> in the model config (<code>strata-&lt;model&gt;.json</code>) or the <code>--api-monitor</code> flag, then <code>./manage.sh restart</code>.")]]),
+        ])
+      ]),
+      h("div", [["class", "am-top"], ["id", "am-live"]], [
+        stat(t("Model"), "am-model"), stat(t("Requests"), "am-count"), stat(t("Activity"), "am-active"),
+        stat(t("Last duration"), "am-wall"), stat(t("Avg decode, tok/s"), "am-speed"),
+        h("span", [["class", "am-spacer"]]),
+        h("button", [["class", "am-btn"], ["id", "am-load"], ["text", t("Load")]]),
+        h("button", [["class", "am-btn"], ["id", "am-unload"], ["text", t("Unload")]]),
+        h("button", [["class", "am-btn"], ["id", "am-key"], ["text", t("Key")]])
+      ]),
+      h("form", [["class", "am-card am-auth"], ["id", "am-auth"], ["hidden", "hidden"]], [
+        h("span", [["class", "k"], ["text", t("API key (stored in this browser): ")]]),
+        h("input", [["class", "am-input"], ["id", "am-api-key"], ["type", "password"], ["autocomplete", "off"], ["placeholder", t("not needed")]]),
+        h("button", [["class", "am-btn primary"], ["type", "submit"], ["text", t("Save")]])
+      ]),
+      h("div", [["class", "am-err"], ["id", "am-error"], ["hidden", "hidden"]]),
+      h("div", [["class", "am-filters"]], [
+        h("input", [["class", "am-input am-search"], ["id", "am-search"], ["placeholder", t("Search: id, path, model…")], ["oninput", ""]]),
+        h("select", [["class", "am-input"], ["id", "am-filter"], ["onchange", ""]], [
+          h("option", [["value", "all"], ["text", t("All")]]),
+          h("option", [["value", "active"], ["text", t("Active")]]),
+          h("option", [["value", "completed"], ["text", t("Completed")]]),
+          h("option", [["value", "error"], ["text", t("Errors")]]),
+          h("option", [["value", "cancelled"], ["text", t("Cancelled requests")]]),
+          h("option", [["value", "disconnected"], ["text", t("Disconnects")]])
+        ])
+      ]),
+      h("div", [["class", "am-split"]], [
+        h("div", [["class", "am-list"], ["id", "am-requests"]]),
+        h("div", [["class", "am-detail"]], [
+          h("div", [["class", "am-empty"], ["id", "am-no-selection"], ["text", t("Select a request on the left — prompt, answer and timings will appear here.")]]),
+          h("div", [["class", "am-card"], ["id", "am-selection"], ["hidden", "hidden"]], [
+            h("div", [["style", "display:flex;align-items:center;gap:10px;flex-wrap:wrap"]], [
+              h("span", [["id", "am-detail-title"], ["style", "font-weight:700"]]),
+              h("span", [["class", "tag"], ["id", "am-detail-status"]]),
+              h("span", [["class", "am-spacer"]]),
+              h("span", [["class", "am-note"], ["id", "am-detail-time"]])
+            ]),
+            h("div", [["class", "am-facts"]], [
+              stat(t("Duration"), "am-detail-wall"), stat(t("Weight load"), "am-detail-load"),
+              stat(t("Queue"), "am-detail-queue"), stat(t("First token"), "am-detail-first"),
+              stat(t("Prompt, tokens"), "am-detail-prompt"), stat(t("Answer, tokens"), "am-detail-tokens"),
+              stat(t("Decode, tok/s"), "am-detail-speed"), stat(t("Format"), "am-detail-format")
+            ]),
+            h("div", [["class", "am-err"], ["id", "am-detail-error"], ["hidden", "hidden"], ["style", "margin-bottom:0"]]),
+            h("div", [["class", "am-panes"], ["id", "am-panes"]], ["input", "output", "reasoning", "response"].map(function (p, i) {
+              return h("button", [["data-pane", p], ["text", t({ input: "Prompt", output: "Answer", reasoning: "Reasoning", response: "API response" }[p])],
+                ["aria-selected", i === 0 ? "true" : "false"]]);
+            })),
+            h("pre", [["id", "am-content"], ["text", ""]]),
+            h("div", [["style", "display:flex;align-items:center;gap:10px"]], [
+              h("div", [["class", "am-note am-spacer"], ["id", "am-content-note"]]),
+              h("button", [["class", "am-btn"], ["id", "am-copy"], ["text", t("Copy")]])
+            ])
+          ])
+        ])
+      ]),
+      h("div", [["class", "am-note"], ["id", "am-updated"], ["style", "margin-top:10px"], ["text", "—"]])
+    ]));
+
+    el("am-load").onclick = function () { control(true); };
+    el("am-unload").onclick = function () { control(false); };
+    el("am-key").onclick = function () { el("am-auth").hidden = !el("am-auth").hidden; if (!el("am-auth").hidden) el("am-api-key").focus(); };
+    el("am-auth").onsubmit = async function (ev) {
+      ev.preventDefault();
+      apiKey = el("am-api-key").value.trim();
+      if (!apiKey) apiKey = "1234";
+      try { sessionStorage.setItem("strata.monitor.key", apiKey); } catch (e) {}
+      el("am-auth").hidden = true; await refresh();
     };
-  });
-  el("am-copy").onclick = async function () {
-    try { await navigator.clipboard.writeText(el("am-content").textContent); text("am-copy", t("Copied")); setTimeout(function () { text("am-copy", t("Copy")); }, 1500); }
-    catch (e) { text("am-copy", t("Click the text and copy it manually")); }
-  };
+    el("am-search").oninput = list; el("am-filter").onchange = list;
+    Array.prototype.forEach.call(el("am-panes").children, function (b) {
+      b.onclick = function () {
+        pane = b.dataset.pane;
+        Array.prototype.forEach.call(el("am-panes").children, function (x) { x.setAttribute("aria-selected", String(x === b)); });
+        content();
+      };
+    });
+    el("am-copy").onclick = async function () {
+      try { await navigator.clipboard.writeText(el("am-content").textContent); text("am-copy", t("Copied")); setTimeout(function () { text("am-copy", t("Copy")); }, 1500); }
+      catch (e) { text("am-copy", t("Click the text and copy it manually")); }
+    };
+    builtLang = langOf();
+  }
+  function rebuildIfLang() { if (builtLang !== langOf()) buildDom(); }
+  buildDom();
+
 
   /* ---------- цикл ---------- */
   async function boot() {

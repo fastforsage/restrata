@@ -35,11 +35,36 @@ INDEX = """<!doctype html>
   <section class="view view--about">
     <div class="about">
       <div class="st-card">
-        <span class="card-title">Settings</span>
-        <p class="muted small">Configure the server</p>
+        <span class="card-title">Model and engine</span>
+        <dl class="facts" id="facts-engine"></dl>
       </div>
-      <div class="st-card cfg-card" id="cfg-card">
-        <p class="muted small" data-i18n="cfg.hint">Edit the model config</p>
+      <div class="st-card">
+        <span class="card-title">This PC</span>
+        <dl class="facts" id="facts-hw"></dl>
+      </div>
+      <div class="st-card">
+        <span class="card-title">Connect your tools</span>
+        <p class="muted">Any OpenAI- or Anthropic-compatible client works with these addresses.</p>
+        <dl class="facts" id="facts-api"></dl>
+      </div>
+      <div class="st-card">
+        <span class="card-title">Settings</span>
+        <div class="st-field">
+          <label class="st-label" for="api-key">API key <output>only if the server was started with one</output></label>
+          <input class="st-input" id="api-key" type="password" autocomplete="off" placeholder="Not needed">
+        </div>
+        <div class="st-field">
+          <label class="st-label" for="lang"><span data-i18n="settings.language">Language</span></label>
+          <select class="st-input" id="lang"></select>
+        </div>
+        <div class="toggle-row"><span>Dark theme</span>
+          <button class="st-toggle" id="dark-toggle" role="switch" aria-checked="false" aria-label="Dark theme"></button></div>
+        <p class="muted small">Settings and the key are kept in this browser only.</p>
+      </div>
+      <div class="st-card cfg-card" id="cfg-card" hidden>
+        <div class="req-head"><span class="card-title">Model settings</span><span class="muted small" id="cfg-file"></span></div>
+        <p class="muted small">Kept in the model's run config for every client. An empty field is the default.</p>
+        <div class="cfg-actions"><button class="st-btn st-btn--primary" id="cfg-save" type="button">Save</button></div>
       </div>
     </div>
   </section>
@@ -60,6 +85,13 @@ def build_web(root: pathlib.Path) -> None:
         if code != "en":
             data["header.title"] = {"de": "PolyStrata", "ru": "PolyStrata"}.get(code, "PolyStrata")
         (loc / f"{code}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (web / "app.js").write_text(
+        'function renderAbout(eng, hw, st) {\n'
+        '  facts($("facts-engine"), [\n'
+        '    ["Model", eng.model],\n'
+        '    ["GPU", st.gpu_name ? st.gpu_name : "not readable"],\n'
+        '  ]);\n'
+        '}\n', encoding="utf-8")
 
 
 def main() -> int:
@@ -154,6 +186,39 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
         print("✗ overlay /config:", out or r.stderr[:300]); bad += 1
     else:
         print("✓ restrata-i18n.js: /config help → RU (неизвестные ключи не тронуты)")
+
+    # 7) каталоги остались ПЛОСКИМИ + статические ключи на всех языках
+    for code in ("ru", "de", "ja"):
+        data = json.loads((web / "locales" / f"{code}.json").read_text(encoding="utf-8"))
+        if any(isinstance(v, dict) for v in data.values()):
+            print(f"✗ {code}.json: вложенные ключи (должен быть плоский)"); bad += 1
+        for k in ("settings.card", "settings.dark", "facts.gpu", "cfg.save", "tab.settings"):
+            if k not in data:
+                print(f"✗ {code}.json: нет ключа {k}"); bad += 1
+    if bad == 0:
+        print("✓ локали: плоский формат + статические ключи на всех языках")
+    ru = json.loads((web / "locales" / "ru.json").read_text(encoding="utf-8"))
+    if ru.get("settings.card") != "Настройки" or ru.get("facts.experts") != "Эксперты в VRAM":
+        print("✗ ru.json: RU-значения статических надписей неверны"); bad += 1
+
+    # 8) index.html: разметка data-i18n добавлена
+    html = (web / "index.html").read_text(encoding="utf-8")
+    marks = ('data-i18n="settings.card"', 'data-i18n="settings.apikey"', 'data-i18n="settings.dark"',
+             'data-i18n="cfg.title"', 'data-i18n="cfg.save"', 'data-i18n="about.model"',
+             'data-i18n="about.tools.hint"', 'data-i18n-placeholder="settings.apikey.placeholder"',
+             'data-i18n-label="settings.dark"', 'data-i18n="settings.note"')
+    for probe in marks:
+        if probe not in html:
+            print("✗ index.html: нет", probe); bad += 1
+    if all(pr in html for pr in marks):
+        print("✓ index.html: статические надписи размечены data-i18n")
+
+    # 9) app.js: метки фактов → tr()
+    appjs = (web / "app.js").read_text(encoding="utf-8")
+    if 'tr("facts.model", "Model")' not in appjs or 'tr("facts.gpu", "GPU")' not in appjs:
+        print("✗ app.js: факты не обтянуты tr()"); bad += 1
+    else:
+        print("✓ app.js: метки фактов About → tr()")
 
     print("TEST OK" if bad == 0 else f"TEST FAIL ({bad})")
     shutil.rmtree(root, ignore_errors=True)
