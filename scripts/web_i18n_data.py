@@ -970,6 +970,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "Qwen3.6 trained to write blocks; no MTP draft",
   "dl.preset.groot": "19B from Qwen3.6, embedded MTP, thinking mode",
   "dl.preset.minicpmv": "Qwen3.6 architecture, OpenBMB weights, reads pictures; no MTP",
+  "dl.preset.gemma4": "Google's Gemma4; draft is a separate file (0.46 GB) — not here",
+  "dl.preset.lfm25": "Liquid AI's MoE; license: commercial use under $10M/yr only",
+  "dl.preset.flint": "Recursive's coder-agent model; no draft (repeats)",
+  "dl.preset.kolibri": "Aleph Alpha: German + English; the heaviest preset",
  },
  "ru": {
   "tab.models": "Модели",
@@ -1064,6 +1068,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "Qwen3.6, дообучена писать блоками; без MTP-драфта",
   "dl.preset.groot": "19B на базе Qwen3.6, MTP в файле, thinking mode",
   "dl.preset.minicpmv": "архитектура Qwen3.6, веса OpenBMB, читает картинки; без MTP",
+  "dl.preset.gemma4": "Gemma4 от Google; черновик отдельным файлом (0.46 ГБ) — у нас без него",
+  "dl.preset.lfm25": "MoE от Liquid AI; лицензия: коммерческим — только до $10M выручки в год",
+  "dl.preset.flint": "модель Recursive для кодер-агентов; без черновика (повторы)",
+  "dl.preset.kolibri": "Aleph Alpha: немецкий + английский; самый тяжёлый пресет",
  },
  "de": {
   "tab.models": "Modelle",
@@ -1158,6 +1166,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "Qwen3.6, auf Blockausgabe trainiert; kein MTP-Entwurf",
   "dl.preset.groot": "19B aus Qwen3.6, integriertes MTP, Thinking-Modus",
   "dl.preset.minicpmv": "Qwen3.6-Architektur, OpenBMB-Gewichte, liest Bilder; kein MTP",
+  "dl.preset.gemma4": "Googles Gemma4; Entwurf ist eine eigene Datei (0,46 GB) — hier nicht",
+  "dl.preset.lfm25": "LFM2.5 von Liquid AI; Lizenz: kommerziell nur unter10 Mio.$/Jahr",
+  "dl.preset.flint": "Recurses Modell für Code-Agenten; kein Entwurf (Wiederholungen)",
+  "dl.preset.kolibri": "Aleph Alpha: Deutsch + Englisch; das schwerste Preset",
  },
  "fr": {
   "tab.models": "Modèles",
@@ -1252,6 +1264,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "Qwen3.6 entraînée à écrire par blocs; sans brouillon MTP",
   "dl.preset.groot": "19B issu de Qwen3.6, MTP intégré, mode réflexion",
   "dl.preset.minicpmv": "architecture Qwen3.6, poids OpenBMB, lit les images; sans MTP",
+  "dl.preset.gemma4": "Gemma4 de Google; le brouillon est un fichier séparé (0,46 Go) — pas ici",
+  "dl.preset.lfm25": "LFM2.5 de Liquid AI; licence: usage commercial <10 M$/an seulement",
+  "dl.preset.flint": "modèle de Recursive pour agents codeurs; sans brouillon (répétitions)",
+  "dl.preset.kolibri": "Aleph Alpha: allemand + anglais; le preset le plus lourd",
  },
  "es": {
   "tab.models": "Modelos",
@@ -1346,6 +1362,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "Qwen3.6 entrenada para escribir bloques; sin borrador MTP",
   "dl.preset.groot": "19B de Qwen3.6, MTP integrado, modo de pensamiento",
   "dl.preset.minicpmv": "arquitectura Qwen3.6, pesos OpenBMB, lee imágenes; sin MTP",
+  "dl.preset.gemma4": "Gemma4 de Google; el borrador es un archivo aparte (0,46 GB) — no aquí",
+  "dl.preset.lfm25": "LFM2.5 de Liquid AI; licencia: solo comercial <10 M$/año",
+  "dl.preset.flint": "modelo de Recursive para agentes de código; sin borrador (repeticiones)",
+  "dl.preset.kolibri": "Aleph Alpha: alemán + inglés; el preset más pesado",
  },
  "pt": {
   "tab.models": "Modelos",
@@ -1440,6 +1460,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "Qwen3.6 treinada para escrever blocos; sem rascunho MTP",
   "dl.preset.groot": "19B a partir do Qwen3.6, MTP integrado, modo de pensamento",
   "dl.preset.minicpmv": "arquitetura Qwen3.6, pesos OpenBMB, lê imagens; sem MTP",
+  "dl.preset.gemma4": "Gemma4 do Google; o rascunho é um ficheiro à parte (0,46 GB) — não aqui",
+  "dl.preset.lfm25": "LFM2.5 da Liquid AI; licença: apenas comercial <10 M$/ano",
+  "dl.preset.flint": "modelo da Recursive para agentes de código; sem rascunho (repetições)",
+  "dl.preset.kolibri": "Aleph Alpha: alemão + inglês; o preset mais pesado",
  },
  "ja": {
   "tab.models": "モデル",
@@ -1534,6 +1558,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "ブロック生成に学習したQwen3.6、MTPドラフトなし",
   "dl.preset.groot": "Qwen3.6由来の19B、内蔵MTP、thinkingモード",
   "dl.preset.minicpmv": "Qwen3.6アーキテクチャ、OpenBMBの重み、画像入力対応、MTPなし",
+  "dl.preset.gemma4": "GoogleのGemma4;ドラフトは別ファイル(0.46GB)—ここにはなし",
+  "dl.preset.lfm25": "Liquid AIのLFM2.5;ライセンス:商用は年間$10M未満のみ",
+  "dl.preset.flint": "Recursiveのコーディングエージェント向け;ドラフトなし(リピート)",
+  "dl.preset.kolibri": "Aleph Alpha:ドイツ語+英語;最重量級プリセット",
  },
  "ko": {
   "tab.models": "모델",
@@ -1628,6 +1656,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "블록 출력으로 학습된 Qwen3.6, MTP 드래프트 없음",
   "dl.preset.groot": "Qwen3.6 기반 19B, 내장 MTP, thinking 모드",
   "dl.preset.minicpmv": "Qwen3.6 아키텍처, OpenBMB 가중치, 이미지 입력, MTP 없음",
+  "dl.preset.gemma4": "Google의 Gemma4; 드래프트는 별도 파일(0.46GB) — 여기 없음",
+  "dl.preset.lfm25": "Liquid AI의 LFM2.5; 라이선스: 연매출 $10M 미만만 상업적 사용",
+  "dl.preset.flint": "Recursive의 코딩 에이전트용; 드래프트 없음(반복)",
+  "dl.preset.kolibri": "Aleph Alpha: 독일어 + 영어; 가장 무거운 프리셋",
  },
  "zh": {
   "tab.models": "模型",
@@ -1722,6 +1754,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "经训练可整块输出的 Qwen3.6，无 MTP 草稿",
   "dl.preset.groot": "源自 Qwen3.6 的 19B，内置 MTP，thinking 模式",
   "dl.preset.minicpmv": "Qwen3.6 架构，OpenBMB 权重，可读图，无 MTP",
+  "dl.preset.gemma4": "Google 的 Gemma4；草稿为单独文件（0.46 GB）——此处不含",
+  "dl.preset.lfm25": "Liquid AI 的 LFM2.5；许可：仅年营收低于 $10M 的商用",
+  "dl.preset.flint": "Recursive 的编码代理模型；无草稿（重复）",
+  "dl.preset.kolibri": "Aleph Alpha：德语 + 英语；最重的预设",
  },
  "he": {
   "tab.models": "מודלים",
@@ -1816,6 +1852,10 @@ MODELS_OVERLAY = {
   "dl.preset.clover": "Qwen3.6 שננתה לכתיבת בלוקים; בלי משיכת MTP",
   "dl.preset.groot": "19B מתוך Qwen3.6, MTP משולב, מצב חשיבה",
   "dl.preset.minicpmv": "ארכיטקטורת Qwen3.6, משקלות OpenBMB, קורא תמונות; בלי MTP",
+  "dl.preset.gemma4": "Gemma4 של Google; המשיכה קובץ נפרד (0.46 ג'י) — לא כאן",
+  "dl.preset.lfm25": "LFM2.5 של Liquid AI; רישיון: מסחרי فقط מתחת ל-10M$/שנה",
+  "dl.preset.flint": "מודל של Recursive לסוכני קוד; בלי משיכה (חזרות)",
+  "dl.preset.kolibri": "Aleph Alpha: גרמנית + אנגלית; הפריט הכבד ביותר",
  }
 }
 
