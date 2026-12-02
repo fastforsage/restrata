@@ -76,6 +76,11 @@
     "Compact: on": "Компактно: вкл",
     "no data: /web/panel-data.js is empty — is the writer running?": "данных нет: /web/panel-data.js пуст — writer не запущен?",
     "no data: /web/panel-data.js is not served": "данных нет: /web/panel-data.js не отдается сервером",
+    // менеджер моделей
+    "Models": "Модели", "Load": "Загрузить", "Unload": "Выгрузить", "working…": "работаю…",
+    "Available": "Доступна", "Unavailable": "Недоступна", "Loaded": "В памяти",
+    "ctx {0}": "ctx {0}", "multimodal": "мультимодальная", "no models found": "модели не найдены",
+    "model {0}: {1} failed — {2}": "модель {0}: {1} не удалось — {2}",
     // алерты
     "Engine is swapping ({0} GiB) — decode will stall: free RAM or lower STRATA_CONV_CACHE_MIB.":
       "Движок свопится ({0} GiB) — decode просядет: освободите RAM или уменьшите STRATA_CONV_CACHE_MIB.",
@@ -192,6 +197,7 @@
     al: '<svg viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3zM12 10v5M12 18v.5"/></svg>',
     ctx: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 4"/></svg>',
     req: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+    model: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="8"/><path d="M9.5 9.5c-1.4 0-2.5 1.1-2.5 2.5s1.1 2.5 2.5 2.5 2.5-1.1 2.5-2.5M14.5 9.5c1.4 0 2.5 1.1 2.5 2.5s-1.1 2.5-2.5 2.5-2.5-1.1-2.5-2.5"/></svg>',
   };
   ICON.fans = ICON.fan;
 
@@ -311,6 +317,7 @@
       + '<span class="rp-sub" id="rp-mstate" style="color:#d29922;display:none"></span></div></div>'
       + '<div class="rp-grid">'
       + sect(t("Engine"))
+      + cardW("models", "w2", '<h3>' + ICON.model + " " + t("Models") + '</h3><div id="rp-models">—</div><div class="rp-sub" id="rp-models-note" style="color:#d29922"></div>')
       + cardW("speed", "", '<h3>' + t("Speed") + '</h3><div id="rp-speed" style="display:flex;justify-content:space-between"><div><div class="rp-big">—</div><div class="rp-sub">" + t("Decode") + "</div></div><div style="text-align:right"><div class="rp-big">—</div><div class="rp-sub">" + t("Prefill") + "</div></div></div>')
       + cardW("ctx", "w2", '<h3>' + ICON.ctx + " " + t("Context") + '</h3><div id="rp-ctx">—</div>')
       + cardW("exp", "", '<h3>' + ICON.exp + " " + t("Experts") + '</h3><div id="rp-exp">—</div>')
@@ -582,6 +589,111 @@
     if (t) { t.innerHTML = msg || ""; t.style.display = msg ? "" : "none"; }
   }
   var mPolling = false;
+
+  /* --- менеджер моделей: нативные GET /api/models, POST /api/models/load|unload --- */
+  var MODELS = null;          // последний ответ /api/models
+  var MODELS_BUSY = null;     // id модели, для которой идёт load/unload
+  var MODELS_NOTE = "";       // последняя ошибка load/unload
+  var modelsTick = 0;
+  var MODEL_ST = { available: "Available", unavailable: "Unavailable", loading: "Loading", loaded: "Loaded", unloaded: "Unloaded" };
+  function problemText(p) {
+    if (!p) return "";
+    if (langOf() !== "ru") return p;
+    var rules = [
+      [/no engine here runs a '([^']+)' model/, "нет движка для backend «{0}»"],
+      [/engine is missing|engine .*not found/i, "движок не найден"],
+      [/tokenizer/i, "токенизатор не найден"],
+      [/model file/i, "файл модели не найден"],
+    ];
+    for (var i = 0; i < rules.length; i++) if (rules[i][0].test(p)) {
+      var m = p.match(rules[i][0]);
+      return m[1] ? rules[i][1].replace("{0}", m[1]) : rules[i][1];
+    }
+    return p; // неизвестная формулировка — показать как есть (EN)
+  }
+  function fmtParams(n) {
+    if (typeof n !== "number" || !n) return null;
+    if (n >= 1e9) return fmt(n / 1e9, 1) + "B";
+    if (n >= 1e6) return fmt(n / 1e6, 0) + "M";
+    return fmt(n, 0);
+  }
+  function fmtCtx(n) {
+    if (typeof n !== "number" || !n) return null;
+    return n >= 1024 ? Math.round(n / 1024) + "k" : String(n);
+  }
+  function renderModels() {
+    var root = el("rp-models"), note = el("rp-models-note");
+    if (!root) return;
+    if (note) { note.textContent = MODELS_NOTE || ""; note.style.display = MODELS_NOTE ? "" : "none"; }
+    if (!MODELS || !MODELS.models || !MODELS.models.length) {
+      root.innerHTML = "—";
+      if (note) note.textContent = MODELS ? t("no models found") : "";
+      return;
+    }
+    root.innerHTML = MODELS.models.map(function (m) {
+      var st = m.status || "available";
+      var stCls = st === "loaded" ? " ok" : st === "loading" ? " amber" : st === "unavailable" ? " dim" : "";
+      var meta = [];
+      var prm = fmtParams(m.params_total);
+      if (prm) meta.push(prm + (m.params_active && m.params_active !== m.params_total ? " (" + fmtParams(m.params_active) + " act.)" : ""));
+      if (m.quantization) meta.push(m.quantization);
+      if (m.context) meta.push(t("ctx {0}", fmtCtx(m.context)));
+      if (m.multimodal) meta.push(t("multimodal"));
+      if (m.size_label) meta.push(m.size_label);
+      var btn = "";
+      if (MODELS_BUSY === m.id) btn = '<span class="rp-sub">' + t("working…") + "</span>";
+      else if (st === "loaded") btn = '<button class="rp-mode" data-unload="' + m.id + '">' + t("Unload") + "</button>";
+      else if (st === "available" || st === "unloaded") btn = '<button class="rp-mode" data-load="' + m.id + '">' + t("Load") + "</button>";
+      return '<div style="display:flex;align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap">'
+        + '<strong style="font-size:14px">' + (m.current ? "● " : "") + (m.display_name || m.id) + "</strong>"
+        + '<span class="rp-mode' + stCls + '">' + t(MODEL_ST[st] || st) + "</span>"
+        + btn + "</div>"
+        + '<div class="rp-sub" style="margin-left:2px">' + meta.join(" · ") + "</div>"
+        + (st === "unavailable" && m.problem ? '<div class="rp-sub" style="color:#d29922">' + problemText(m.problem) + "</div>" : "");
+    }).join("");
+    root.onclick = function (ev) {
+      var b = ev.target;
+      while (b && b !== root && !(b.getAttribute && b.getAttribute("data-load") || b.getAttribute && b.getAttribute("data-unload"))) b = b.parentNode;
+      if (!b || b === root) return;
+      if (b.getAttribute("data-load")) modelAction(b.getAttribute("data-load"), "load");
+      else modelAction(b.getAttribute("data-unload"), "unload");
+    };
+  }
+  function apiHdrs(post) {
+    var h = {};
+    if (post) h["Content-Type"] = "application/json";
+    var k = apiKeyOf();
+    if (k) h["Authorization"] = "Bearer " + k;
+    return h;
+  }
+  function pollModels(force) {
+    if (!force && MODELS_BUSY) return;
+    fetch("api/models", { cache: "no-store", headers: apiHdrs(false) })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (x) { MODELS = x; renderModels(); })
+      .catch(function () { if (!MODELS) { MODELS = { models: [] }; renderModels(); } });
+  }
+  function modelAction(id, kind) {
+    if (MODELS_BUSY) return;
+    MODELS_BUSY = id;
+    renderModels();
+    fetch("api/models/" + kind, { method: "POST", headers: apiHdrs(true), body: JSON.stringify({ model: id }) })
+      .then(function (r) { return r.json().then(function (x) { return { ok: r.ok, body: x }; }); })
+      .then(function (res) {
+        MODELS_BUSY = null;
+        if (!res.ok) {
+          var msg = (res.body && (res.body.error || res.body.detail || res.body.message)) || "HTTP error";
+          MODELS_NOTE = t("model {0}: {1} failed — {2}", id, kind, msg);
+        } else MODELS_NOTE = "";
+        pollModels(true);
+        renderModels();
+      })
+      .catch(function (e) {
+        MODELS_BUSY = null;
+        MODELS_NOTE = t("model {0}: {1} failed — {2}", id, kind, (e && e.message) || e);
+        renderModels();
+      });
+  }
   function pollMetrics() {
     if (mPolling) return;                      // сервер медленный — не копим запросы
     mPolling = true;
@@ -647,9 +759,10 @@
       if (D) renderPanel(D);
     };
     tabRouter();
-    pollMetrics(); pollPanel();
+    pollMetrics(); pollPanel(); pollModels(true);
     setInterval(pollMetrics, POLL_MS);
     setInterval(pollPanel, POLL_MS);
+    setInterval(function () { pollModels(true); }, POLL_MS * 6);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

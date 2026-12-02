@@ -100,10 +100,30 @@ const PANEL_DATA = {
 // Проще: вызываем render через globals, которые панель оставляет? Панель не экспортирует —
 // вместо этого эмулируем успешный poll: подменяем fetch.
 let M = null, D = null;
-global.fetch = async (url) => {
-  if (String(url).indexOf("metrics") >= 0) return { ok: true, json: async () => METRICS };
+const MODELS_PAYLOAD = {
+  current: "ornith-35b",
+  models: [
+    { id: "ornith-35b", display_name: "Ornith 35B A3B", backend: "mlx", quantization: "4bit", params_total: 35e9, params_active: 3e9, context: 32768, multimodal: false, size_label: "23 GiB", status: "loaded", current: true },
+    { id: "qwen-8b", display_name: "Qwen3 8B", backend: "mlx", quantization: "8bit", params_total: 8e9, context: 16384, multimodal: true, size_label: "9 GiB", status: "available", current: false },
+    { id: "broken-1b", display_name: "Broken 1B", backend: "gguf", params_total: 1e9, status: "unavailable", problem: "no engine here runs a 'gguf' model", current: false },
+  ],
+};
+const posts = [];
+global.fetch = async (url, opts) => {
+  const u = String(url);
+  if (u.indexOf("api/models/load") >= 0 || u.indexOf("api/models/unload") >= 0) {
+    posts.push({ url: u, body: opts && JSON.parse(opts.body) });
+    if (!opts || !opts.body) return { ok: false, json: async () => ({ error: "send {\"model\": \"<name>\"}" }) };
+    if (u.indexOf("api/models/load") >= 0) { MODELS_PAYLOAD.models[1].status = "loaded"; MODELS_PAYLOAD.current = "qwen-8b"; }
+    else { MODELS_PAYLOAD.models[0].status = "unloaded"; MODELS_PAYLOAD.current = ""; }
+    return { ok: true, json: async () => ({ ok: true }) };
+  }
+  if (u.indexOf("api/models") >= 0) return { ok: true, json: async () => MODELS_PAYLOAD };
+  if (u.indexOf("metrics") >= 0) return { ok: true, json: async () => METRICS };
   throw new Error("unexpected fetch: " + url);
 };
+global.__posts = posts;
+global.__MODELS_PAYLOAD = MODELS_PAYLOAD;
 // перезапуск опроса: таймеры уже зарегистрированы
 Promise.resolve().then(async () => {
   for (const fn of timers) { try { await fn(); } catch (e) { errors.push("timer: " + (e && e.message)); } }
@@ -152,6 +172,29 @@ Promise.resolve().then(async () => {
     ["RU: нет «Requests» в EN", !/>Requests</.test(panelHTML)],
   ]) { console.log((ok ? "✓" : "✗"), name); if (!ok) bad++; }
   if (errors.length) { console.log("timer errors:", errors); bad += errors.length; }
+  // --- менеджер моделей ---
+  const modelsHTML = collectHTML(byId["rp-models"], 0);
+  const mchecks = [
+    ["карточка Модели: заголовок RU", panelHTML.includes("Модели")],
+    ["loaded: В памяти", modelsHTML.includes("В памяти")],
+    ["available: Доступна + кнопка Загрузить", modelsHTML.includes("Доступна") && modelsHTML.includes("Загрузить")],
+    ["unavailable: Недоступна + причина RU", modelsHTML.includes("Недоступна") && modelsHTML.includes("нет движка для backend «gguf»")],
+    ["params 35,0B (RU fmt)", modelsHTML.includes("35,0B")],
+    ["ctx 32k", modelsHTML.includes("32k")],
+    ["current ●", modelsHTML.includes("●")],
+    ["нет EN статусов", !/(>Loaded<|>Available<)/.test(modelsHTML)],
+  ];
+  for (const [name, ok] of mchecks) { console.log((ok ? "✓" : "✗"), name); if (!ok) bad++; }
+  // клик по «Загрузить» qwen-8b → POST /api/models/load {model}
+  const rootEl = byId["rp-models"];
+  if (rootEl && rootEl.onclick) {
+    const btn = { getAttribute: (a) => (a === "data-load" ? "qwen-8b" : null), parentNode: null };
+    await rootEl.onclick({ target: btn });
+    const p1 = global.__posts.find(x => x.url.indexOf("api/models/load") >= 0);
+    const ok1 = !!p1 && p1.body && p1.body.model === "qwen-8b";
+    console.log(ok1 ? "✓" : "✗", "click Load → POST /api/models/load {model:qwen-8b}", p1 ? JSON.stringify(p1.body) : "");
+    if (!ok1) bad++;
+  } else { console.log("✗ нет обработчика onclick у rp-models"); bad++; }
   console.log(bad === 0 ? "SMOKE OK" : "SMOKE FAIL (" + bad + ")");
   process.exit(bad === 0 ? 0 : 1);
 }).catch(e => { console.error("ASYNC FAIL:", e); process.exit(1); });
