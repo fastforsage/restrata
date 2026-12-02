@@ -102,7 +102,7 @@ def main():
         code, d = api("GET", "/api/downloads")
         pres = d.get("presets", {})
         o, k = pres.get("ornith", {}), pres.get("kat", {})
-        ok = (code == 200 and len(pres) == 10 and not d["busy"]
+        ok = (code == 200 and len(pres) == 14 and not d["busy"]
               and d.get("disk_free_gb", 0) > 0 and d.get("disk_total_gb", 0) > d["disk_free_gb"]
               and o.get("exists") is True and k.get("exists") is False
               and o.get("title") == "Ornith-1.5 APEX-MTP-I Quality" and o.get("quant") == "4–6 bit"
@@ -118,8 +118,15 @@ def main():
               and pres.get("minicpmv", {}).get("mtp") is False
               and pres.get("ornith-mini", {}).get("quant") == "2–3 bit"
               and k.get("base") == "Qwen3.6-35B-A3B"
-              and pres.get("tiel", {}).get("base") == "Ornith-1.5")
-        print("✓ статус: 10 пресетов + мета/base/exists, диск free/total" if ok
+              and pres.get("tiel", {}).get("base") == "Ornith-1.5"
+              and pres.get("gemma4", {}).get("mtp") is False
+              and pres.get("gemma4", {}).get("base") == "Gemma426B-A4B"
+              and pres.get("lfm25", {}).get("bytes") == 14876901632
+              and pres.get("flint", {}).get("purpose") == "coder-agent"
+              and pres.get("flint", {}).get("quant") == "UD-Q3_K_XL"
+              and pres.get("kolibri", {}).get("purpose") == "multilingual"
+              and pres.get("kolibri", {}).get("sha256", "").startswith("de2fac52"))
+        print("✓ статус: 14 пресетов + мета/base/exists, диск free/total" if ok
               else f"✗ статус: {code} {str(d)[:200]}")
         bad += not ok
         # 2b) проверка места ДО старта: заведомо непомещающийся файл → 507, слот не занят

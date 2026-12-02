@@ -305,6 +305,8 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
                             "dl.th.name", "dl.th.base", "dl.th.quant", "dl.th.size", "dl.th.purpose",
                             "dl.preset.qwen36", "dl.preset.ornith-mini", "dl.preset.clover",
                             "dl.preset.groot", "dl.preset.minicpmv",
+                            "dl.preset.gemma4", "dl.preset.lfm25", "dl.preset.flint",
+                            "dl.preset.kolibri",
                             "dl.th.speed", "dl.purpose.universal", "dl.purpose.coder",
                             "dl.purpose.coder-agent", "dl.downloaded", "dl.already")
                 if k not in f2]
