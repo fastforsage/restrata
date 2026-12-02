@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+# Интеграционный тест scripts/patch-native-web.py на фикстуре index.html + locales.
+# Проверяет: overlay-ключи во всех 10 локалях, restrata-i18n.js (валидный JS), инжект до app.js.
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+import importlib.util  # noqa: E402
+sys.path.insert(0, str(REPO / "scripts"))  # patch-native-web.py импортирует web_i18n_data из своего каталога
+_spec = importlib.util.spec_from_file_location("patch_native_web", REPO / "scripts" / "patch-native-web.py")
+P = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(P)
+
+LOCALES = ["en", "de", "fr", "es", "ja", "ko", "pt", "ru", "zh", "he"]
+
+INDEX = """<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>PolyStrata</title>
+<script src="web/i18n.js"></script>
+<script src="web/app.js" defer></script>
+</head>
+<body>
+<header><a class="st-header__brand" href="https://example.com"><svg></svg><span>PolyStrata</span></a></header>
+<nav><button class="st-tab"><span>Monitor</span></button><button class="st-tab"><span>Requests</span></button></nav>
+<main>
+    <section class="view view--requests">
+      <div><span>Requests</span></div>
+    </section>
+    <!-- ============================ Experts ============================ -->
+  <!-- ============================ About ============================ -->
+  <section class="view view--about">
+    <div class="about">
+      <div class="st-card">
+        <span class="card-title">Settings</span>
+        <p class="muted small">Configure the server</p>
+      </div>
+      <div class="st-card cfg-card" id="cfg-card">
+        <p class="muted small" data-i18n="cfg.hint">Edit the model config</p>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
+"""
+
+
+def build_web(root: pathlib.Path) -> None:
+    web = root / "web"
+    web.mkdir(parents=True)
+    (web / "index.html").write_text(INDEX, encoding="utf-8")
+    loc = web / "locales"
+    loc.mkdir()
+    for code in LOCALES:
+        data = {"header.title": "PolyStrata", "cfg.hint": "Edit the model config"}
+        if code != "en":
+            data["header.title"] = {"de": "PolyStrata", "ru": "PolyStrata"}.get(code, "PolyStrata")
+        (loc / f"{code}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def main() -> int:
+    bad = 0
+    root = pathlib.Path(tempfile.mkdtemp(prefix="webpatch-"))
+    web = root / "web"
+    build_web(root)
+    P.patch(web, REPO)
+
+    # 1) локали: overlay-ключи на всех 10 языках
+    for code in LOCALES:
+        data = json.loads((web / "locales" / f"{code}.json").read_text(encoding="utf-8"))
+        def flat(node, prefix=""):
+            out = {}
+            for k, v in node.items():
+                if isinstance(v, dict): out.update(flat(v, f"{prefix}{k}."))
+                else: out[f"{prefix}{k}"] = v
+            return out
+        f = flat(data)
+        ov = P.LOCALE_OVERLAY.get(code, {})
+        for key in ("tab.settings", "tab.requests", "tab.about", "about.thanks.title", "about.thanks.text"):
+            want = ov.get(key) or (P.LOCALE_DEFAULTS[key][0] if code == "ru" else P.LOCALE_DEFAULTS[key][1])
+            if f.get(key) != want:
+                print(f"✗ {code}.json: {key} = {f.get(key)!r}, ожидалось {want!r}")
+                bad += 1
+    print("✓ локали: overlay-ключи на всех 10 языках" if bad == 0 else "")
+
+    # 2) restrata-i18n.js: валидный JS, содержит все 20 ключей и 10 языков
+    js = (web / "restrata-i18n.js").read_text(encoding="utf-8")
+    if "CFG_HELP" not in js or "cfgHelp" not in js:
+        print("✗ restrata-i18n.js: нет CFG_HELP/cfgHelp"); bad += 1
+    missing_langs = [l for l in LOCALES if f'"{l}": [' not in js and f'"{l}": [' not in js]
+    for l in LOCALES:
+        if f'"{l}": [' not in js:
+            print(f"✗ restrata-i18n.js: нет языка {l}"); bad += 1
+    for k in P.KEYS:
+        if f'"{k}"' not in js:
+            print(f"✗ restrata-i18n.js: нет ключа {k}"); bad += 1
+    r = subprocess.run(["node", "--check", str(web / "restrata-i18n.js")], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("✗ restrata-i18n.js не парсится:", r.stderr[:300]); bad += 1
+    else:
+        print("✓ restrata-i18n.js: 10 языков × 20 ключей, node --check ok")
+
+    # 3) тег restrata-i18n.js раньше app.js
+    html = (web / "index.html").read_text(encoding="utf-8")
+    i = html.find('src="web/restrata-i18n.js"'); a = html.find('src="web/app.js"')
+    if not (0 < i < a):
+        print("✗ restrata-i18n.js должен загружаться до app.js"); bad += 1
+    else:
+        print("✓ index.html: restrata-i18n.js до app.js")
+
+    # 4) благодарность: data-i18n, без ссылок
+    if 'data-i18n="about.thanks.title"' not in html or "<a " in html.split("about.thanks.text")[1][:200]:
+        print("✗ благодарность: нет data-i18n или осталась ссылка"); bad += 1
+    else:
+        print("✓ благодарность: data-i18n + без ссылок")
+
+    # 5) брендинг
+    if f"<title>{P.BRAND}</title>" not in html:
+        print("✗ заголовок не заменён"); bad += 1
+
+    # 6) overlay /config: help переводится на языке интерфейса (node-прогон сгенерированного файла)
+    node_script = '''
+const cfg = { keys: [
+  { key: "sampling.temperature", help: "orig-temperature" },
+  { key: "api_monitor", help: "orig-monitor" },
+  { key: "unknown_key", help: "keep-me" },
+] };
+global.localStorage = { getItem() { return '"ru"'; } };
+const orig = async () => ({ ok: true, status: 200, statusText: "OK",
+  clone() { return { json: async () => cfg }; }, json: async () => cfg });
+global.fetch = orig;
+global.window = { fetch: orig };
+global.Response = class { constructor(body, init) { this.body = body; this.init = init; } };
+const fs = require("fs");
+eval(fs.readFileSync(process.argv[1], "utf8"));
+(async () => {
+  const r = await window.fetch("/config");
+  const j = JSON.parse(r.body);
+  if (j.keys[0].help.indexOf("Сэмплирование: temperature") >= 0) console.log("ok temperature RU");
+  else { console.log("FAIL temperature RU:", j.keys[0].help); process.exit(1); }
+  if (j.keys[1].help.indexOf("API-монитор") >= 0) console.log("ok api_monitor RU");
+  else { console.log("FAIL api_monitor:", j.keys[1].help); process.exit(1); }
+  if (j.keys[2].help === "keep-me") console.log("ok unknown untouched");
+  else { console.log("FAIL unknown:", j.keys[2].help); process.exit(1); }
+})();
+'''
+    r = subprocess.run(["node", "-e", node_script, str(web / "restrata-i18n.js")], capture_output=True, text=True)
+    out = r.stdout.strip()
+    if r.returncode != 0 or out.count("ok") != 3:
+        print("✗ overlay /config:", out or r.stderr[:300]); bad += 1
+    else:
+        print("✓ restrata-i18n.js: /config help → RU (неизвестные ключи не тронуты)")
+
+    print("TEST OK" if bad == 0 else f"TEST FAIL ({bad})")
+    shutil.rmtree(root, ignore_errors=True)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
