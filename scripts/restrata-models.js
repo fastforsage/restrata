@@ -38,6 +38,7 @@
   var SELECTED = null, CLOSED = false;     // карточка с раскрытой табличкой описания
   var DL_SNAP = null, DL_PRESETS = null;   // последний снапшот качалки (место, пресеты)
   var DL_SEL = null;                       // выбранный пресет: клик = выбор, «Скачать» = старт
+  var DL_SORT = { col: null, dir: 1 };      // сортировка таблицы пресетов (клик по шапке)
 
   function fmtParams(n) {
     if (typeof n !== "number" || !n) return null;
@@ -271,18 +272,74 @@
     e.style.color = cls === "err" ? "#f85149" : "";
   }
   function fmtSize(b) { return b ? (b / 1e9).toFixed(1) + " GB" : ""; }
+  /* колонки таблицы пресетов: данные — из PRESETS (README «Проверенные модели»).
+     sort — значение для сортировки (клик по шапке); None → «—» в ячейке. */
+  var DL_COLS = [
+    { key: "name", th: "dl.th.name", en: "Name",
+      sort: function (p) { return String(p.title || "").toLowerCase(); } },
+    { key: "quant", th: "dl.th.quant", en: "Quant",
+      sort: function (p) { return p.quant || "zzz"; } },
+    { key: "size", th: "dl.th.size", en: "Size",
+      sort: function (p) { return parseFloat(p.size) || 0; } },
+    { key: "ctx", th: "dl.th.ctx", en: "Context",
+      sort: function (p) { return p.ctx || 0; } },
+    { key: "speed", th: "dl.th.speed", en: "Speed, tok/s",
+      sort: function (p) { return p.speed ? parseFloat(p.speed) : -1; } },
+    { key: "mtp", th: "dl.th.mtp", en: "MTP",
+      sort: function (p) { return p.mtp ? 1 : 0; } },
+    { key: "ru", th: "dl.th.ru", en: "Russian",
+      sort: function (p) { return p.ru ? parseFloat(p.ru) : -1; } },
+    { key: "purpose", th: "dl.th.purpose", en: "Purpose",
+      sort: function (p) { return String(p.purpose || "").toLowerCase(); } },
+  ];
+  function presetCell(c, p) {
+    var v = "";
+    if (c.key === "quant") v = p.quant || "—";
+    else if (c.key === "size") v = p.size || "—";
+    else if (c.key === "ctx") v = p.ctx ? (p.ctx >= 1024 ? Math.round(p.ctx / 1024) + "k" : p.ctx) : "—";
+    else if (c.key === "speed") v = p.speed || "—";
+    else if (c.key === "mtp") v = p.mtp ? "✓" : "—";
+    else if (c.key === "ru") v = p.ru || "—";
+    else if (c.key === "purpose") v = p.purpose ? tr("dl.purpose." + p.purpose, p.purpose) : "—";
+    return esc(String(v));
+  }
   function renderPresets(presets) {
     DL_PRESETS = presets || null;
     var box = document.getElementById("dl-presets");
     if (!box) return;
-    box.innerHTML = Object.keys(presets || {}).map(function (name) {
-      var p = presets[name];
-      var note = tr("dl.preset." + name, p.note || "");
-      return '<button class="st-btn dl-preset' + (DL_SEL === name ? " sel" : "") + '" type="button"'
-        + ' data-preset="' + esc(name) + '" title="' + esc(note) + '">'
-        + esc(name) + (p.size ? " · " + esc(p.size) : "") + "</button>";
+    var names = Object.keys(presets || {});
+    if (DL_SORT.col) {
+      var col = null;
+      for (var i = 0; i < DL_COLS.length; i++) if (DL_COLS[i].key === DL_SORT.col) col = DL_COLS[i];
+      if (col) names.sort(function (a, b) {
+        var va = col.sort(presets[a]), vb = col.sort(presets[b]);
+        return (va < vb ? -1 : va > vb ? 1 : 0) * DL_SORT.dir;
+      });
+    }
+    var head = DL_COLS.map(function (c) {
+      var ind = DL_SORT.col === c.key ? (DL_SORT.dir === 1 ? " ▲" : " ▼") : "";
+      return "<th" + (DL_SORT.col === c.key ? ' class="sorted"' : "")
+        + ' data-sort-col="' + c.key + '">' + esc(tr(c.th, c.en)) + ind + "</th>";
     }).join("");
+    var rows = names.map(function (name) {
+      var p = presets[name];
+      var nameCell = '<td class="dl-t-name"><strong>' + esc(p.title || name) + "</strong>"
+        + (p.exists ? '<span class="m-chip dl-exists">' + esc(tr("dl.downloaded", "downloaded")) + "</span>" : "")
+        + '<div class="dl-t-sub">' + esc(p.file || name) + "</div></td>";
+      var cells = DL_COLS.filter(function (c) { return c.key !== "name"; })
+        .map(function (c) { return "<td>" + presetCell(c, p) + "</td>"; }).join("");
+      return '<tr data-preset="' + esc(name) + '"' + (DL_SEL === name ? ' class="sel"' : "") + ">"
+        + nameCell + cells + "</tr>";
+    }).join("");
+    box.innerHTML = '<div class="dl-table-wrap"><table class="dl-table">'
+      + "<thead><tr>" + head + "</tr></thead><tbody>" + rows + "</tbody></table></div>";
   }
+  function dlSort(key) {
+    if (DL_SORT.col === key) DL_SORT.dir = -DL_SORT.dir;
+    else { DL_SORT.col = key; DL_SORT.dir = 1; }
+    renderPresets(DL_PRESETS);
+  }
+
   /* клик по пресету — только ВЫБОР (описание ниже); скачивание — по кнопке «Скачать» */
   function dlSelect(name) {
     DL_SEL = DL_SEL === name ? null : name;
@@ -292,7 +349,7 @@
     renderPresets(DL_PRESETS);
     renderDlDesc();
   }
-  /* табличка описания выбранного пресета: репозиторий, файл, вес, нужное место, нотка */
+  /* табличка описания выбранного пресета: репозиторий, нотка, нужное место (файл/вес — в таблице) */
   function renderDlDesc() {
     var box = document.getElementById("dl-desc");
     if (!box) return;
@@ -303,12 +360,11 @@
       if (val === null || val === undefined || val === "") return;
       rows.push("<tr><th>" + esc(label) + "</th><td>" + esc(String(val)) + "</td></tr>");
     }
+    // файл/размер/квант/контекст — в таблице выше; здесь только то, чего там нет
     add(tr("dl.desc.repo", "Repository"), p.repo);
-    add(tr("models.desc.file", "File"), p.file);
-    add(tr("models.desc.size", "File size"), p.size || (p.bytes ? fmtSize(p.bytes) : ""));
+    add(tr("dl.desc.note", "Description"), tr("dl.preset." + DL_SEL, p.note || ""));
     var need = Math.ceil(Math.max((p.bytes || 0) / 1e9 + 2, p.min_disk_gb || 20));
     add(tr("dl.desc.need", "Space needed"), "≥ " + need + " GB");
-    add(tr("dl.desc.note", "Description"), tr("dl.preset." + DL_SEL, p.note || ""));
     box.innerHTML = '<div class="m-desc-title">' + esc(tr("models.desc.title", "Model description")) + "</div>"
       + '<table class="m-desc">' + rows.join("") + "</table>";
     box.hidden = false;
@@ -384,6 +440,11 @@
   }
   function dlStart(spec) {
     if (dlBusy) return;
+    // файл уже в каталоге — качать занять нечего (бейдж «скачана» в таблице)
+    if (spec.preset && DL_PRESETS && DL_PRESETS[spec.preset] && DL_PRESETS[spec.preset].exists) {
+      dlMsg(tr("dl.already", "This model is already downloaded"), "err");
+      return;
+    }
     // проверка места ДО старта (для пресетов с известным размером); сервер дополнительно отвечает 507
     if (spec.preset && DL_SNAP && DL_PRESETS && DL_PRESETS[spec.preset]
         && typeof DL_SNAP.disk_free_gb === "number") {
@@ -416,7 +477,11 @@
   var dlCard = document.getElementById("dl-card");
   if (dlCard) dlCard.addEventListener("click", function (ev) {
     var t = ev.target;
-    if (t && t.getAttribute && t.getAttribute("data-preset")) dlSelect(t.getAttribute("data-preset"));
+    while (t && t !== dlCard && !(t.getAttribute && (t.getAttribute("data-sort-col") || t.getAttribute("data-preset"))))
+      t = t.parentNode;
+    if (!t || t === dlCard) return;
+    if (t.getAttribute("data-sort-col")) { dlSort(t.getAttribute("data-sort-col")); return; }
+    dlSelect(t.getAttribute("data-preset"));
   });
   var dlStartBtn = document.getElementById("dl-custom-start");
   if (dlStartBtn) dlStartBtn.addEventListener("click", function () {
