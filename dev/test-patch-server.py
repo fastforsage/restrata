@@ -45,6 +45,9 @@ class Service:
             if path == "/settings":
                 self._json(200, {})
 
+        def _models_post(self, path):
+            pass
+
         def _post(self):
             if not self._authorized():
                 return
@@ -52,6 +55,9 @@ class Service:
             path = V1_V1_ALIASES.get(path, path)         # an Anthropic client given ".../v1" as its base posts /v1/v1/messages
             if path == "/settings":
                 self._json(200, {})
+            if path in ("/api/models/load", "/api/models/unload"):
+                self._models_post(path)
+                return
 
         def do_POST(self):
             self._post()
@@ -60,6 +66,8 @@ class Service:
 MARKER = "def _proxy_downloads"
 GET_MARK = 'if path.startswith("/api/downloads"):'
 POST_MARK = 'return self._proxy_downloads("POST")'
+DEL_MARKER = "def _restrata_delete_model"
+DEL_ROUTE = 'if path == "/api/models/delete":'
 
 
 def run(patch_args):
@@ -82,10 +90,10 @@ def main():
         before = srv.read_bytes()
 
         r = run([str(srv)])
-        ok1 = (r.returncode == 0 and MARKER in srv.read_text(encoding="utf-8")
-               and GET_MARK in srv.read_text(encoding="utf-8")
-               and POST_MARK in srv.read_text(encoding="utf-8"))
-        print("✓ врезка: маркер + GET/POST-ветки" if ok1 else f"✗ врезка: {r.stdout!r} {r.stderr!r}")
+        txt = srv.read_text(encoding="utf-8")
+        ok1 = (r.returncode == 0 and MARKER in txt and GET_MARK in txt and POST_MARK in txt
+               and DEL_MARKER in txt and DEL_ROUTE in txt)
+        print("✓ врезка: прокси (GET/POST) + delete-маршрут" if ok1 else f"✗ врезка: {r.stdout!r} {r.stderr!r}")
         if not ok1: bad += 1
         after = srv.read_bytes()
         try:
@@ -95,9 +103,23 @@ def main():
             print(f"✗ синтаксис: {e}"); bad += 1
 
         r2 = run([str(srv)])
-        ok2 = r2.returncode == 0 and srv.read_bytes() == after and "no-op" in r2.stdout
-        print("✓ повторный запуск — no-op" if ok2 else f"✗ идемпотентность: {r2.stdout!r}")
+        ok2 = (r2.returncode == 0 and srv.read_bytes() == after
+               and r2.stdout.count("no-op") == 2)
+        print("✓ повторный запуск — no-op ×2 (оба прохода)" if ok2 else f"✗ идемпотентность: {r2.stdout!r}")
         if not ok2: bad += 1
+
+        # независимость проходов: delete-якоря нет → прокси врезается, delete пропускается, exit 0
+        srv3 = pathlib.Path(td) / "half.py"
+        srv3.write_text(FIXTURE.replace(
+            '            if path in ("/api/models/load", "/api/models/unload"):\n'
+            '                self._models_post(path)\n'
+            '                return\n', ""), encoding="utf-8")
+        r4 = run([str(srv3)])
+        txt3 = srv3.read_text(encoding="utf-8")
+        ok4 = (r4.returncode == 0 and MARKER in txt3 and DEL_MARKER not in txt3
+               and "delete" in r4.stdout and "НЕ врезано" in r4.stdout)
+        print("✓ нет delete-якоря → только proxy врезан, delete пропущен" if ok4 else f"✗ независимость: {r4.stdout!r}")
+        if not ok4: bad += 1
 
         srv2 = pathlib.Path(td) / "other.py"
         srv2.write_text("print('no anchors here')\n", encoding="utf-8")

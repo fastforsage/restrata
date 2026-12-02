@@ -274,14 +274,18 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
     else:
         print("✗ app.js: loadConfig не расширен на settings/models"); bad += 1
 
-    # 14) карточка скачивания в секции Models
+    # 14) карточка скачивания в секции Models (+ строка места на диске, CSS таблички описания)
     if all(s in html for s in ('id="dl-card"', 'data-i18n="dl.title"', 'id="dl-presets"',
-                               'id="dl-repo"', 'id="dl-progress"', 'id="dl-cancel"')):
-        print("✓ index.html: карточка скачивания (dl-*) в секции Models")
+                               'id="dl-repo"', 'id="dl-progress"', 'id="dl-cancel"', 'id="dl-disk"')):
+        print("✓ index.html: карточка скачивания (dl-*) + dl-disk в секции Models")
     else:
-        print("✗ index.html: нет карточки скачивания"); bad += 1
+        print("✗ index.html: нет карточки скачивания/dl-disk"); bad += 1
+    if ".m-desc{" in html and ".m-del{" in html and ".m-card{cursor:pointer}" in html:
+        print("✓ CSS: табличка описания (.m-desc), кнопка удаления (.m-del), cursor карточки")
+    else:
+        print("✗ CSS: нет .m-desc/.m-del/cursor"); bad += 1
 
-    # 15) dl-ключи + vramleast на всех языках
+    # 15) dl-ключи + описание/удаление/диск на всех языках
     for code in LOCALES:
         data = json.loads((web / "locales" / f"{code}.json").read_text(encoding="utf-8"))
         def flat2(node, prefix=""):
@@ -292,12 +296,14 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
             return out
         f2 = flat2(data)
         miss = [k for k in ("dl.title", "dl.hint", "dl.start", "dl.cancel", "dl.needrepo",
-                            "models.est.vramleast", "dl.preset.ornith") if k not in f2]
+                            "models.est.vramleast", "dl.preset.ornith",
+                            "models.desc.title", "models.delete.confirm", "dl.disk", "dl.left")
+                if k not in f2]
         if miss:
             print(f"✗ локали dl ({code}): нет {miss}"); bad += 1
             break
     else:
-        print("✓ локали: dl-ключи + vramleast на всех языках")
+        print("✓ локали: dl-ключи + описание/удаление/диск на всех языках")
 
     # 16) качалка через :8085: относительные URL, без порт-инъекции, карточка видна
     mjs = (web / "restrata-models.js").read_text(encoding="utf-8")
