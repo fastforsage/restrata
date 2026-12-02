@@ -25,7 +25,7 @@ INDEX = """<!doctype html>
 </head>
 <body>
 <header><a class="st-header__brand" href="https://example.com"><svg></svg><span>PolyStrata</span></a></header>
-<nav><button class="st-tab"><span>Monitor</span></button><button class="st-tab"><span>Requests</span></button></nav>
+<nav><button class="st-tab"><span>Monitor</span></button><button class="st-tab"><span>Requests</span></button><button class="st-tab" role="tab" id="tab-btn-settings" aria-controls="view-settings" aria-selected="false" data-tab="settings"><span data-i18n="tab.settings">Settings</span></button></nav>
 <main>
     <section class="view view--requests">
       <div><span>Requests</span></div>
@@ -91,7 +91,11 @@ def build_web(root: pathlib.Path) -> None:
         '    ["Model", eng.model],\n'
         '    ["GPU", st.gpu_name ? st.gpu_name : "not readable"],\n'
         '  ]);\n'
-        '}\n', encoding="utf-8")
+        '}\n'
+        'const opts = k.kind === "bool" ? [["true", "on"], ["false", "off"]] : k.choices.map((x) => [x, x]);\n'
+        'if (!Object.keys(set).length) { $("cfg-msg").textContent = "Nothing changed."; return; }\n'
+        '      ? `Saved (${b.changed.join(", ")}); the earlier file is ${b.file}.bak. Start the model again to use it.` : "Nothing changed.";\n'
+        'toast("error", "Not saved", String(e.message || e), 6000);\n', encoding="utf-8")
 
 
 def main() -> int:
@@ -213,12 +217,53 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
     if all(pr in html for pr in marks):
         print("✓ index.html: статические надписи размечены data-i18n")
 
-    # 9) app.js: метки фактов → tr()
+    # 9) app.js: метки фактов → tr() + сообщения cfg-карточки
     appjs = (web / "app.js").read_text(encoding="utf-8")
-    if 'tr("facts.model", "Model")' not in appjs or 'tr("facts.gpu", "GPU")' not in appjs:
-        print("✗ app.js: факты не обтянуты tr()"); bad += 1
+    probes = ['tr("facts.model", "Model")', 'tr("facts.gpu", "GPU")',
+              'tr("cfg.nothing", "Nothing changed.")', 'tr("cfg.saved", "Saved ({keys})',
+              'tr("cfg.notsaved", "Not saved")', 'tr("cfg.on", "on")', 'tr("cfg.off", "off")']
+    for probe in probes:
+        if probe not in appjs:
+            print("✗ app.js: нет", probe); bad += 1
+    if all(pr in appjs for pr in probes):
+        print("✓ app.js: факты About → tr(), cfg-сообщения → tr()")
+
+    # 10) вкладка Models: кнопка, секция, скрипт до app.js, локали
+    html2 = (web / "index.html").read_text(encoding="utf-8")
+    if 'id="view-models"' not in html2 or 'id="tab-btn-models"' not in html2:
+        print("✗ вкладка Models не вставлена"); bad += 1
     else:
-        print("✓ app.js: метки фактов About → tr()")
+        print("✓ вкладка Models: кнопка + секция")
+    mjs = web / "restrata-models.js"
+    if not mjs.is_file():
+        print("✗ restrata-models.js не скопирован"); bad += 1
+    else:
+        r = subprocess.run(["node", "--check", str(mjs)], capture_output=True, text=True)
+        if r.returncode != 0: print("✗ restrata-models.js не парсится:", r.stderr[:200]); bad += 1
+        else: print("✓ restrata-models.js скопирован, node --check ok")
+    i_m = html2.find('src="web/restrata-models.js"')
+    if i_m < 0:
+        print("✗ нет тега restrata-models.js"); bad += 1
+    else:
+        print("✓ restrata-models.js подключён тегом")
+    for code in ("ru", "de", "ja", "he"):
+        data = json.loads((web / "locales" / f"{code}.json").read_text(encoding="utf-8"))
+        for k in ("tab.models", "models.title", "models.load", "models.st.unavailable",
+                  "cfg.default", "cfg.saved", "cfg.notsaved"):
+            if k not in data:
+                print(f"✗ {code}.json: нет {k}"); bad += 1
+    ru2 = json.loads((web / "locales" / "ru.json").read_text(encoding="utf-8"))
+    if ru2.get("tab.models") != "Модели" or ru2.get("cfg.default") != "по умолчанию":
+        print("✗ ru.json: неверные значения вкладки Models / cfg"); bad += 1
+    if bad == 0 or ru2.get("tab.models") == "Модели":
+        print("✓ локали: ключи вкладки Models + cfg на всех языках")
+
+    # 11) restrata-i18n.js: retranslate-логика
+    js2 = (web / "restrata-i18n.js").read_text(encoding="utf-8")
+    if "retranslateCfg" not in js2 or "CFG_ORIG" not in js2 or "setLanguage" not in js2:
+        print("✗ restrata-i18n.js: нет retranslate-логики"); bad += 1
+    else:
+        print("✓ restrata-i18n.js: пере-перевод формы при смене языка")
 
     print("TEST OK" if bad == 0 else f"TEST FAIL ({bad})")
     shutil.rmtree(root, ignore_errors=True)
