@@ -70,13 +70,50 @@ command -v python3 >/dev/null || die "нет python3"
 docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true \
   || die "контейнер $CONTAINER не запущен — ./manage.sh start"
 
-env_get() { sed -n "s/^${1}=//p" "$ENV_FILE" | tail -n 1; }
+env_get() {  # как read_env_var в scripts/btrfs-helper.sh: без комментариев, кавычек и пробелов
+  [ -f "$ENV_FILE" ] || return 0
+  awk -F= -v k="$1" '$0 !~ /^[[:space:]]*#/ && $1 == k {
+    sub(/^[^=]*=/, "", $0)
+    gsub(/^[[:space:]]*["'\'']?|["'\'']?[[:space:]]*$/, "", $0)
+    print $0; exit
+  }' "$ENV_FILE"
+}
 
 PORT="$(env_get STRATA_PORT)"; PORT="${PORT:-8085}"
-if grep -q '^STRATA_API_TOKEN=' "$ENV_FILE" 2>/dev/null; then
-  API_TOKEN="$(env_get STRATA_API_TOKEN)"        # пустое значение = без ключа
-else
-  API_TOKEN="1234"                               # дефолт compose
+# compose подставляет дефолт 1234 и когда строки нет, и когда она пустая (${VAR:-1234}) —
+# синхронно здесь (как manage.sh), иначе запрос уйдёт без ключа против сервера с ключом:
+API_TOKEN="$(env_get STRATA_API_TOKEN)"
+API_TOKEN="${API_TOKEN:-1234}"
+
+# Проба ключа на живом сервере: GET /v1/status требует тот же ключ, что и /v1/chat/*.
+# Порядок кандидатов: из .env -> 1234 -> без заголовка (сервер без ключа).
+probe_auth() {
+  local cand code any_answer=0 args=()
+  for cand in "$API_TOKEN" "1234" ""; do
+    args=()
+    [ -n "$cand" ] && args=(-H "Authorization: Bearer ${cand}")
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+      ${args[@]+"${args[@]}"} "http://127.0.0.1:${PORT}/v1/status" 2>/dev/null || true)"
+    [ -n "$code" ] || code=000
+    if [ "$code" = "200" ]; then
+      [ "$cand" != "$API_TOKEN" ] && log "ключ принят: '${cand:-<без заголовка>}' (проба /v1/status)"
+      API_TOKEN="$cand"
+      return 0
+    fi
+    [ "$code" != "000" ] && any_answer=1
+  done
+  if [ "$any_answer" -eq 1 ]; then
+    die "сервер отвечает, но ни один ключ не принят (401) — проверьте STRATA_API_TOKEN в .env"
+  fi
+  log "сервер сейчас не отвечает — ключ проверит прогрев после старта"
+  return 0
+}
+probe_auth
+
+# В dry-режиме рестарта не будет: движок обязан уже отвечать
+if [ "$DRY" -eq 1 ]; then
+  curl -fsS --max-time 3 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1 \
+    || die "движок не отвечает на /health — ./manage.sh start (в dry-режиме рестарта не будет)"
 fi
 
 if [ "$(sed -n 's/^HugePages_Total:[[:space:]]*//p' /proc/meminfo 2>/dev/null || echo 0)" = "0" ]; then
@@ -183,7 +220,7 @@ PY
 )" || die "не собрался payload"
   if ! err="$(curl -fsS --max-time 600 -X POST "http://127.0.0.1:${PORT}/v1/chat/completions" \
       -H "Content-Type: application/json" ${auth[@]+"${auth[@]}"} -d "$payload" 2>&1 >/dev/null)"; then
-    die "запрос не прошёл: ${err} (проверьте STRATA_API_TOKEN в .env)"
+    die "запрос не прошёл: ${err} (сервер не принял ключ; STRATA_API_TOKEN в .env — пустая строка тоже означает дефолт 1234)"
   fi
 }
 
