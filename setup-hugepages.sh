@@ -88,16 +88,16 @@ fi
 step "4/6 запуск контейнера"
 ./manage.sh start
 
-step "5/6 ожидание health (после drop_caches модель грузится с диска — до ~10 мин)"
+step "5/6 ожидание health (после drop_caches модель грузится с диска — до ~15 мин)"
 PORT="$(awk -F= '$1=="STRATA_API_PORT"{print $2; exit}' .env 2>/dev/null || true)"
 PORT="${PORT:-8085}"
 ok=0
-for _ in $(seq 1 120); do
+for _ in $(seq 1 180); do
   if curl -fsS -m 2 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then ok=1; break; fi
   sleep 5
 done
 if [ "$ok" != 1 ]; then
-  echo "health не поднялся за 10 минут — ./manage.sh logs" >&2
+  echo "health не поднялся за 15 минут — ./manage.sh logs" >&2
   exit 1
 fi
 echo "  health OK"

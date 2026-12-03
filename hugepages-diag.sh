@@ -53,7 +53,12 @@ timeout 30 "${REPO_ROOT}/manage.sh" status 2>&1 || \
   echo "  (manage.sh status не завершился за 30 с — продолжаем)"
 
 # ---------------------------------------------------------------- 1. пул и память
-section "1. Пул huge pages и память хоста"
+section "1. Пул huge pages, health и память хоста"
+HEALTH=0
+if curl -fsS -m 3 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
+  HEALTH=1
+fi
+kv "health :${PORT}:" "$([ "${HEALTH}" = 1 ] && echo 'ok — сервер отвечает' || echo 'нет ответа')"
 HP_TOTAL="$(num "$(awk '/^HugePages_Total:/{print $2}' /proc/meminfo)")"
 HP_FREE="$(num "$(awk '/^HugePages_Free:/{print $2}' /proc/meminfo)")"
 HP_RSVD="$(num "$(awk '/^HugePages_Rsvd:/{print $2}' /proc/meminfo)")"
@@ -139,6 +144,7 @@ DELTA_ACTIVE=0
 # ---------------------------------------------------------------- 3. лог с последнего старта
 section "3. Лог движка с последнего старта ($LOG, только строки ПОСЛЕ него)"
 AGE_S=""
+LOAD_S=""
 START_TS=""
 SEG_LOADED=0
 MARK_UNAVAIL=0
@@ -190,6 +196,8 @@ if container_running; then
     else
       echo "MARK_FAIL=0"
     fi
+    loadline="$(seg | grep -a "loaded in" | tail -n 1)"
+    echo "LOAD_S=$(printf "%s\n" "${loadline}" | sed -n "s/.*loaded in \([0-9][0-9.]*\) s.*/\1/p")"
     echo "---SEG-TAIL---"
     seg | tail -n 15
     echo "---END-SEG---"
@@ -199,12 +207,20 @@ if container_running; then
   START_TS="$(probe_get "${LOGPROBE}" START_TS)"
   START_LINE="$(probe_get "${LOGPROBE}" START_LINE)"
   SEG_LOADED="$(num "$(probe_get "${LOGPROBE}" SEG_LOADED)")"
+  LOAD_S="$(probe_get "${LOGPROBE}" LOAD_S)"
   MARK_UNAVAIL="$(num "$(probe_get "${LOGPROBE}" MARK_UNAVAIL)")"
   MARK_NORAM="$(num "$(probe_get "${LOGPROBE}" MARK_NORAM)")"
   MARK_FAIL="$(num "$(probe_get "${LOGPROBE}" MARK_FAIL)")"
   SEG_TAIL="$(printf '%s\n' "${LOGPROBE}" | sed -n '/^---SEG-TAIL---$/,/^---END-SEG---$/p' | sed '1d;$d')"
   kv "engine started (строка):" "${START_LINE:-нет}"
-  kv "возраст старта:" "${AGE_S:+${AGE_S} с}${AGE_S:-не определён (нет строки или date)}"
+  if [ -n "${AGE_S}" ]; then
+    kv "возраст старта:" "${AGE_S} с"
+  else
+    kv "возраст старта:" "не определён (нет строки engine started или date)"
+  fi
+  if [ -n "${LOAD_S}" ]; then
+    kv "загрузка заняла:" "${LOAD_S} с (Engine::open)"
+  fi
   kv "маркеры после старта:" "loaded/ready=${SEG_LOADED}  hugetlb-отказ=${MARK_UNAVAIL}  нехватка RAM=${MARK_NORAM}  отказ/краш=${MARK_FAIL}"
   echo "  Хвост лога текущего старта (где движок мог зависнуть):"
   if [ -n "${SEG_TAIL}" ]; then
@@ -264,10 +280,9 @@ else
 fi
 
 # ---------------------------------------------------------------- 6. вердикт
-section "6. ВЕРДИКТ"
-REC=""
+section "6. ВЕРДИКТ (health=${HEALTH}, пул: Total=${HP_TOTAL} Free=${HP_FREE})"
 REASONS=()
-
+REC=""
 if [ "${MARK_FAIL}" = 1 ]; then
   REC="ОТКАТИТЬ"
   REASONS+=("лог движка: движок завершился при старте (краш/отказ) — хвост выше")
@@ -282,15 +297,25 @@ if [ "${MARK_NORAM}" = 1 ]; then
 fi
 
 if [ -z "${REC}" ]; then
-  if [ "${HEALTH:-0}" = 1 ]; then
-    if [ "${HP_TAKEN}" -gt 0 ]; then
+  if [ "${HEALTH}" = 1 ]; then
+    if [ "${HP_TOTAL}" -eq 0 ]; then
+      REC="ГОТОВО — замеряйте"
+      REASONS+=("health отвечает (порт ${PORT})"
+                "пула нет (HugePages_Total=0) — штатное состояние после отката")
+      if [ -n "${LOAD_S}" ]; then
+        REASONS+=("последняя загрузка заняла ${LOAD_S} с")
+      fi
+    elif [ "${HP_TAKEN}" -gt 0 ]; then
       REC="ГОТОВО — замеряйте"
       REASONS+=("health отвечает (порт ${PORT})"
                 "пул занят: ${HP_TAKEN} стр. = $((HP_TAKEN * 2)) МиБ")
     else
       REC="ОТКАТИТЬ пул"
       REASONS+=("health отвечает, но HugePages_Free = Total — пул пустует"
-                "strata-poly не вызывает MAP_HUGETLB (путь pinned.cu задействует только движок strata) → 12 ГиБ зарезервированы впустую, а make_room при этом дропает кэш каждый старт")
+                "strata-poly не вызывает MAP_HUGETLB (путь pinned.cu задействует только движок strata) → 12 ГиБ зарезервированы впустую")
+      if [ -n "${LOAD_S}" ]; then
+        REASONS+=("загрузка при пустом пуле шла ${LOAD_S} с — пул её только замедлял")
+      fi
     fi
   else
     if [ -z "${AGE_S}" ] && [ -z "${ENGINE_PID}" ]; then
@@ -326,7 +351,7 @@ if [ -z "${REC}" ]; then
   fi
 fi
 
-if [ "${HP_TAKEN}" -eq 0 ] && [ "${HEALTH:-0}" = 0 ]; then
+if [ "${HP_TAKEN}" -eq 0 ] && [ "${HP_TOTAL}" -gt 0 ] && [ "${HEALTH}" = 0 ]; then
   REASONS+=("HugePages_Free = Total — пул пустует: он только отнимает 12 ГиБ у чтения модели")
 fi
 if [ "${SWAP_USED}" -gt 0 ]; then
@@ -335,7 +360,7 @@ fi
 if [ "$(num "${PAUSED_N}")" -gt 0 ]; then
   REASONS+=("pacer останавливал движок (SIGSTOP ≤30 с) — короткие паузы сам по себе нормальны")
 fi
-if [ "${SEG_LOADED}" = 1 ] && [ "${HEALTH:-0}" = 0 ]; then
+if [ "${SEG_LOADED}" = 1 ] && [ "${HEALTH}" = 0 ]; then
   REASONS+=("в логе уже есть строки загрузки после старта — движок пишет, см. хвост выше")
 fi
 
