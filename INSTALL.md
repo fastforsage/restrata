@@ -341,12 +341,16 @@ docker exec restrata bash -c "strings /usr/local/bin/strata-poly | grep -E 'STRA
 
 ```bash
 ./manage.sh stop                              # mlock отдан — иначе пул не выделится
-echo 'vm.nr_hugepages=6144' | sudo tee /etc/sysctl.d/99-strata.conf   # 6144 × 2 МиБ = 12 ГиБ
-sudo sysctl --system
-grep HugePages_ /proc/meminfo                 # КОНТРОЛЬ: Total=6144 (иначе мало RAM/фрагментация —
-                                               # подождите выхода движка и повторите запись sysctl)
-./manage.sh start
-docker exec restrata grep -ai hugetlb /data/strata.log | tail -3   # движок подтвердил пул
+sync && sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'   # кэш модели (~24 ГБ) — главный вор пула:
+                                               # без этого ядро выделяет лишь часть (проверено03.12:
+                                               # Total=869 при одном только stop)
+sudo sh -c 'echo 1 > /proc/sys/vm/compact_memory'        # mlock фрагментировал память — нужен compaction
+sudo sysctl vm.nr_hugepages=6144              # 6144 × 2 МиБ = 12 ГиБ (файл 99-strata.conf уже на месте)
+grep HugePages_ /proc/meminfo                 # КОНТРОЛЬ: Total=6144; меньше — вставьте free -h и повторите
+./manage.sh start                             # (health сразу после старта может не ответить — движок
+                                               # грузит модель ~7 с, это нормально)
+docker exec restrata grep -ai hugetlb /data/strata.log | tail -3   # успех: "hugetlb 2 MB pages";
+                                               # не хватило: "MAP_HUGETLB unavailable (needed N...)"
 ./ab-prefill.sh --only baseline -t5000        # замер до/после
 ```
 Пул huge pages — это и есть арена экспертов (арена мапится `MAP_HUGETLB` из пула, а не сверх него),

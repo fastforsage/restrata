@@ -49,15 +49,23 @@ usage() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    # точные формы первыми: -t* матчит и сам -t
     -n) REQUESTS="${2:?}"; shift 2 ;;
     -t) TARGET_TOKENS="${2:?}"; shift 2 ;;
     -k) MAX_TOKENS="${2:?}"; shift 2 ;;
     -o) OUT="${2:?}"; shift 2 ;;
+    -n*) REQUESTS="${1#-n}"; shift ;;
+    -t*) TARGET_TOKENS="${1#-t}"; shift ;;
+    -k*) MAX_TOKENS="${1#-k}"; shift ;;
+    -o*) OUT="${1#-o}"; shift ;;
     --only) ONLY="${2:?}"; shift 2 ;;
     --dry) DRY=1; shift ;;
     -h|--help) usage ;;
     *) echo "неизвестный аргумент: $1 (см. --help)" >&2; exit 2 ;;
   esac
+done
+for v in "$REQUESTS" "$TARGET_TOKENS" "$MAX_TOKENS"; do
+  case "$v" in ''|*[!0-9]*) echo "нечисловое значение опции -n/-t/-k: '$v'" >&2; exit 2 ;; esac
 done
 
 log()  { printf '[ab] %s\n' "$*"; }
