@@ -114,7 +114,12 @@ if echo "$LOG" | grep -qi 'MAP_HUGETLB unavailable'; then
   exit 1
 fi
 if [ $((TOTAL - FREE)) -lt 256 ]; then
-  echo "ИТОГ: пул выделен (Total=$TOTAL), но движок его НЕ занял (Free=$FREE) — см. лог." >&2
+  echo "ИТОГ: пул выделен (Total=$TOTAL), но движок его НЕ занял (Free=$FREE)." >&2
+  echo "  Для strata-poly это ожидаемо: его сборка не вызывает MAP_HUGETLB (путь pinned.cu" >&2
+  echo "  задействует только движок strata) — пул для restrata пустой резерв 12 ГиБ," >&2
+  echo "  а кэш модели make_room при этом дропает каждый старт (холодные старты)." >&2
+  echo "  Откат: echo vm.nr_hugepages=0 | sudo tee /etc/sysctl.d/99-strata.conf && sudo sysctl --system" >&2
+  echo "  Подробный вердикт: ./hugepages-diag.sh" >&2
   exit 1
 fi
 echo "ИТОГ: пул выделен и занят ареной ($(( (TOTAL - FREE) * 2 )) МиБ из пула)."

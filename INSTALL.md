@@ -358,12 +358,19 @@ sudo sysctl vm.nr_hugepages=6144              # 6144 × 2 МиБ = 12 ГиБ (ф
 grep HugePages_ /proc/meminfo                 # КОНТРОЛЬ: Total=6144; меньше — вставьте free -h и повторите
 ./manage.sh start                             # (health сразу после старта может не ответить — движок
                                                # грузит модель ~7 с, это нормально)
-docker exec restrata grep -ai hugetlb /data/strata.log | tail -3   # успех: "hugetlb 2 MB pages";
-                                               # не хватило: "MAP_HUGETLB unavailable (needed N...)"
+grep -E 'HugePages_(Total|Free)' /proc/meminfo   # после старта: Free < Total — пул занят;
+                                               # Free = Total — пул пустует → откат (см. ниже)
+./hugepages-diag.sh                            # полный вердикт одним скриптом: ждать/откатить
 ./ab-prefill.sh --only baseline -t5000        # замер до/после
 ```
 Пул huge pages — это и есть арена экспертов (арена мапится `MAP_HUGETLB` из пула, а не сверх него),
-поэтому 12 ГиБ не удваиваются с mlock. Откат: `vm.nr_hugepages=0` в том же файле + перезагрузка.
+поэтому 12 ГиБ не удваиваются с mlock. **`strata-poly` этот путь не задействует**: `MAP_HUGETLB`
+живёт в `pinned.cu` и вызывается только из арены движка `strata` (expert_source), а `restrata`
+собирает `strata-poly` без него. Поэтому после старта смотрите на дельту `HugePages_Free`:
+не упал — пул для restrata пустой резерв 12 ГиБ (и make_room при этом дропает кэш каждый старт,
+отсюда долгие холодные старты) → откатывайте; вердикт одним скриптом — `./hugepages-diag.sh`.
+Откат: `vm.nr_hugepages=0` в том же файле + перезапуск:
+`echo vm.nr_hugepages=0 | sudo tee /etc/sysctl.d/99-strata.conf && sudo sysctl --system`.
 На хосте ровно с 32 ГиБ сначала проверьте `free -h` — зарезервированные страницы недоступны
 обычным приложениям.
 

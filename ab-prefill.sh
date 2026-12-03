@@ -233,8 +233,10 @@ PY
   fi
 }
 
-wait_health() {
-  local t0=$SECONDS elapsed hint=""
+wait_health() {  # $1 — offset лога на момент старта. Подсказка смотрит ТОЛЬКО на
+  # строки после него: лог append-only, иначе grep всего лога показывает старый
+  # «loaded in 7.3 s» прошлого успешного старта, а не текущий.
+  local t0=$SECONDS elapsed hint="" from="${1:-0}"
   while :; do
     if curl -fsS --max-time 3 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
       log "health OK через $((SECONDS - t0)) с"
@@ -242,11 +244,18 @@ wait_health() {
     fi
     elapsed=$((SECONDS - t0))
     if [ "$elapsed" -gt 900 ]; then
-      die "движок не поднялся за 15 мин (health ${PORT}) — смотрите ./manage.sh logs"
+      die "движок не поднялся за 15 мин (health ${PORT}) — ./manage.sh logs; при пуле huge pages: ./hugepages-diag.sh"
     fi
     if [ $((elapsed % 30)) -lt 5 ]; then
-      hint="$(docker exec "$CONTAINER" sh -c "grep -aE 'loaded in|session is up|experts in VRAM' $LOG 2>/dev/null | tail -n 1" 2>/dev/null || true)"
-      log "ждём движок ${elapsed} с… ${hint}"
+      # маркеры обоих движков: poly (loaded in / ready for requests), strata
+      # (session is up / expert arena / hugetlb) и серверный memory guard
+      hint="$(docker exec "$CONTAINER" sh -c "tail -n +$((from + 1)) $LOG 2>/dev/null | grep -aE 'loaded in|ready for requests|session is up|experts in VRAM|expert arena|hugetlb|MAP_HUGETLB unavailable|memory guard' | tail -n 1" 2>/dev/null || true)"
+      if [ -z "$hint" ]; then
+        # ни одного маркера — показать, где движок остановился: последняя строка
+        # сегмента текущего старта
+        hint="$(docker exec "$CONTAINER" sh -c "tail -n +$((from + 1)) $LOG 2>/dev/null | grep -a . | tail -n 1" 2>/dev/null || true)"
+      fi
+      log "ждём движок ${elapsed} с… ${hint:-с начала старта новых строк в логе нет}"
     fi
     sleep 5
   done
@@ -304,8 +313,10 @@ run_variant() {  # $1 = имя, $2 = назначения KEY=VAL[,KEY=VAL]
   fi
 
   if [ "$DRY" -eq 0 ]; then
+    local off0
+    off0="$(log_offset)"
     "${REPO_ROOT}/manage.sh" restart || die "restart не прошёл (вариант $name)"
-    wait_health
+    wait_health "$off0"
   fi
 
   offset="$(log_offset)"
@@ -369,8 +380,9 @@ done
 if [ "$DRY" -eq 0 ]; then
   log "возвращаю .env и перезапускаю контейнер…"
   restore_env
+  off_final="$(log_offset)"
   "${REPO_ROOT}/manage.sh" restart >/dev/null || log "финальный restart не прошёл — выполните ./manage.sh restart вручную"
-  wait_health
+  wait_health "$off_final"
 else
   restore_env
 fi
