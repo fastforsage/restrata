@@ -335,12 +335,24 @@ docker exec restrata bash -c "strings /usr/local/bin/strata-poly | grep -E 'STRA
 
 ### 9.4. Huge pages для залоченных экспертов
 
+**Сначала остановите контейнер**: ядро выделяет пул из свободной памяти в момент записи, а работающий
+движок держит ~10.6 ГБ mlock — без остановки `sysctl` молча выделит несколько страниц (проверено:
+при живом движке `HugePages_Total: 7` вместо 6144, замер идёт без huge pages и выигрыша нет).
+
 ```bash
+./manage.sh stop                              # mlock отдан — иначе пул не выделится
 echo 'vm.nr_hugepages=6144' | sudo tee /etc/sysctl.d/99-strata.conf   # 6144 × 2 МиБ = 12 ГиБ
-sudo sysctl --system    # столько RAM должно быть свободно прямо сейчас
-grep HugePages_ /proc/meminfo
+sudo sysctl --system
+grep HugePages_ /proc/meminfo                 # КОНТРОЛЬ: Total=6144 (иначе мало RAM/фрагментация —
+                                               # подождите выхода движка и повторите запись sysctl)
+./manage.sh start
+docker exec restrata grep -ai hugetlb /data/strata.log | tail -3   # движок подтвердил пул
+./ab-prefill.sh --only baseline -t5000        # замер до/после
 ```
-Откат: `vm.nr_hugepages=0` в том же файле + перезагрузка. На хосте ровно с 32 ГиБ сначала проверьте `free -h` — зарезервированные страницы недоступны обычным приложениям.
+Пул huge pages — это и есть арена экспертов (арена мапится `MAP_HUGETLB` из пула, а не сверх него),
+поэтому 12 ГиБ не удваиваются с mlock. Откат: `vm.nr_hugepages=0` в том же файле + перезагрузка.
+На хосте ровно с 32 ГиБ сначала проверьте `free -h` — зарезервированные страницы недоступны
+обычным приложениям.
 
 ### 9.5. Что НЕ действует на `strata-poly` (не ищите)
 
