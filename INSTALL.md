@@ -339,6 +339,15 @@ docker exec restrata bash -c "strings /usr/local/bin/strata-poly | grep -E 'STRA
 движок держит ~10.6 ГБ mlock — без остановки `sysctl` молча выделит несколько страниц (проверено:
 при живом движке `HugePages_Total: 7` вместо 6144, замер идёт без huge pages и выигрыша нет).
 
+Основной путь — скрипт (сам делает stop → drop_caches → compact → sysctl → контроль
+`Total=6144` → start → ждёт health → проверяет, что движок пул занял):
+
+```bash
+./setup-hugepages.sh                          # 6144 × 2 МиБ = 12 ГиБ; --help: --pages/--no-start/--force
+```
+
+Та же последовательность вручную (если нужно разобрать сбой по шагам):
+
 ```bash
 ./manage.sh stop                              # mlock отдан — иначе пул не выделится
 sync && sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'   # кэш модели (~24 ГБ) — главный вор пула:
