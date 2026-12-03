@@ -193,8 +193,9 @@ pool = [
 rng = random.Random(20261130 + seed)
 order = pool[:]
 rng.shuffle(order)
-# target — заявленные токены; в среднем предложение пула ~12 слов ~ 30 токенов (RU/EN + nonce)
-need = max(10, round(target / 30))
+# target — заявленные токены; по замеру от 2026-12-03: при цели5000 выходило ~4155 (0.83),
+# поэтому делим на25, а не на30 (RU/EN пул, nonce ~3 доп. токена на предложение)
+need = max(10, round(target / 25))
 words, idx, cycles = [], 0, 0
 while len(words) < need:
     if idx == len(order):
@@ -329,6 +330,14 @@ run_variant() {  # $1 = имя, $2 = назначения KEY=VAL[,KEY=VAL]
     echo "## ${name}  (${assigns:-.env без изменений}, $((SECONDS - t0)) с на вариант)"
     power_snapshot | sed 's/^/   /'
     cat "$f"
+    # подтверждения включения переключателей из лога этого запуска (если движок пишет)
+    local engage
+    engage="$(docker exec "$CONTAINER" sh -c "tail -n +$(( offset + 1 )) $LOG" 2>/dev/null \
+      | grep -aE 'STRATA_POLY_STREAM_STAGE:|STAGED_TILES' | head -n 2 || true)"
+    if [ -n "$engage" ]; then
+      echo "   подтверждение:"
+      printf '%s\n' "$engage" | sed 's/^/     /'
+    fi
     echo
   } >> "$OUT"
 
