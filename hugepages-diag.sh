@@ -49,8 +49,8 @@ probe_get() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -n 1; }
 
 # ---------------------------------------------------------------- 0. общий статус
 section "0. ./manage.sh status (compose ps, health, VRAM/RAM/VmLck, btrfs)"
-timeout 60 "${REPO_ROOT}/manage.sh" status 2>&1 || \
-  echo "  (manage.sh status не завершился за 60 с — продолжаем)"
+timeout 30 "${REPO_ROOT}/manage.sh" status 2>&1 || \
+  echo "  (manage.sh status не завершился за 30 с — продолжаем)"
 
 # ---------------------------------------------------------------- 1. пул и память
 section "1. Пул huge pages и память хоста"
@@ -103,6 +103,8 @@ if container_running; then
     echo "DELTA_CPU=$((cpu2 - cpu1))"
     echo "DELTA_READ=$((rd2 - rd1))"
     echo "DELTA_MAJFLT=$((mf2 - mf1))"
+    echo "READ_TOTAL=${rd2}"
+    echo "MAJFLT_TOTAL=${mf2}"
   ' 2>/dev/null || true)"
   ENGINE_PID="$(probe_get "${PROBE}" PID)"
   WCHAN="$(probe_get "${PROBE}" wchan)"
@@ -110,10 +112,17 @@ if container_running; then
   DELTA_READ="$(num "$(probe_get "${PROBE}" DELTA_READ)")"
   DELTA_MAJFLT="$(num "$(probe_get "${PROBE}" DELTA_MAJFLT)")"
   if [ -n "${ENGINE_PID}" ]; then
-    printf '%s\n' "${PROBE}" | grep -E "^(State|VmRSS|VmLck|VmSwap|Threads|wchan)=" | sed 's/^/  /'
+    printf '%s\n' "${PROBE}" | grep -E "^(State|VmRSS|VmLck|VmSwap|Threads):|^wchan=" | sed 's/^/  /'
+    READ_TOTAL="$(num "$(probe_get "${PROBE}" READ_TOTAL)")"
+    MAJFLT_TOTAL="$(num "$(probe_get "${PROBE}" MAJFLT_TOTAL)")"
     kv "за 5 с, CPU тиков:" "${DELTA_CPU}"
     kv "за 5 с, прочитано:" "$((DELTA_READ / 1024)) КиБ (read_bytes с диска)"
     kv "за 5 с, major-faults:" "${DELTA_MAJFLT} (страницы введены с диска)"
+    kv "прочитано с диска всего:" "$((READ_TOTAL / 1048576)) МиБ (read_bytes процесса)"
+    kv "введено с диска всего:" "≈ $((MAJFLT_TOTAL * 4096 / 1073741824)) ГБ (major-faults × 4 КиБ)"
+    echo "  Процессы контейнера:"
+    docker exec "${CONTAINER}" ps -eo pid,stat,etime,rss,args 2>/dev/null | head -n 12 | sed 's/^/    /' \
+      || echo "    (ps недоступен)"
   else
     echo "  Процесс strata-poly в контейнере не найден (ещё не запущен или упал)."
   fi
@@ -241,6 +250,18 @@ else
   echo "  (нет /proc/pressure/io)"
 fi
 echo "  some avg10 > 10 — процесс(ы) реально страдают от нехватки/диска."
+echo
+echo "  OOM / убийства процессов (dmesg):"
+if dmesg -T >/dev/null 2>&1; then
+  OOM_LINES="$(dmesg -T 2>/dev/null | grep -aiE "killed process|out of memory|oom-kill" | tail -n 6 || true)"
+  if [ -n "${OOM_LINES}" ]; then
+    printf '%s\n' "${OOM_LINES}" | sed 's/^/    /'
+  else
+    echo "    (записей нет)"
+  fi
+else
+  echo "    dmesg недоступен без root — при подозрении на OOM: sudo dmesg -T | grep -iE 'oom|killed' | tail"
+fi
 
 # ---------------------------------------------------------------- 6. вердикт
 section "6. ВЕРДИКТ"
@@ -305,6 +326,9 @@ if [ -z "${REC}" ]; then
   fi
 fi
 
+if [ "${HP_TAKEN}" -eq 0 ] && [ "${HEALTH:-0}" = 0 ]; then
+  REASONS+=("HugePages_Free = Total — пул пустует: он только отнимает 12 ГиБ у чтения модели")
+fi
 if [ "${SWAP_USED}" -gt 0 ]; then
   REASONS+=("своп задействован: $((SWAP_USED / 1024)) МиБ — памяти не хватает (довод к откату)")
 fi
