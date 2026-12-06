@@ -1,0 +1,13 @@
+--- a/engine/cmake/strata_poly.cmake
++++ b/engine/cmake/strata_poly.cmake
+@@ -227,6 +227,10 @@
+   target_link_libraries(poly_expert_parity PRIVATE strata_poly_mmq strata_kernels strata_quant
+                                                   ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target}
+                                                   Threads::Threads)
++  # restrata §9.7: poly-калибровка rocBLAS-решений — гейт фазы 0 (решения/разброс на этой карте) и таблица
++  # STRATA_POLY_ROCBLAS_TUNING_V1 для фазы B. Бинарь уезжает в образ (Dockerfile restrata).
++  add_executable(tune_rocblas_poly ${CMAKE_SOURCE_DIR}/../poly-tools/tune_rocblas_poly.cpp)
++  target_link_libraries(tune_rocblas_poly PRIVATE hip::host roc::rocblas)
+   # a read with the draft block repeats bit for bit; needs the model file, so it is run by hand:
+   # poly_draft_race_test MODEL.gguf [RUNS] [LAYER_SPLIT]
+   add_executable(poly_draft_race_test src/poly/draft_race_test.cpp src/poly/engine.cpp src/poly/expert_card.cpp src/poly/glm5next.cpp
