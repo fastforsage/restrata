@@ -1,11 +1,13 @@
 --- a/engine/cmake/strata_poly.cmake
 +++ b/engine/cmake/strata_poly.cmake
-@@ -227,6 +227,10 @@
+@@ -227,6 +227,12 @@
    target_link_libraries(poly_expert_parity PRIVATE strata_poly_mmq strata_kernels strata_quant
                                                    ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target}
                                                    Threads::Threads)
 +  # restrata §9.7: poly-калибровка rocBLAS-решений — гейт фазы 0 (решения/разброс на этой карте) и таблица
 +  # STRATA_POLY_ROCBLAS_TUNING_V1 для фазы B. Бинарь уезжает в образ (Dockerfile restrata).
++  # roc::rocblas в этом билде не определён (hip_backend включается только при STRATA_ENABLE_HIP) — ищем сами.
++  find_package(rocblas CONFIG REQUIRED)
 +  add_executable(tune_rocblas_poly ${CMAKE_SOURCE_DIR}/../poly-tools/tune_rocblas_poly.cpp)
 +  target_link_libraries(tune_rocblas_poly PRIVATE hip::host roc::rocblas)
    # a read with the draft block repeats bit for bit; needs the model file, so it is run by hand:
