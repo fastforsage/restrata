@@ -329,22 +329,38 @@ for card in sorted(d):
     v = d[card]
     if not isinstance(v, dict):
         continue
-    def pick(*keys):
+    def norm(vv):
+        t = str(vv).strip()
+        return t.rstrip("%").split()[0] if t else "-"
+    def pick(keys, contains=None, avoid=None):
+        # точные имена ROCm разных версий, затем substring-фолбэк:
+        # ROCm 10.1 отдаёт Current/Average в других формулировках
         for k in keys:
             if k in v:
-                t = str(v[k]).strip()
-                if t:
-                    return t.rstrip("%").split()[0]
+                t = norm(v[k])
+                if t != "-":
+                    return t
+        if contains:
+            for k in v:
+                lk = k.lower()
+                if contains in lk and (avoid is None or avoid not in lk):
+                    t = norm(v[k])
+                    if t != "-":
+                        return t
         return "-"
-    busy = pick("GPU use (%)", "GPU Utilization (%)", "GPU use")
-    sclk = pick("Average Graphics Clock Frequency (MHz)", "Max Graphics Clock Frequency (MHz)",
-                "Average sclk (MHz)", "sclk (MHz)", "sclk")
-    mclk = pick("Average Memory Clock Frequency (MHz)", "Current Memory Clock Frequency (MHz)",
-                "Average mclk (MHz)", "mclk (MHz)", "mclk")
-    power = pick("Average Graphics Package Power (W)", "Average Package Power (W)",
-                 "Graphics Package Power (W)", "power (W)")
-    tedge = pick("Temperature (Sensor edge) (C)", "Temperature (Sensor edge)", "edge temp (C)")
-    tjunc = pick("Temperature (Sensor junction) (C)", "Temperature (Sensor junction)", "junction temp (C)")
+    busy = pick(("GPU use (%)", "GPU Utilization (%)", "GPU use"), contains="gpu use")
+    sclk = pick(("Average Graphics Clock Frequency (MHz)", "Max Graphics Clock Frequency (MHz)",
+                 "Current Graphics Clock Frequency (MHz)", "Average sclk (MHz)", "sclk (MHz)", "sclk"),
+                contains="graphics clock")
+    mclk = pick(("Average Memory Clock Frequency (MHz)", "Current Memory Clock Frequency (MHz)",
+                 "Average mclk (MHz)", "mclk (MHz)", "mclk"), contains="memory clock")
+    power = pick(("Average Graphics Package Power (W)", "Average Package Power (W)",
+                  "Current Graphics Package Power (W)", "Graphics Package Power (W)", "power (W)"),
+                 contains="power", avoid="limit")
+    tedge = pick(("Temperature (Sensor edge) (C)", "Temperature (Sensor edge)", "edge temp (C)"),
+                 contains="sensor edge")
+    tjunc = pick(("Temperature (Sensor junction) (C)", "Temperature (Sensor junction)", "junction temp (C)"),
+                 contains="sensor junction")
     if busy == "-" and power == "-" and sclk == "-":
         continue
     print("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (ts, card, busy, sclk, mclk, power, tedge, tjunc))
@@ -409,7 +425,8 @@ def stat(vals, unit, nd=0):
         return None
     return f"средн {fmt(a, nd)} / max {fmt(m, nd)} {unit}"
 main = max(g, key=lambda c: avg([x[0] for x in g[c]]) or 0)
-lines = [f"сэмплов {len(rows)}, период ~2 с (окно: прогрев + замеры)"]
+ticks = len({p[0] for p in rows})
+lines = [f"зондов {ticks} (строк {len(rows)}), период ~2 с (окно: прогрев + замеры)"]
 for card in sorted(g):
     sm = g[card]
     bs = [x[0] for x in sm]
