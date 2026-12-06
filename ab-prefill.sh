@@ -17,7 +17,7 @@
 #   ./ab-prefill.sh --dry                    # без перезапусков: один прогон на текущем окружении
 #
 # Результат: таблица в stdout и файл ab-prefill-results-<время>.txt — его и скиньте.
-# Пока идут прогрев и замеры, параллельно семплится GPU (rocm-smi раз в ~2 с):
+# Пока идут прогрев и замеры, параллельно семплится GPU (amd-smi/rocm-smi раз в ~2 с):
 # busy/частоты/ватты/температуры — секция «GPU-диагностика» в конце; в шапке отчёта —
 # какой образ собран (для сравнения «старый/новый образ» из INSTALL §9.8.3).
 
@@ -313,21 +313,47 @@ power_snapshot() {
 # ли карта в лимит питания (INSTALL §9.8.2) или недогружена — тогда узкое место
 # в ядрах (§9.7). rocm-smi читает sysfs, нагрузки замеру не даёт.
 gpu_sample_once() {
-  # ROCm 10.1: rocm-smi объявлен устаревшим и кидает map::at (на риге — из-за
-  # второй карты с SCLK=N/A), из-за чего в JSON теряются power/sclk. Поэтому
-  # берём ОБА источника: JSON (busy/junction/mclk) + текстовую таблицу rocm-smi
-  # (power/sclk/GPU%), текстом закрываем пробелы JSON.
-  local json txt
+  # Источники (каждый тик — оба, слияние в одном python):
+  #   amd-smi metric -u -p -c -t --json — приоритет: официальная замена
+  #     rocm-smi (ROCm ≥7), на риге не падает (rocm-smi кидает map::at на iGPU);
+  #   rocm-smi JSON + Concise-текст — фолбэк и заполнитель: junction и страховка,
+  #     если формат amd-smi сменился (rocm-smi в ROCm 10.1 объявлен устаревшим).
+  local amjson json txt
+  amjson=""
+  if command -v amd-smi >/dev/null 2>&1; then
+    amjson="$(amd-smi metric -u -p -c -t --json 2>/dev/null || true)"
+  fi
   json="$(rocm-smi --showuse --showclocks --showpower --showtemp --json 2>/dev/null || true)"
   txt="$(rocm-smi 2>/dev/null || true)"
-  [ -n "$json" ] || [ -n "$txt" ] || return 0
-  ROCM_JSON="$json" ROCM_TXT="$txt" python3 -c '
+  [ -n "$amjson" ] || [ -n "$json" ] || [ -n "$txt" ] || return 0
+  AMD_JSON="$amjson" ROCM_JSON="$json" ROCM_TXT="$txt" python3 -c '
 import os, json, time, re
 ts = int(time.time())
+
+def num(v):
+    if isinstance(v, dict):
+        v = v.get("value")
+        if v is None:
+            return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    t = str(v).strip().rstrip("%")
+    if not t or t.upper() == "N/A":
+        return None
+    try:
+        return float(t)
+    except Exception:
+        return None
+
 def norm(vv):
     t = str(vv).strip()
     return t.rstrip("%").split()[0] if t else "-"
+
 data = {}
+
+# ---------- rocm-smi: JSON ----------
 try:
     d = json.loads(os.environ.get("ROCM_JSON", ""))
 except Exception:
@@ -366,8 +392,8 @@ if isinstance(d, dict):
         f["tjunc"] = pick(("Temperature (Sensor junction) (C)", "Temperature (Sensor junction)", "junction temp (C)"),
                           contains="sensor junction")
         data[card] = f
-# текстовая таблица rocm-smi (Concise Info) — формат этого рига:
-# 0  1  0x66a1,  52718  36.0°C  17.0W  N/A, N/A, 0  860Mhz  350Mhz  9.41%  auto  190.0W  95%  0%
+
+# ---------- rocm-smi: текст Concise (формат рига) ----------
 pat = re.compile(
     r"^\s*(\d+)\s+\d+\s+\S+\s+\S+\s+"
     r"(\S+)\s+(\S+)\s+"
@@ -401,6 +427,87 @@ for ln in os.environ.get("ROCM_TXT", "").splitlines():
     for k, val in vals.items():
         if f.get(k, "-") == "-" and val != "-":
             f[k] = val
+
+# ---------- amd-smi: приоритетный overlay ----------
+raw = os.environ.get("AMD_JSON", "")
+try:
+    a = json.loads(raw) if raw.strip() else None
+except Exception:
+    a = None
+items = None
+if isinstance(a, dict):
+    for key in ("gpu_data", "gpus", "gpu"):
+        if isinstance(a.get(key), list):
+            items = a[key]
+            break
+    if items is None:
+        for v in a.values():
+            if isinstance(v, list) and v and isinstance(v[0], dict):
+                items = v
+                break
+    if items is None:
+        items = [a]
+elif isinstance(a, list):
+    items = a
+if items:
+    for i, g in enumerate(items):
+        if not isinstance(g, dict):
+            continue
+        idx = None
+        for k in ("gpu", "index", "gpu_id", "id"):
+            n = num(g.get(k))
+            if n is not None and float(n).is_integer():
+                idx = int(n)
+                break
+        card = "card%d" % (idx if idx is not None else i)
+        leaves = []
+        def walk(o, path):
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    walk(v, path + [str(k).lower()])
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v, path)
+            else:
+                leaves.append((".".join(path), o))
+        walk(g, [])
+        def find_any(preds):
+            for pred in preds:
+                for path, v in leaves:
+                    if num(v) is not None and pred(path):
+                        return num(v)
+            return None
+        def last(path):
+            return path.split(".")[-1]
+        vals = {
+            "busy": find_any([
+                lambda p: "gfx" in p and ("usage" in p or "utiliz" in p),
+                lambda p: ("usage" in p or "utiliz" in p) and "mem" not in p and "vram" not in p,
+                lambda p: last(p) in ("usage", "utilization", "utiliz")]),
+            "power": find_any([
+                lambda p: "power" in p and "limit" not in p and "cap" not in p
+                          and ("current" in p or "average" in p or "socket" in p or last(p) == "power"),
+                lambda p: "power" in p and "limit" not in p and "cap" not in p]),
+            "sclk": find_any([
+                lambda p: "gfx" in p and "clock" in p and ("current" in p or "avg" in p or "average" in p),
+                lambda p: "gfx" in p and "clock" in p,
+                lambda p: "gfx" in p and last(p) in ("clock", "clk")]),
+            "mclk": find_any([
+                lambda p: ("mem" in p or "memory" in p) and ("clock" in p or "clk" in p)]),
+            "tedge": find_any([
+                lambda p: last(p) == "edge",
+                lambda p: "edge" in p and "temp" in p]),
+            "tjunc": find_any([
+                lambda p: "hotspot" in p,
+                lambda p: last(p) == "junction"]),
+        }
+        if any(v is not None for v in vals.values()):
+            base = data.setdefault(card, {})
+            for k, val in vals.items():
+                if val is not None:
+                    base[k] = "%g" % val
+
+# ---------- emit ----------
 for card in sorted(data):
     f = data[card]
     if f.get("busy", "-") == "-" and f.get("power", "-") == "-" and f.get("sclk", "-") == "-":
