@@ -17,6 +17,9 @@
 #   ./ab-prefill.sh --dry                    # без перезапусков: один прогон на текущем окружении
 #
 # Результат: таблица в stdout и файл ab-prefill-results-<время>.txt — его и скиньте.
+# Пока идут прогрев и замеры, параллельно семплится GPU (rocm-smi раз в ~2 с):
+# busy/частоты/ватты/температуры — секция «GPU-диагностика» в конце; в шапке отчёта —
+# какой образ собран (для сравнения «старый/новый образ» из INSTALL §9.8.3).
 
 set -u
 
@@ -32,6 +35,8 @@ MAX_TOKENS=64
 DRY=0
 ONLY=""
 OUT=""
+GPU_PID=""
+GPU_FILE=""
 
 # вариант|KEY=VAL[,KEY=VAL...]  (baseline пустой = .env как есть)
 VARIANTS=(
@@ -125,7 +130,7 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 if [ "$(sed -n 's/^HugePages_Total:[[:space:]]*//p' /proc/meminfo 2>/dev/null || echo 0)" = "0" ]; then
-  log "подсказка: huge pages не выставлены (INSTALL.md §9.4: vm.nr_hugepages=6144, апстрим мерил +6.6% префила)"
+  log "подсказка: huge pages не выставлены — для restrata это НОРМА: пул poly не использует, замер стенда 307.7 (с пулом) → 344.2 (без), INSTALL.md §9.4"
 fi
 
 TMP="$(mktemp -d /tmp/ab-prefill.XXXXXX)"
@@ -136,6 +141,7 @@ restore_env() {
 # EXIT: при любом выходе (успех, die, Ctrl-C) вернуть .env, если бэкап ещё лежит;
 # на штатном пути бэкап удаляется перед финальной таблицей — сообщение не появится.
 on_exit() {
+  [ -n "${GPU_PID:-}" ] && { kill "$GPU_PID" 2>/dev/null || true; }
   rm -rf "$TMP"
   if [ -f "$BAK" ]; then
     restore_env
@@ -283,17 +289,165 @@ wanted() {  # имя варианта входит в --only?
 MANIFEST="$TMP/manifest"
 : > "$MANIFEST"
 
+IMG_NAME="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null || true)"
+IMG_NAME="${IMG_NAME:-fastforsage/restrata-gfx906:latest}"
+IMG_CREATED="$(docker image inspect "$IMG_NAME" --format '{{.Created}}' 2>/dev/null | cut -d. -f1)"
 {
   echo "# A/B-замер префила strata-poly — $(date '+%Y-%m-%d %H:%M %Z')"
   echo "# модель: $(env_get STRATA_MODEL) | context: $(env_get STRATA_CONTEXT) | порт: ${PORT}"
+  echo "# образ: ${IMG_NAME} | создан: ${IMG_CREATED:-?} UTC"
   echo "# промпт-цель: ~${TARGET_TOKENS} токенов (оценка; факт — в строках прогрева), замеров: ${REQUESTS}, ответ: ${MAX_TOKENS} ток."
   echo "#"
 } > "$OUT"
+log "образ: ${IMG_NAME} (создан ${IMG_CREATED:-?} UTC)"
 
 power_snapshot() {
   if command -v rocm-smi >/dev/null 2>&1; then
     rocm-smi --showpower --showtemp 2>/dev/null | grep -aiE 'power|temperature' | head -n 4 || true
   fi
+}
+
+# ---------------------------------------------------- GPU-семплер (rocm-smi)
+# На окно прогрева+замеров раз в ~2 с пишем по картам: busy, sclk, mclk, ватты,
+# край/джанкшн температуры. Итог — блок «GPU-диагностика» в отчёте: видно, упирается
+# ли карта в лимит питания (INSTALL §9.8.2) или недогружена — тогда узкое место
+# в ядрах (§9.7). rocm-smi читает sysfs, нагрузки замеру не даёт.
+gpu_sample_once() {
+  local raw
+  raw="$(rocm-smi --showuse --showclocks --showpower --showtemp --json 2>/dev/null)" \
+    || raw="$(rocm-smi --showuse --json 2>/dev/null)" \
+    || return 0
+  [ -n "$raw" ] || return 0
+  printf '%s' "$raw" | python3 -c '
+import sys, json, time
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+ts = int(time.time())
+for card in sorted(d):
+    v = d[card]
+    if not isinstance(v, dict):
+        continue
+    def pick(*keys):
+        for k in keys:
+            if k in v:
+                t = str(v[k]).strip()
+                if t:
+                    return t.rstrip("%").split()[0]
+        return "-"
+    busy = pick("GPU use (%)", "GPU Utilization (%)", "GPU use")
+    sclk = pick("Average Graphics Clock Frequency (MHz)", "Max Graphics Clock Frequency (MHz)",
+                "Average sclk (MHz)", "sclk (MHz)", "sclk")
+    mclk = pick("Average Memory Clock Frequency (MHz)", "Current Memory Clock Frequency (MHz)",
+                "Average mclk (MHz)", "mclk (MHz)", "mclk")
+    power = pick("Average Graphics Package Power (W)", "Average Package Power (W)",
+                 "Graphics Package Power (W)", "power (W)")
+    tedge = pick("Temperature (Sensor edge) (C)", "Temperature (Sensor edge)", "edge temp (C)")
+    tjunc = pick("Temperature (Sensor junction) (C)", "Temperature (Sensor junction)", "junction temp (C)")
+    if busy == "-" and power == "-" and sclk == "-":
+        continue
+    print("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (ts, card, busy, sclk, mclk, power, tedge, tjunc))
+' || true
+}
+
+gpu_sampler_start() {
+  command -v rocm-smi >/dev/null 2>&1 || { log "  GPU: rocm-smi не найден — семплер выключен"; return 0; }
+  : > "$GPU_FILE"
+  ( while :; do gpu_sample_once >> "$GPU_FILE"; sleep 2; done ) &
+  GPU_PID=$!
+}
+
+gpu_sampler_stop() {
+  if [ -n "$GPU_PID" ]; then
+    kill "$GPU_PID" 2>/dev/null || true
+    wait "$GPU_PID" 2>/dev/null || true
+    GPU_PID=""
+  fi
+}
+
+gpu_report() {  # $1 = файл сэмплов, $2 = файл блока для отчёта; в log — компакт по самой занятой карте
+  local compact
+  compact="$(python3 - "$1" "$2" <<'PY'
+import sys, pathlib
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+rows = []
+if src.exists():
+    for ln in src.read_text(encoding="utf-8", errors="replace").splitlines():
+        p = ln.split("\t")
+        if len(p) >= 8:
+            rows.append(p)
+def num(x):
+    try:
+        return float(x)
+    except Exception:
+        return None
+if not rows:
+    dst.write_text("нет сэмплов rocm-smi (флаги не поддержались или карта не видна)\n", encoding="utf-8")
+    print("нет сэмплов rocm-smi")
+    raise SystemExit
+from collections import defaultdict
+g = defaultdict(list)
+for p in rows:
+    b = num(p[2])
+    if b is None:
+        continue
+    g[p[1]].append((b, num(p[3]), num(p[4]), num(p[5]), num(p[6]), num(p[7])))
+if not g:
+    dst.write_text("сэмплы есть, но числовых busy нет\n", encoding="utf-8")
+    print("нет числовых данных")
+    raise SystemExit
+def avg(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+def fmt(x, nd=0):
+    return "—" if x is None else f"{x:.{nd}f}"
+def stat(vals, unit, nd=0):
+    a = avg(vals)
+    m = max((x for x in vals if x is not None), default=None)
+    if a is None and m is None:
+        return None
+    return f"средн {fmt(a, nd)} / max {fmt(m, nd)} {unit}"
+main = max(g, key=lambda c: avg([x[0] for x in g[c]]) or 0)
+lines = [f"сэмплов {len(rows)}, период ~2 с (окно: прогрев + замеры)"]
+for card in sorted(g):
+    sm = g[card]
+    bs = [x[0] for x in sm]
+    loaded = [x for x in sm if x[0] >= 50]
+    head = f"- {card}: busy {min(bs):.0f}–{max(bs):.0f}% (средн {sum(bs)/len(bs):.0f})"
+    if loaded:
+        parts = [q for q in (stat([x[3] for x in loaded], "Вт"),
+                             stat([x[1] for x in loaded], "МГц")) if q]
+        line = head + f"; под нагрузкой (busy≥50%, {len(loaded)} сэмплов): " + \
+            (", ".join(parts) if parts else "нет чисел")
+        tj = stat([x[5] for x in loaded], "°C")
+        if tj:
+            line += f"; junction {tj}"
+        mc = avg([x[2] for x in loaded])
+        if mc is not None:
+            line += f"; mclk средн {mc:.0f} МГц"
+        lines.append(line)
+    else:
+        lines.append(head + "; под нагрузкой сэмплов нет")
+dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
+ms = g[main]
+mbs = [x[0] for x in ms]
+mloaded = [x for x in ms if x[0] >= 50]
+msg = f"{main}: busy {min(mbs):.0f}–{max(mbs):.0f}% (средн {sum(mbs)/len(mbs):.0f})"
+if mloaded:
+    pw = stat([x[3] for x in mloaded], "Вт")
+    if pw:
+        msg += f", power {pw}"
+    sc = stat([x[1] for x in mloaded], "МГц")
+    if sc:
+        msg += f", sclk {sc}"
+    msg += f", сэмплов {len(ms)} (под нагрузкой {len(mloaded)})"
+else:
+    msg += ", нагрузки не было"
+print(msg)
+PY
+)"
+  log "  GPU: ${compact}"
 }
 
 run_variant() {  # $1 = имя, $2 = назначения KEY=VAL[,KEY=VAL]
@@ -323,6 +477,9 @@ run_variant() {  # $1 = имя, $2 = назначения KEY=VAL[,KEY=VAL]
   [ "$offset" -gt 0 ] || die "не удалось получить offset лога $LOG (контейнер $CONTAINER?)"
   : > "$f"
 
+  GPU_FILE="$TMP/${name}.gpu"
+  gpu_sampler_start
+
   # прогрев (первый запрос после загрузки — не считаем)
   build_prompt "$TMP/warm.txt" 0 "$TARGET_TOKENS"
   log "  прогрев…"
@@ -344,6 +501,8 @@ run_variant() {  # $1 = имя, $2 = назначения KEY=VAL[,KEY=VAL]
     die "после запросов нет строк 'strata serve: prompt' в $LOG — пришлите лог вручную"
   fi
   printf '%s\n' "$lines" > "$f"
+  gpu_sampler_stop
+  gpu_report "$GPU_FILE" "$TMP/${name}.gpu.txt"
 
   {
     echo "## ${name}  (${assigns:-.env без изменений}, $((SECONDS - t0)) с на вариант)"
@@ -440,13 +599,29 @@ for name, _, s in rows:
     if s and base and name != "baseline" and base["pp"] > 0:
         deltas.append(f"  {name}: {s['pp'] - base['pp']:+.1f} ток/с ({100.0 * (s['pp'] / base['pp'] - 1):+.1f}%)")
 
+any_reused = any(s["reused"] for _, _, s in rows if s)
+gpu_secs = []
+for name, _, _ in rows:
+    gf = pathlib.Path(tmp) / f"{name}.gpu.txt"
+    if gf.exists():
+        body = gf.read_text(encoding="utf-8", errors="replace").rstrip()
+        if body:
+            gpu_secs += [f"### {name}", body, ""]
+verdict = (
+    "⚠️ reused ≠ 0 = prompt-cache попал в замер — результат недостоверен, перезапустите вариант."
+    if any_reused else
+    "✓ reused = 0 во всех вариантах — prompt-cache в замер не попал."
+)
 text = "\n".join([
     "", "## Итоговая таблица (prefill = чтение промпта)", "",
     *table, "",
     f"Прогрев (первый запрос, не в таблице): " +
     ", ".join(f"{n}={s['warm_pp']:.1f} ток/с" for n, _, s in rows if s), "",
     "Дельты к baseline:", *(deltas or ["  —"]), "",
-    "⚠️ reused ≠ 0 = prompt-cache попал в замер — результат недостоверен, перезапустите вариант.", "",
+    verdict, "",
+    *(["## GPU-диагностика (rocm-smi, период ~2 с, окно прогрев + замеры)", ""]
+      if gpu_secs else []),
+    *gpu_secs,
 ])
 with open(out, "a", encoding="utf-8") as f:
     f.write(text)
