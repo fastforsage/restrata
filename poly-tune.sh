@@ -15,7 +15,7 @@ command -v docker >/dev/null || die "нет docker"
 docker inspect -f '{{.State.Running}}' restrata 2>/dev/null | grep -q true \
   || die "контейнер restrata не запущен — ./manage.sh start"
 docker exec restrata test -x /usr/local/bin/tune_rocblas_poly \
-  || die "в образе нет tune_rocblas_poly — обновите образ (git pull && пересобранный latest)"
+  || die "нет tune_rocblas_poly в запущенном контейнере — образ опубликован позже его старта: docker pull fastforsage/restrata-gfx906:latest && ./manage.sh restart"
 
 log "калибровка (GPU должен простаивать, запросы не шлить)"
 log "тюнер: tune_rocblas_poly --tuning-out $OUT $*"

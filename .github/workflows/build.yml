@@ -144,6 +144,7 @@ jobs:
             set -eux
             test -x /usr/local/bin/restrata
             test -L /usr/local/bin/strata-poly
+            test -x /usr/local/bin/tune_rocblas_poly
             LD_LIBRARY_PATH=/opt/rocm/lib ldd /usr/local/bin/restrata
             set +e
             out="$(LD_LIBRARY_PATH=/opt/rocm/lib /usr/local/bin/restrata --help 2>&1)"
