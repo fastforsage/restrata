@@ -313,57 +313,101 @@ power_snapshot() {
 # ли карта в лимит питания (INSTALL §9.8.2) или недогружена — тогда узкое место
 # в ядрах (§9.7). rocm-smi читает sysfs, нагрузки замеру не даёт.
 gpu_sample_once() {
-  local raw
-  raw="$(rocm-smi --showuse --showclocks --showpower --showtemp --json 2>/dev/null)" \
-    || raw="$(rocm-smi --showuse --json 2>/dev/null)" \
-    || return 0
-  [ -n "$raw" ] || return 0
-  printf '%s' "$raw" | python3 -c '
-import sys, json, time
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    sys.exit(0)
+  # ROCm 10.1: rocm-smi объявлен устаревшим и кидает map::at (на риге — из-за
+  # второй карты с SCLK=N/A), из-за чего в JSON теряются power/sclk. Поэтому
+  # берём ОБА источника: JSON (busy/junction/mclk) + текстовую таблицу rocm-smi
+  # (power/sclk/GPU%), текстом закрываем пробелы JSON.
+  local json txt
+  json="$(rocm-smi --showuse --showclocks --showpower --showtemp --json 2>/dev/null || true)"
+  txt="$(rocm-smi 2>/dev/null || true)"
+  [ -n "$json" ] || [ -n "$txt" ] || return 0
+  ROCM_JSON="$json" ROCM_TXT="$txt" python3 -c '
+import os, json, time, re
 ts = int(time.time())
-for card in sorted(d):
-    v = d[card]
-    if not isinstance(v, dict):
-        continue
-    def norm(vv):
-        t = str(vv).strip()
-        return t.rstrip("%").split()[0] if t else "-"
-    def pick(keys, contains=None, avoid=None):
-        # точные имена ROCm разных версий, затем substring-фолбэк:
-        # ROCm 10.1 отдаёт Current/Average в других формулировках
-        for k in keys:
-            if k in v:
-                t = norm(v[k])
-                if t != "-":
-                    return t
-        if contains:
-            for k in v:
-                lk = k.lower()
-                if contains in lk and (avoid is None or avoid not in lk):
+def norm(vv):
+    t = str(vv).strip()
+    return t.rstrip("%").split()[0] if t else "-"
+data = {}
+try:
+    d = json.loads(os.environ.get("ROCM_JSON", ""))
+except Exception:
+    d = None
+if isinstance(d, dict):
+    for card in sorted(d):
+        v = d[card]
+        if not isinstance(v, dict):
+            continue
+        def pick(keys, contains=None, avoid=None):
+            for k in keys:
+                if k in v:
                     t = norm(v[k])
                     if t != "-":
                         return t
+            if contains:
+                for k in v:
+                    lk = k.lower()
+                    if contains in lk and (avoid is None or avoid not in lk):
+                        t = norm(v[k])
+                        if t != "-":
+                            return t
+            return "-"
+        f = {}
+        f["busy"] = pick(("GPU use (%)", "GPU Utilization (%)", "GPU use"), contains="gpu use")
+        f["sclk"] = pick(("Average Graphics Clock Frequency (MHz)", "Max Graphics Clock Frequency (MHz)",
+                          "Current Graphics Clock Frequency (MHz)", "Average sclk (MHz)", "sclk (MHz)", "sclk"),
+                         contains="graphics clock")
+        f["mclk"] = pick(("Average Memory Clock Frequency (MHz)", "Current Memory Clock Frequency (MHz)",
+                          "Average mclk (MHz)", "mclk (MHz)", "mclk"), contains="memory clock")
+        f["power"] = pick(("Average Graphics Package Power (W)", "Average Package Power (W)",
+                           "Current Graphics Package Power (W)", "Graphics Package Power (W)", "power (W)"),
+                          contains="power", avoid="limit")
+        f["tedge"] = pick(("Temperature (Sensor edge) (C)", "Temperature (Sensor edge)", "edge temp (C)"),
+                          contains="sensor edge")
+        f["tjunc"] = pick(("Temperature (Sensor junction) (C)", "Temperature (Sensor junction)", "junction temp (C)"),
+                          contains="sensor junction")
+        data[card] = f
+# текстовая таблица rocm-smi (Concise Info) — формат этого рига:
+# 0  1  0x66a1,  52718  36.0°C  17.0W  N/A, N/A, 0  860Mhz  350Mhz  9.41%  auto  190.0W  95%  0%
+pat = re.compile(
+    r"^\s*(\d+)\s+\d+\s+\S+\s+\S+\s+"
+    r"(\S+)\s+(\S+)\s+"
+    r"\S+\s+\S+\s+\S+\s+"
+    r"(\S+)\s+(\S+)\s+"
+    r"\S+\s+\S+\s+"
+    r"(\S+)\s+"
+    r"(\S+)\s+(\S+)\s*$")
+def clean(x, *endings):
+    t = str(x).strip()
+    if t.upper() == "N/A" or t == "-":
         return "-"
-    busy = pick(("GPU use (%)", "GPU Utilization (%)", "GPU use"), contains="gpu use")
-    sclk = pick(("Average Graphics Clock Frequency (MHz)", "Max Graphics Clock Frequency (MHz)",
-                 "Current Graphics Clock Frequency (MHz)", "Average sclk (MHz)", "sclk (MHz)", "sclk"),
-                contains="graphics clock")
-    mclk = pick(("Average Memory Clock Frequency (MHz)", "Current Memory Clock Frequency (MHz)",
-                 "Average mclk (MHz)", "mclk (MHz)", "mclk"), contains="memory clock")
-    power = pick(("Average Graphics Package Power (W)", "Average Package Power (W)",
-                  "Current Graphics Package Power (W)", "Graphics Package Power (W)", "power (W)"),
-                 contains="power", avoid="limit")
-    tedge = pick(("Temperature (Sensor edge) (C)", "Temperature (Sensor edge)", "edge temp (C)"),
-                 contains="sensor edge")
-    tjunc = pick(("Temperature (Sensor junction) (C)", "Temperature (Sensor junction)", "junction temp (C)"),
-                 contains="sensor junction")
-    if busy == "-" and power == "-" and sclk == "-":
+    for e in endings:
+        if t.lower().endswith(e.lower()):
+            t = t[: -len(e)].strip()
+            break
+    return t or "-"
+for ln in os.environ.get("ROCM_TXT", "").splitlines():
+    m = pat.match(ln)
+    if not m:
         continue
-    print("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (ts, card, busy, sclk, mclk, power, tedge, tjunc))
+    card = "card" + m.group(1)
+    f = data.setdefault(card, {})
+    vals = {
+        "tedge": clean(m.group(2), "\u00b0C", "C"),
+        "power": clean(m.group(3), "W"),
+        "sclk": clean(m.group(4), "Mhz", "MHz"),
+        "mclk": clean(m.group(5), "Mhz", "MHz"),
+        "busy": clean(m.group(8), "%"),
+    }
+    for k, val in vals.items():
+        if f.get(k, "-") == "-" and val != "-":
+            f[k] = val
+for card in sorted(data):
+    f = data[card]
+    if f.get("busy", "-") == "-" and f.get("power", "-") == "-" and f.get("sclk", "-") == "-":
+        continue
+    print("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (
+        ts, card, f.get("busy", "-"), f.get("sclk", "-"), f.get("mclk", "-"),
+        f.get("power", "-"), f.get("tedge", "-"), f.get("tjunc", "-")))
 ' || true
 }
 
