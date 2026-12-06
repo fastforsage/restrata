@@ -471,11 +471,16 @@ if items:
             else:
                 leaves.append((".".join(path), o))
         walk(g, [])
-        def find_any(preds):
+        def find_any(preds, nonzero=False):
             for pred in preds:
                 for path, v in leaves:
-                    if num(v) is not None and pred(path):
-                        return num(v)
+                    n = num(v)
+                    if n is None:
+                        continue
+                    if nonzero and n == 0:
+                        continue
+                    if pred(path):
+                        return n
             return None
         def last(path):
             return path.split(".")[-1]
@@ -487,7 +492,7 @@ if items:
             "power": find_any([
                 lambda p: "power" in p and "limit" not in p and "cap" not in p
                           and ("current" in p or "average" in p or "socket" in p or last(p) == "power"),
-                lambda p: "power" in p and "limit" not in p and "cap" not in p]),
+                lambda p: "power" in p and "limit" not in p and "cap" not in p], nonzero=True),
             "sclk": find_any([
                 lambda p: "gfx" in p and "clock" in p and ("current" in p or "avg" in p or "average" in p),
                 lambda p: "gfx" in p and "clock" in p,
@@ -787,7 +792,7 @@ text = "\n".join([
     ", ".join(f"{n}={s['warm_pp']:.1f} ток/с" for n, _, s in rows if s), "",
     "Дельты к baseline:", *(deltas or ["  —"]), "",
     verdict, "",
-    *(["## GPU-диагностика (rocm-smi, период ~2 с, окно прогрев + замеры)", ""]
+    *(["## GPU-диагностика (amd-smi/rocm-smi, период ~2 с, окно прогрев + замеры)", ""]
       if gpu_secs else []),
     *gpu_secs,
 ])
