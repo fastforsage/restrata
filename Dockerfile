@@ -55,6 +55,10 @@ RUN set -eux; \
     if ! git apply --reverse --check /workspace/gfx906-restrata.patch >/dev/null 2>&1; then \
       git apply --check /workspace/gfx906-restrata.patch; \
       git apply /workspace/gfx906-restrata.patch; \
+    fi; \
+    if ! git apply --reverse --check /workspace/poly-tuning.patch >/dev/null 2>&1; then \
+      git apply --check /workspace/poly-tuning.patch; \
+      git apply /workspace/poly-tuning.patch; \
     fi
 
 # Сборка strata-poly под gfx906 (wave64 compat layer: STRATA_HIP_GFX906=ON, STRATA_ENABLE_HIP=OFF).
@@ -85,8 +89,9 @@ RUN set -eux; \
       -DSTRATA_BUILD_INKLING=OFF \
       -DSTRATA_BUILD_HY4=OFF \
       -DSTRATA_BUILD_TESTS=OFF; \
-    cmake --build /workspace/build-poly --target strata-poly --parallel "${JOBS}" -- -k 0; \
-    test -x /workspace/build-poly/strata-poly
+    cmake --build /workspace/build-poly --target strata-poly tune_rocblas_poly --parallel "${JOBS}" -- -k 0; \
+    test -x /workspace/build-poly/strata-poly; \
+    test -x /workspace/build-poly/tune_rocblas_poly
 
 # Подготавливаем runtime-дерево terminal/ без исходников C++ и объектных файлов сборки.
 RUN set -eux; \
@@ -144,6 +149,7 @@ WORKDIR /workspace
 
 COPY --from=builder /stage/workspace/ /workspace/
 COPY --from=builder /workspace/build-poly/strata-poly /usr/local/bin/restrata
+COPY --from=builder /workspace/build-poly/tune_rocblas_poly /usr/local/bin/tune_rocblas_poly
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
 # Живые данные панели родного веба (встраивается manage.sh web-patch):
 COPY scripts/metrics-writer.py /workspace/metrics-writer.py

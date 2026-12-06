@@ -297,6 +297,9 @@ services:
 |---|---|---|
 | `STRATA_HIP_VALUE_SPLIT=1` | off | Разбиение value-редукции на части по 1024 ключа. Срабатывает **только на геометрии Qwen3.6-35B**: dim 256, 16 голов / 2 KV-головы (группа 8), полные attention-слои без sliding window, ≥ 12288 ключей в кэше. Выход побайтово идентичен обычному пути. **Уже включён в нашем Compose** |
 | `STRATA_HIP_SPLIT_ATTEND=1` | off | Flash-decoding всей attention по q8_0-кэшу: ключи/значения читаются по одному разу на все токены запуска. Условия: ≥ 4096 ключей, головы 256 значений группами по 8, q8_0 KV. Для длинных агентских промптов; включайте под свой A/B |
+| `STRATA_HIP_PREFILL_FP32=2` | off | Собственные prefill-GEMM-ядра (`hip_prefill_gemm.cuh`) читают q8-кэш как есть — без FP32-копии ключей и workspace под продукты. `=1` — те же продукты на FP32-входах (нужен workspace). **Кандидат A/B**; в Compose прокидывается |
+| `STRATA_POLY_STREAM_STAGE=1` | off | Streaming CPU stores при staging экспертов RAM→VRAM — копии перекрываются с расчётом. Движок пишет в лог `streaming CPU stores for expert staging` либо `unsupported CPU build; stock copies`. **Кандидат A/B**; в Compose прокидывается |
+| `STRATA_POLY_PROMPT_BLAS=1` | off | Все продукты промпта через BLAS вместо собственных MMQ-тайлов карты. На gfx906 чистый A/B (MFMA против dp4a) — может дать и плюс, и минус. **Кандидат A/B**; в Compose прокидывается |
 | `STRATA_ROUTE_TAIL_SKIP=7` (= `--tail-skip 7`) | off | CPU-эксперт, которого каждый токен вызова ставит в хвост (7-й или ниже), не считается вовсе: **decode +~2%** на одной MI50 (в layer-split эффект ~0%). Немного меняет ответы — включайте осознанно |
 | `STRATA_ENGINE_NICE=0` | auto | Убирает `nice +5` (движок уступает CPU, если видит десктопный iGPU). На headless-сервере — выключить. **Уже включён** |
 | `--prompt-batch N` | 1024 | Токенов промпта в одном `eval()`. Скретч ≈ **1.4 МиБ VRAM на токен**: 1024 → ~1.4 ГиБ, 4096 (максимум) → ~5.7 ГиБ. На заполненной карте (наш случай) больший батч вытеснит экспертов из VRAM в RAM и замедлит decode — **оставьте 1024** |
@@ -328,14 +331,53 @@ docker exec restrata bash -c "strings /usr/local/bin/strata-poly | grep -E 'STRA
 
 Печатает из лога движка: загрузку, раскладку экспертов, staging-буфер, значения переключателей (как их видит движок), GDN/MMA-статус, скорость последних запросов и попадания эксперт-кэша. Методика A/B: меняйте **один** переключатель, шлите один и тот же длинный промпт (2–8К токенов), сравнивайте строки `answering: ... tok/s` и `done: ... (NN tok/s)` **второго и третьего** запроса (первый — прогрев).
 
+Автопрогон: **`./ab-prefill.sh`** — применяет варианты по очереди (baseline, `SPLIT_ATTEND=1`, `PREFILL_FP32=2`, `STREAM_STAGE=1`, `PROMPT_BLAS=1`), после каждого делает `./manage.sh restart`, шлёт уникальные промпты ~4K токенов (прогрев + 3 замера, `-t`/`-n` — размер и число) и собирает строки движка `strata serve: prompt N tokens = R reused + K read in X ms (Y tok/s)` из `/data/strata.log` — Y и есть скорость префила, R должен быть 0. `.env` возвращается в исходное состояние, результат — таблица в stdout и файл `ab-prefill-results-<время>.txt` (**его скидывайте**). Фильтр вариантов: `--only baseline,split_attend`; прогон без перезапусков: `--dry`.
+
 ### 9.4. Huge pages для залоченных экспертов
 
+**Сначала остановите контейнер**: ядро выделяет пул из свободной памяти в момент записи, а работающий
+движок держит ~10.6 ГБ mlock — без остановки `sysctl` молча выделит несколько страниц (проверено:
+при живом движке `HugePages_Total: 7` вместо 6144, замер идёт без huge pages и выигрыша нет).
+
+Основной путь — скрипт (сам делает stop → drop_caches → compact → sysctl → контроль
+`Total=6144` → start → ждёт health → проверяет, что движок пул занял):
+
 ```bash
-echo 'vm.nr_hugepages=6144' | sudo tee /etc/sysctl.d/99-strata.conf   # 6144 × 2 МиБ = 12 ГиБ
-sudo sysctl --system    # столько RAM должно быть свободно прямо сейчас
-grep HugePages_ /proc/meminfo
+./setup-hugepages.sh                          # 6144 × 2 МиБ = 12 ГиБ; --help: --pages/--no-start/--force
 ```
-Откат: `vm.nr_hugepages=0` в том же файле + перезагрузка. На хосте ровно с 32 ГиБ сначала проверьте `free -h` — зарезервированные страницы недоступны обычным приложениям.
+
+Та же последовательность вручную (если нужно разобрать сбой по шагам):
+
+```bash
+./manage.sh stop                              # mlock отдан — иначе пул не выделится
+sync && sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'   # кэш модели (~24 ГБ) — главный вор пула:
+                                               # без этого ядро выделяет лишь часть (проверено03.12:
+                                               # Total=869 при одном только stop)
+sudo sh -c 'echo 1 > /proc/sys/vm/compact_memory'        # mlock фрагментировал память — нужен compaction
+sudo sysctl vm.nr_hugepages=6144              # 6144 × 2 МиБ = 12 ГиБ (файл 99-strata.conf уже на месте)
+grep HugePages_ /proc/meminfo                 # КОНТРОЛЬ: Total=6144; меньше — вставьте free -h и повторите
+./manage.sh start                             # (health сразу после старта может не ответить — движок
+                                               # грузит модель ~7 с, это нормально)
+grep -E 'HugePages_(Total|Free)' /proc/meminfo   # после старта: Free < Total — пул занят;
+                                               # Free = Total — пул пустует → откат (см. ниже)
+./hugepages-diag.sh                            # полный вердикт одним скриптом: ждать/откатить
+./ab-prefill.sh --only baseline -t5000        # замер до/после
+```
+Пул huge pages — это и есть арена экспертов (арена мапится `MAP_HUGETLB` из пула, а не сверх него),
+поэтому 12 ГиБ не удваиваются с mlock. **`strata-poly` этот путь не задействует**: `MAP_HUGETLB`
+живёт в `pinned.cu` и вызывается только из арены движка `strata` (expert_source), а `restrata`
+собирает `strata-poly` без него. Поэтому после старта смотрите на дельту `HugePages_Free`:
+не упал — пул для restrata пустой резерв 12 ГиБ (и make_room при этом дропает кэш каждый старт,
+отсюда долгие холодные старты) → откатывайте; вердикт одним скриптом — `./hugepages-diag.sh`.
+**Замер стенда (07.12):** до отката baseline **307.7** ток/с префила (decode 70.8), после отката
+**344.2** (decode 75.0) — **+11.9% / +5.9%**. Механизм ровно этот: полезных страниц poly не
+потребовалось, зато 12 ГиБ отобраны у кэша (make_room дропал его на каждом старте), а ~4 ГиБ
+страниц процесса уезжали в своп (VmSwap ≈ 4107 МиБ). На P4b пул без новой проверки не
+включать — подсказка в `ab-prefill.sh` при `HugePages_Total=0` уже ссылается на этот замер.
+Откат: `vm.nr_hugepages=0` в том же файле + перезапуск:
+`echo vm.nr_hugepages=0 | sudo tee /etc/sysctl.d/99-strata.conf && sudo sysctl --system`.
+На хосте ровно с 32 ГиБ сначала проверьте `free -h` — зарезервированные страницы недоступны
+обычным приложениям.
 
 ### 9.5. Что НЕ действует на `strata-poly` (не ищите)
 
@@ -384,7 +426,7 @@ sed -i 's/^STRATA_POLY_STAGED_TILES=.*/STRATA_POLY_STAGED_TILES=/' .env && ./man
 sed -i 's/^STRATA_POLY_STAGED_TILES=.*/STRATA_POLY_STAGED_TILES=8,16,32/' .env
 echo 'STRATA_HIP_SPLIT_ATTEND=1' >> .env && ./manage.sh restart                                  # замер 3: + split-attend
 ```
-Скорость prefill смотрите в `./manage.sh logs`: строки `reading the prompt: N of M tokens, T s` (tok/s = M/T). Если STAGED_TILES/SPLIT_ATTEND дадут мало и prefill останется узким местом — делаю патч из §9.7 и пересобираю образ через CI.
+Скорость prefill смотрите в `./manage.sh logs`: строки `strata serve: prompt N tokens = ... (Y tok/s)` — Y и есть prefill (для `strata-poly`; `./ab-prefill.sh` собирает их автоматически). Если STAGED_TILES/SPLIT_ATTEND дадут мало и prefill останется узким местом — делаю патч из §9.7 и пересобираю образ через CI.
 
 **Альтернатива пересборке уже сегодня**: держать оба контейнера (§10) и промпт-тяжёлые задачи (первичное чтение больших файлов агентом) гнать через A/B-движок на порту 8086 — его prefill-стек с таблицами уже собран и измерен.
 
