@@ -1,0 +1,392 @@
+diff -ruN a/engine/cmake/strata_poly.cmake b/engine/cmake/strata_poly.cmake
+--- a/engine/cmake/strata_poly.cmake	2026-12-07 01:54:48.857891184 +0000
++++ b/engine/cmake/strata_poly.cmake	2026-12-07 10:43:29.493046290 +0000
+@@ -244,6 +244,12 @@
+                                       src/poly/lfm2moe.cpp src/poly/flint.cpp src/poly/kolibri1.cpp src/poly/laguna.cpp src/poly/inkling2.cpp src/poly/inkling2_pictures.cpp src/poly/inkling2.cu
+                                       src/poly/cpu_experts.cpp src/poly/kernels.cu src/poly/kernels_dsv4.cu
+                                       src/core/conversation_memory.cpp)
++  # §9.7 стадия B: kernels.cu (обёртки rocblas_tuning) зовёт rocblas_gemm_* — линкуем rocblas во все цели с
++  # kernels.cu. roc::hipblas держит rocblas PRIVATE и не транзитирует его: у strata-poly и poly_expert_parity
++  # первый target_link_libraries шёл до find_package — линкуем явно; остальные берут roc::rocblas из списка.
++  list(APPEND _strata_gpu_blas_target roc::rocblas)
++  target_link_libraries(strata-poly PRIVATE roc::rocblas)
++  target_link_libraries(poly_expert_parity PRIVATE roc::rocblas)
+   target_include_directories(poly_draft_race_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
+                                                          ${_strata_gpu_include_directories})
+   target_link_libraries(poly_draft_race_test PRIVATE strata_poly_mmq strata_kernels strata_spec strata_quant
+diff -ruN a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
+--- a/engine/src/poly/kernels.cu	2026-12-07 01:00:29.633429247 +0000
++++ b/engine/src/poly/kernels.cu	2026-12-07 10:09:39.434792707 +0000
+@@ -18,6 +18,8 @@
+ #include "hip_value_split.cuh"
+ #endif
+ 
++#include "rocblas_tuning.hpp"
++
+ #include <algorithm>
+ #include <climits>
+ #include <cmath>
+@@ -3557,11 +3559,11 @@
+         return;
+     }
+     if (groups == 1) {
+-        blas_ck(cublasSgemm(h, CUBLAS_OP_T, CUBLAS_OP_N, n_out, rows, n_in, &one, w, n_in, x, n_in, &zero, y, n_out),
++        blas_ck(rocblas_tuning::poly_sgemm(h, CUBLAS_OP_T, CUBLAS_OP_N, n_out, rows, n_in, &one, w, n_in, x, n_in, &zero, y, n_out),
+                 "a batch's projection");
+         return;
+     }
+-    blas_ck(cublasSgemmStridedBatched(h, CUBLAS_OP_T, CUBLAS_OP_N, rows_per_x, rows, n_in, &one, w, n_in,
++    blas_ck(rocblas_tuning::poly_sgemm_strided_batched(h, CUBLAS_OP_T, CUBLAS_OP_N, rows_per_x, rows, n_in, &one, w, n_in,
+                                       (long long) rows_per_x * n_in, x, groups * n_in, n_in, &zero, y, n_out,
+                                       rows_per_x, groups),
+             "a batch's projections");
+@@ -3846,14 +3848,14 @@
+             (const half*) cache, sel, sel_stride, top_rows, kpool, (long long) pos, first, dense_rows, keys, rank,
+             n_keys);
+         // score[head][key] = scale * (q[head] . keys[key]).  cuBLAS reads a buffer of rows as the transpose.
+-        blas_ck(cublasSgemmStridedBatched(h, CUBLAS_OP_T, CUBLAS_OP_N, n_keys, n_head, rank, &scale, keys, rank,
++        blas_ck(rocblas_tuning::poly_sgemm_strided_batched(h, CUBLAS_OP_T, CUBLAS_OP_N, n_keys, n_head, rank, &scale, keys, rank,
+                                           key_n, q + size_t(first) * head, rank, head, &zero, score, n_keys,
+                                           score_n, c),
+                 "attention scores");
+         dsa_softmax_kernel<<<dim3(n_head, c), 256, 0, cs(stream)>>>(score, n_keys, top_rows, kpool, (long long) pos,
+                                                                    first, dense_rows);
+         // out[head] = sum over the keys of score[head][key] * keys[key]
+-        blas_ck(cublasSgemmStridedBatched(h, CUBLAS_OP_N, CUBLAS_OP_N, rank, n_head, n_keys, &one, keys, rank, key_n,
++        blas_ck(rocblas_tuning::poly_sgemm_strided_batched(h, CUBLAS_OP_N, CUBLAS_OP_N, rank, n_head, n_keys, &one, keys, rank, key_n,
+                                           score, n_keys, score_n, &zero, out + size_t(first) * head, rank, head, c),
+                 "attention values");
+     }
+@@ -3898,7 +3900,7 @@
+     if (chunk < 1) throw std::invalid_argument("idx_score_batch: no room for a token's products");
+     for (int first = 0; first < rows; first += chunk) {
+         const int c = std::min(chunk, rows - first);
+-        blas_ck(cublasSgemm((cublasHandle_t) blas, CUBLAS_OP_T, CUBLAS_OP_N, n_pool, c * n_head, dim, &one, pool,
++        blas_ck(rocblas_tuning::poly_sgemm((cublasHandle_t) blas, CUBLAS_OP_T, CUBLAS_OP_N, n_pool, c * n_head, dim, &one, pool,
+                             dim, q + size_t(first) * n_head * dim, dim, &zero, work, n_pool),
+                 "indexer scores");
+         idx_weigh_kernel<<<dim3(grid(n_pool, 256), c), 256, 0, cs(stream)>>>(
+@@ -5204,7 +5206,7 @@
+                                                                                        (float*) kwork, width, row);
+                 dequant_q8_f32_kernel<<<dim3(grid(width, 256), m), 256, 0, cs(stream)>>>(vq8.codes, vq8.scales,
+                                                                                        (float*) vwork, width, row);
+-                blas_ck(cublasSgemmStridedBatched(h, CUBLAS_OP_T, CUBLAS_OP_N, m, (int) cols, dim, &scale,
++                blas_ck(rocblas_tuning::poly_sgemm_strided_batched(h, CUBLAS_OP_T, CUBLAS_OP_N, m, (int) cols, dim, &scale,
+                                                   (const float*) kwork, width, dim, qg32, dim, cols * dim, &zero, score,
+                                                   m, cols * m, kv_heads),
+                         "attention scores");
+@@ -5213,7 +5215,7 @@
+                     k0 == 0);
+                 if (k0 > 0)
+                     attn_scale_kernel<<<dim3(grid(dim, 256), c * n_head), 256, 0, cs(stream)>>>(og, shrink, dim, false);
+-                blas_ck(cublasSgemmStridedBatched(h, CUBLAS_OP_N, CUBLAS_OP_N, dim, (int) cols, m, &one,
++                blas_ck(rocblas_tuning::poly_sgemm_strided_batched(h, CUBLAS_OP_N, CUBLAS_OP_N, dim, (int) cols, m, &one,
+                                                   (const float*) vwork, width, dim, weight32, m, cols * m,
+                                                   k0 > 0 ? &one : &zero, og, dim, cols * dim, kv_heads),
+                         "attention values");
+diff -ruN a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.hpp
+--- a/engine/src/poly/rocblas_tuning.hpp	1970-01-01 00:00:00.000000000 +0000
++++ b/engine/src/poly/rocblas_tuning.hpp	2026-12-07 10:16:42.040927236 +0000
+@@ -0,0 +1,302 @@
++// src/poly/rocblas_tuning.hpp - §9.7 стадия B: таблица решений rocBLAS для f32-GEMM strata-poly.
++//
++// poly зовёт продукты cublasSgemm/cublasSgemmStridedBatched, и rocBLAS выбирает ядро сам; на части форм
++// gfx906 этот выбор далёк от лучшего (калибровка ./poly-tune.sh). Обёртки ниже зовут
++// rocblas_gemm_ex[_strided_batched_ex] с solution из таблицы STRATA_POLY_ROCBLAS_TUNING_V1, если для этой
++// формы он есть; нет строки, не задан STRATA_ROCBLAS_TUNING, другой arch/версия rocBLAS, отказ решения -
++// оригинальный вызов с теми же аргументами. Формат читается только свой: таблица основного движка
++// (magic STRATA_ROCBLAS_TUNING_V1, строки f16o) отвергается по magic.
++#pragma once
++
++#include <climits>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <functional>
++#include <sstream>
++#include <string>
++#include <unordered_map>
++
++#include <cublas_v2.h>
++#include <cuda_runtime.h>
++#if defined(STRATA_HIP_GFX906)
++#include <rocblas/rocblas.h>
++#endif
++
++namespace strata::poly::rocblas_tuning {
++
++#if defined(STRATA_HIP_GFX906)
++
++struct Key {
++    char ta = 0, tb = 0;
++    int m = 0, n = 0, k = 0;
++    bool operator==(const Key& o) const { return ta == o.ta && tb == o.tb && m == o.m && n == o.n && k == o.k; }
++};
++
++struct KeyHash {
++    size_t operator()(const Key& k) const noexcept {
++        size_t h = std::hash<int>{}(k.m);
++        h = h * 31 + std::hash<int>{}(k.n);
++        h = h * 31 + std::hash<int>{}(k.k);
++        h = h * 31 + (size_t) (unsigned char) k.ta;
++        h = h * 31 + (size_t) (unsigned char) k.tb;
++        return h;
++    }
++};
++
++struct Entry {
++    int solution = 0;      // 0 - строки нет или `default`; решения rocBLAS отрицательные, поэтому != 0
++    int refusals = 0;
++    bool dropped = false;  // три отказа - решение сброшено, форма навсегда на оригинальном пути
++    bool logged = false;
++};
++
++struct State {
++    std::unordered_map<Key, Entry, KeyHash> table;
++    rocblas_handle handle = nullptr;
++    bool enabled = false;
++    unsigned long long tuned = 0, fallbacks = 0;
++
++    ~State() {
++        if (std::getenv("STRATA_ROCBLAS_VERBOSE"))
++            std::fprintf(stderr, "strata-poly: rocBLAS tuning summary: tuned=%llu fallbacks=%llu\n", tuned,
++                         fallbacks);
++        if (handle) rocblas_destroy_handle(handle);
++    }
++};
++
++inline char op_char(cublasOperation_t op) {
++    if (op == CUBLAS_OP_T) return 'T';
++    if (op == CUBLAS_OP_N) return 'N';
++    return 0;
++}
++
++inline rocblas_operation rb_op(cublasOperation_t op) {
++    return op == CUBLAS_OP_T ? rocblas_operation_transpose : rocblas_operation_none;
++}
++
++inline bool verbose() { return std::getenv("STRATA_ROCBLAS_VERBOSE") != nullptr; }
++
++// Таблица читается один раз на первом f32-GEMM.  env не задан - молча выключено; файл не читается, не тот
++// magic, arch или версия rocBLAS не совпали - одна строка в stderr и выключено (чужие таблицы, включая
++// основного движка, не применяются).
++inline State& state() {
++    static State s = [] {
++        State st;
++        const char* path = std::getenv("STRATA_ROCBLAS_TUNING");
++        if (!path || !*path) return st;
++        std::ifstream f(path);
++        if (!f) {
++            std::fprintf(stderr, "strata-poly: rocBLAS tuning: cannot read %s; the original kernels run\n", path);
++            return st;
++        }
++        char ver[128] = {};
++        if (rocblas_get_version_string(ver, sizeof ver) != rocblas_status_success) {
++            std::fprintf(stderr, "strata-poly: rocBLAS tuning: rocBLAS version query failed; "
++                                 "the original kernels run\n");
++            return st;
++        }
++        int dev = 0;
++        cudaDeviceProp prop{};
++        if (cudaGetDevice(&dev) != cudaSuccess || cudaGetDeviceProperties(&prop, dev) != cudaSuccess) {
++            std::fprintf(stderr, "strata-poly: rocBLAS tuning: HIP device query failed; the original kernels run\n");
++            return st;
++        }
++        std::string arch(prop.gcnArchName);
++        if (const auto suffix = arch.find(':'); suffix != std::string::npos) arch.resize(suffix);
++        std::string line;
++        bool header = false;
++        size_t tuned_rows = 0;
++        while (std::getline(f, line)) {
++            if (const auto hash = line.find('#'); hash != std::string::npos) line.resize(hash);
++            const auto begin = line.find_first_not_of(" \t\r");
++            if (begin == std::string::npos) continue;
++            const auto end = line.find_last_not_of(" \t\r");
++            line = line.substr(begin, end - begin + 1);
++            std::istringstream row(line);
++            if (!header) {
++                std::string magic, file_arch, file_ver, extra;
++                if (!(row >> magic >> file_arch >> file_ver) || (row >> extra) ||
++                    magic != "STRATA_POLY_ROCBLAS_TUNING_V1") {
++                    std::fprintf(stderr, "strata-poly: rocBLAS tuning: %s is not a poly tuning table; "
++                                         "the original kernels run\n",
++                                 path);
++                    return st;
++                }
++                if (file_arch != arch) {
++                    std::fprintf(stderr, "strata-poly: rocBLAS tuning: %s is for %s, this device is %s; "
++                                         "the original kernels run\n",
++                                 path, file_arch.c_str(), arch.c_str());
++                    return st;
++                }
++                if (file_ver != ver) {
++                    std::fprintf(stderr, "strata-poly: rocBLAS tuning: %s is for rocBLAS %s, this build has %s; "
++                                         "the original kernels run\n",
++                                 path, file_ver.c_str(), ver);
++                    return st;
++                }
++                header = true;
++                continue;
++            }
++            std::string type, ta, tb, solution, extra;
++            Key key;
++            if (!(row >> type >> ta >> tb >> key.m >> key.n >> key.k >> solution) || (row >> extra) ||
++                type != "f32" || ta.size() != 1 || tb.size() != 1) {
++                std::fprintf(stderr, "strata-poly: rocBLAS tuning: malformed row in %s: \"%s\"; "
++                                     "the original kernels run\n",
++                             path, line.c_str());
++                return st;
++            }
++            Entry e;
++            if (solution != "default") {
++                char* end = nullptr;
++                const long v = std::strtol(solution.c_str(), &end, 10);
++                if (end == solution.c_str() || *end != '\0' || v < INT_MIN || v > INT_MAX) {
++                    std::fprintf(stderr, "strata-poly: rocBLAS tuning: bad solution \"%s\" in %s; "
++                                         "the original kernels run\n",
++                                 solution.c_str(), path);
++                    return st;
++                }
++                e.solution = (int) v;
++                if (e.solution != 0) ++tuned_rows;
++            }
++            key.ta = ta[0];
++            key.tb = tb[0];
++            st.table[key] = e;
++        }
++        if (!header) {
++            std::fprintf(stderr, "strata-poly: rocBLAS tuning: no header in %s; the original kernels run\n", path);
++            return st;
++        }
++        st.enabled = true;
++        std::fprintf(stderr, "strata-poly: rocBLAS tuning: %zu rows (%zu with a solution) from %s (%s, rocBLAS %s)\n",
++                     st.table.size(), tuned_rows, path, arch.c_str(), ver);
++        return st;
++    }();
++    return s;
++}
++
++// Хэндл свой (hipblasHandle_t в rocblas не приводится), stream каждый вызов из hipblas-хэндла; первый
++// продукт открывает библиотеку ядер rocBLAS - без него solution-index вызов падает (как в prefill/gemm.cu).
++inline bool prepare(State& st, cublasHandle_t h) {
++    cudaStream_t stream = nullptr;
++    if (cublasGetStream(h, &stream) != CUBLAS_STATUS_SUCCESS) return false;
++    if (!st.handle) {
++        if (rocblas_create_handle(&st.handle) != rocblas_status_success) {
++            std::fprintf(stderr, "strata-poly: rocBLAS tuning: rocblas_create_handle failed; "
++                                 "the original kernels run\n");
++            st.enabled = false;
++            return false;
++        }
++        rocblas_set_stream(st.handle, (hipStream_t) stream);
++        float* tiny = nullptr;
++        if (cudaMalloc((void**) &tiny, sizeof(float) * 64 * 64 * 3) == cudaSuccess) {
++            const float one = 1.0f, zero = 0.0f;
++            (void) rocblas_gemm_ex(st.handle, rocblas_operation_transpose, rocblas_operation_none, 64, 64, 64, &one,
++                                   tiny, rocblas_datatype_f32_r, 64, tiny + 64 * 64, rocblas_datatype_f32_r, 64, &zero,
++                                   tiny + 2 * 64 * 64, rocblas_datatype_f32_r, 64, tiny + 2 * 64 * 64,
++                                   rocblas_datatype_f32_r, 64, rocblas_datatype_f32_r, rocblas_gemm_algo_standard, 0,
++                                   0);
++            (void) cudaStreamSynchronize(stream);
++            cudaFree(tiny);
++        }
++    }
++    rocblas_set_stream(st.handle, (hipStream_t) stream);
++    return true;
++}
++
++// Отказ решения: оригинал уже вызывается.  Первый может быть rocBLAS ещё настраивает workspace (upstream:
++// invalid_value один раз, дальше успех); после трёх отказов решение сбрасывается для этой формы.
++inline void refused(State& st, Entry& e, rocblas_status status, const Key& key) {
++    ++st.fallbacks;
++    if (++e.refusals >= 3) {
++        e.dropped = true;
++        std::fprintf(stderr, "strata-poly: rocBLAS solution %d refused (status %d) for %c%c m=%d n=%d k=%d "
++                             "three times; the original kernel runs for this shape\n",
++                     e.solution, (int) status, key.ta, key.tb, key.m, key.n, key.k);
++    } else if (verbose()) {
++        std::fprintf(stderr, "strata-poly: rocBLAS solution %d refused (status %d) for %c%c m=%d n=%d k=%d; "
++                             "the original kernel this time\n",
++                     e.solution, (int) status, key.ta, key.tb, key.m, key.n, key.k);
++    }
++}
++
++inline cublasStatus_t poly_sgemm(cublasHandle_t h, cublasOperation_t ta, cublasOperation_t tb, int m, int n, int k,
++                                 const float* alpha, const float* A, int lda, const float* B, int ldb,
++                                 const float* beta, float* C, int ldc) {
++    State& st = state();
++    if (st.enabled) {
++        const Key key{op_char(ta), op_char(tb), m, n, k};
++        auto it = st.table.find(key);
++        if (it != st.table.end() && it->second.solution != 0 && !it->second.dropped && prepare(st, h)) {
++            if (verbose() && !it->second.logged) {
++                it->second.logged = true;
++                std::fprintf(stderr, "strata-poly: rocBLAS solution %d for %c%c m=%d n=%d k=%d\n",
++                             it->second.solution, key.ta, key.tb, m, n, k);
++            }
++            const rocblas_status status = rocblas_gemm_ex(
++                st.handle, rb_op(ta), rb_op(tb), m, n, k, alpha, A, rocblas_datatype_f32_r, lda, B,
++                rocblas_datatype_f32_r, ldb, beta, C, rocblas_datatype_f32_r, ldc, C, rocblas_datatype_f32_r, ldc,
++                rocblas_datatype_f32_r, rocblas_gemm_algo_solution_index, it->second.solution, 0);
++            if (status == rocblas_status_success) {
++                ++st.tuned;
++                return CUBLAS_STATUS_SUCCESS;
++            }
++            refused(st, it->second, status, key);
++        }
++    }
++    return cublasSgemm(h, ta, tb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
++}
++
++inline cublasStatus_t poly_sgemm_strided_batched(cublasHandle_t h, cublasOperation_t ta, cublasOperation_t tb,
++                                                 int m, int n, int k, const float* alpha, const float* A, int lda,
++                                                 long long strideA, const float* B, int ldb, long long strideB,
++                                                 const float* beta, float* C, int ldc, long long strideC,
++                                                 int batchCount) {
++    State& st = state();
++    if (st.enabled) {
++        const Key key{op_char(ta), op_char(tb), m, n, k};
++        auto it = st.table.find(key);
++        if (it != st.table.end() && it->second.solution != 0 && !it->second.dropped && prepare(st, h)) {
++            if (verbose() && !it->second.logged) {
++                it->second.logged = true;
++                std::fprintf(stderr, "strata-poly: rocBLAS solution %d for %c%c m=%d n=%d k=%d (batched)\n",
++                             it->second.solution, key.ta, key.tb, m, n, k);
++            }
++            const rocblas_status status = rocblas_gemm_strided_batched_ex(
++                st.handle, rb_op(ta), rb_op(tb), m, n, k, alpha, A, rocblas_datatype_f32_r, lda, strideA, B,
++                rocblas_datatype_f32_r, ldb, strideB, beta, C, rocblas_datatype_f32_r, ldc, strideC, C,
++                rocblas_datatype_f32_r, ldc, strideC, batchCount, rocblas_datatype_f32_r,
++                rocblas_gemm_algo_solution_index, it->second.solution, 0);
++            if (status == rocblas_status_success) {
++                ++st.tuned;
++                return CUBLAS_STATUS_SUCCESS;
++            }
++            refused(st, it->second, status, key);
++        }
++    }
++    return cublasSgemmStridedBatched(h, ta, tb, m, n, k, alpha, A, lda, strideA, B, ldb, strideB, beta, C, ldc,
++                                     strideC, batchCount);
++}
++
++#else   // !STRATA_HIP_GFX906: обёртки - оригинальные вызовы
++
++inline cublasStatus_t poly_sgemm(cublasHandle_t h, cublasOperation_t ta, cublasOperation_t tb, int m, int n, int k,
++                                 const float* alpha, const float* A, int lda, const float* B, int ldb,
++                                 const float* beta, float* C, int ldc) {
++    return cublasSgemm(h, ta, tb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
++}
++
++inline cublasStatus_t poly_sgemm_strided_batched(cublasHandle_t h, cublasOperation_t ta, cublasOperation_t tb,
++                                                 int m, int n, int k, const float* alpha, const float* A, int lda,
++                                                 long long strideA, const float* B, int ldb, long long strideB,
++                                                 const float* beta, float* C, int ldc, long long strideC,
++                                                 int batchCount) {
++    return cublasSgemmStridedBatched(h, ta, tb, m, n, k, alpha, A, lda, strideA, B, ldb, strideB, beta, C, ldc,
++                                     strideC, batchCount);
++}
++
++#endif  // STRATA_HIP_GFX906
++
++}  // namespace strata::poly::rocblas_tuning

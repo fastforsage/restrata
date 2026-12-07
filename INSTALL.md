@@ -384,7 +384,7 @@ grep -E 'HugePages_(Total|Free)' /proc/meminfo   # после старта: Free
 Эти твики относятся к основному движку `strata` (его собирает xxDoman/strata-mi50 и другие упаковки), а `restrata` собирает агентный `strata-poly` со своей attention/GEMM-веткой:
 
 - `STRATA_HIP_PROMPT_F16` (FP16 prompt-GEMM, +11–14% prefill) — в poly путь промпта другой (MMQ + собственные ядра);
-- rocBLAS/hipBLASLt solution-таблицы (`STRATA_ROCBLAS_TUNING`, `tune_rocblas`) — poly не использует prefill-модуль основного движка;
+- таблицы решений rocBLAS основного движка (`tune_rocblas`, строки `f16o`) — poly их не читает: свой формат `STRATA_POLY_ROCBLAS_TUNING_V1` и своя калибровка, см. §9.7;
 - `STRATA_GFX906_ATTN_QUERY_SWIZZLE` / `STRATA_GFX906_ATTN_REDUCE12` — это QSA-внимание основного движка; у poly своё (`STRATA_HIP_SPLIT_ATTEND` — его аналог);
 - `--pipeline-windows 2` (+36% decode на 2×MI50) — флаг основного движка; в poly многослойный сплит делается `--layer-split`.
 
@@ -396,37 +396,28 @@ grep -E 'HugePages_(Total|Free)' /proc/meminfo   # после старта: Free
 
 1. **Роутинг и staging**: для каждого слоя объединение (~top-10 на токен × 1024 токена) экспертов, которых нет в VRAM-кэше, копируется из залоченной RAM через **staging-буфер 630 МиБ**. Это уже объём полного слоя — больше не сделать: движок ограничивает буфер одним слоем (`stage_bytes_ = min(запрошено, эксперты_слоя)`), поэтому `--stage-mib 2048` не изменит ничего.
 2. **Вычисление staged-экспертов на GPU** пакетами MMQ (dp4a-ядра gfx906). Запуски упаковываются в тайлы по ширине самого большого staged-эксперта: медианный staged-эксперт ~15 строк, поэтому 64-колоночный тайл без настройки заполнен лишь на ~43%. **`STRATA_POLY_STAGED_TILES=8,16,32`** (уже включён в нашем Compose) разбивает staged-экспертов на размерные классы запусков и убирает этот простой.
-3. **Attention**: batched QK/AV идут через cuBLAS→rocBLAS (`F16 in → F32 out`), плотные проекции — `cublasSgemm`. Ядро выбирает rocBLAS, и **таблицы решений в poly не подключены** (план — §9.7).
+3. **Attention**: batched QK/AV идут через cuBLAS→rocBLAS (`F16 in → F32 out`), плотные проекции — `cublasSgemm`. Ядро выбирает rocBLAS; таблицу решений подключает §9.7 (включается переменной `STRATA_ROCBLAS_TUNING`).
 
 Decode на 16 ГБ тоже объясняется устройством poly: это **CPU+GPU гибрид**. Эксперты вне VRAM не читаются в GPU, а считаются **на CPU** (`--lock-experts` держит их в mlock-RAM, `NN CPU threads` в логе). Токены, чьи эксперты попали в VRAM-кэш (95%), дают ваши пики 68.6 ток/с; токены с CPU-веткой — просадку среднего до 35–42. У xxDoman на MI50 32 ГБ вся модель в HBM2, CPU-ветка не работает вовсе — поэтому у них avg == peak, а не потому что «движок магически быстрее».
 
 Что крутить decode: `--expert-swaps 16` в `STRATA_EXTRA_ARGS` (параллельная подкачка экспертов в кэш во время генерации), `--threads` = физические ядра, XMP/DOCP в BIOS (CPU-ветка упирается в пропускную способность RAM), второй MI50 через `--layer-split` (убирает CPU-ветку полностью).
 
-### 9.7. Пересборка poly с rocBLAS-таблицами: честный план
+### 9.7. rocBLAS-решения для poly: сделано и как включить
 
-Идея «взять таблицы xxDoman и вшить в restrata» в лоб **не работает**, и вот почему:
+Идея «взять таблицы xxDoman и вшить в restrata» в лоб **не работает**: их таблицы (`gfx906-rocblas-5.2.0...`) калиброваны под основной движок `strata` и его FP16→FP16 GEMM-путь (`f16o`-строки), а в poly этого пути нет. Поэтому poly калибруется **своим тюнером**, и цепочка уже собрана:
 
-- их таблицы (`gfx906-rocblas-5.2.0...`) калиброваны под **основной движок `strata`** и его FP16→FP16 GEMM-путь (`f16o`-строки, `rocblas_gemm_ex` с явным solution id) — в poly этого пути нет;
-- poly зовёт cuBLAS обычными вызовами (`cublasSgemm`, batched `F16→F32`), rocBLAS сам выбирает ядро, и для части форм на gfx906 этот выбор далёк от лучшего — именно это дало основному движку +20–24% prefill.
-
-**Что нужно сделать, чтобы получить тот же эффект в poly** (план реализуем: ~день работы + калибровка на вашей карте):
-
-1. **Тюнер форм poly**: портировать `terminal/tools/hip/tune_rocblas.cpp` под фактические вызовы poly — batched `F16→F32` (QK^T и AV: dim 256, kv_heads 2, страйды как в kernels.cu) и `Sgemm` плотных проекций (GDN-проекции, роутер). Тюнер перебирает решения через `rocblas_gemm_ex_get_solutions`, таймит, пишет таблицу с порогом `--min-gain 1.05`.
-2. **Патч poly**: обёртка над двумя вызовами — если для формы есть строка в `STRATA_POLY_ROCBLAS_TUNING=<файл>`, звать `rocblas_gemm_ex` / `rocblas_gemm_strided_batched_ex` с явным solution, иначе — текущий cuBLAS-путь (fallback побайтово идентичен).
-3. **Калибровка на вашем MI50** внутри контейнера (ROCm 10.1: чужие таблицы guard не примет — rocBLAS-версия другая).
-4. **Сборка через наш CI** (`.github/workflows/build.yml` уже собирает poly из исходников с патчем) → новый тег образа.
-
-Ожидаемый эффект **не гарантирован** и проверяется измерением: у основного движка +20–24% были на FP16→FP16-маршруте; у poly внимание F16→F32, набор ядер rocBLAS там другой. Поэтому сначала — шаг 0.
-
-**Шаг 0 (профилирование без сборки)** — три замера одним и тем же длинным промптом (2–8К токенов), присылайте вывод:
+1. **Тюнер** `tune_rocblas_poly` (лежит в образе; хост-скрипт `./poly-tune.sh`) — перебирает решения `rocblas_gemm_ex_get_solutions` на фактических f32-формах poly (`Sgemm` плотных проекций и indexer), пишет таблицу с порогом `--min-gain 1.05`. **Гейт на вашем MI50 пройден**: `device_arch=gfx906 rocblas_version=5.7.0.39d8d60365d shapes=21 min_gain=1.050` — 9 форм получили решение (лучший выигрыш 4.87× на форме 128×256×2560), 12 остались `default`. Таблица: `./rocblas-poly-tuning.txt` на хосте (в контейнере — `/data/rocblas-poly-tuning.txt`).
+2. **Патч** `poly-rocblas-gemm.patch` (третий в Dockerfile): обёртки `rocblas_tuning::poly_sgemm` / `poly_sgemm_strided_batched` на семи f32-сайтах `kernels.cu` (плотные проекции, indexer, batched-проекции и batched-внимание) зовут `rocblas_gemm_ex` / `rocblas_gemm_strided_batched_ex` с solution из таблицы. Читается переменная `STRATA_ROCBLAS_TUNING` в формате `STRATA_POLY_ROCBLAS_TUNING_V1` с guard по архитектуре и версии rocBLAS — чужая таблица (включая таблицы основного движка) отвергается. Нет строки, `default` или решение отказалось — оригинальный вызов побайтово; решение, отвергнутое rocBLAS трижды, сбрасывается для этой формы.
+3. **Включение**:
 
 ```bash
-./manage.sh restart && ./manage.sh perf-check          # замер 1: как есть (STAGED_TILES уже включён)
-sed -i 's/^STRATA_POLY_STAGED_TILES=.*/STRATA_POLY_STAGED_TILES=/' .env && ./manage.sh restart   # замер 2: без классов
-sed -i 's/^STRATA_POLY_STAGED_TILES=.*/STRATA_POLY_STAGED_TILES=8,16,32/' .env
-echo 'STRATA_HIP_SPLIT_ATTEND=1' >> .env && ./manage.sh restart                                  # замер 3: + split-attend
+echo 'STRATA_ROCBLAS_TUNING=/data/rocblas-poly-tuning.txt' >> .env
+./manage.sh restart
 ```
-Скорость prefill смотрите в `./manage.sh logs`: строки `strata serve: prompt N tokens = ... (Y tok/s)` — Y и есть prefill (для `strata-poly`; `./ab-prefill.sh` собирает их автоматически). Если STAGED_TILES/SPLIT_ATTEND дадут мало и prefill останется узким местом — делаю патч из §9.7 и пересобираю образ через CI.
+
+В логе первая строка `strata-poly: rocBLAS tuning: 21 rows (9 with a solution) ...` подтверждает, что таблица применена; `STRATA_ROCBLAS_VERBOSE=1` добавляет лог каждого решения и итоговый счётчик.
+
+Ожидаемый эффект **не гарантирован** и проверяется измерением: у основного движка +20–24% prefill были на FP16→FP16-маршруте, у poly f32-продукты и набор ядер другой. Замер: `./ab-prefill.sh --only baseline -t5000` против baseline 344.2 (§9.1).
 
 **Альтернатива пересборке уже сегодня**: держать оба контейнера (§10) и промпт-тяжёлые задачи (первичное чтение больших файлов агентом) гнать через A/B-движок на порту 8086 — его prefill-стек с таблицами уже собран и измерен.
 
@@ -461,7 +452,7 @@ sudo amdmemtweak --rcdrd 13 --rc 44 --rp 15 --rfcpb 100 --rfc 340 --ref 4500
 Сток MI50 = **225 Вт, SCLK до 1725 МГц** (в сток-профиле mixa: `SmallPowerLimit1/2=225, BoostPowerLimit=225, FreqTableGfx/8=1725, TdcLimitGfx=330`). Проверьте, что ваша карта (часто майнинговая, с урезанным VBIOS) не зажата на 150–180 Вт и 1400 МГц: `sudo rocm-smi --showpower --showclocks` **под нагрузкой** (стартуйте замер и смотрите второй консолью). Если зажата — `sudo rocm-smi --setpoweroverdrive 225 --device 1` или профиль `amd-tuning`. Prefill (GEMM-bound) реагирует на это почти линейно.
 
 **3) Пересборка restrata с `max-ilp` — дешёвый вариант «варианта 4».**
-Официальная сборка Strata у mixa добавляет LLVM-флаг планировщика: `STRATA_CMAKE_HIP_FLAGS="-mllvm -amdgpu-sched-strategy=max-ilp"`. GCN5 (Vega 20) исполняет скалярные и векторные инструкции в разных очередях — планировщик с максимальным ILP лучше заполняет обе очереди в dp4a/MMQ-ядрах poly. Я добавил этот флаг в `Dockerfile` restrata: следующий образ CI (`fastforsage/restrata-gfx906`) будет собран с ним; сравните prefill/decode старого и нового образа на том же тесте. Это заменяет дорогой rocBLAS-план §9.7 как «шаг 1»: ноль риска по точности (только порядок планирования инструкций, не FP).
+Официальная сборка Strata у mixa добавляет LLVM-флаг планировщика: `STRATA_CMAKE_HIP_FLAGS="-mllvm -amdgpu-sched-strategy=max-ilp"`. GCN5 (Vega 20) исполняет скалярные и векторные инструкции в разных очередях — планировщик с максимальным ILP лучше заполняет обе очереди в dp4a/MMQ-ядрах poly. Я добавил этот флаг в `Dockerfile` restrata: следующий образ CI (`fastforsage/restrata-gfx906`) будет собран с ним; сравните prefill/decode старого и нового образа на том же тесте. Это был «шаг 1» вместо дорогого rocBLAS-плана §9.7 (позже сделанного): ноль риска по точности — только порядок планирования инструкций, не FP.
 
 **4) Третьи точки A/B (если хочется выжать всё):**
 - **llama.cpp-gfx906** от mixa (образы `llama.cpp-gfx906:<ver>-rocm-10.1`, есть `-mxxm` вариант) — llama.cpp умеет `--n-gpu-layers` + вынос MoE на CPU (`--cpu-moe`); на 16 ГБ + 32 ГБ RAM может дать другой профиль decode. Тот же Ornith GGUF, `llama-bench` для чистых цифр.

@@ -59,6 +59,10 @@ RUN set -eux; \
     if ! git apply --reverse --check /workspace/poly-tuning.patch >/dev/null 2>&1; then \
       git apply --check /workspace/poly-tuning.patch; \
       git apply /workspace/poly-tuning.patch; \
+    fi; \
+    if ! git apply --reverse --check /workspace/poly-rocblas-gemm.patch >/dev/null 2>&1; then \
+      git apply --check /workspace/poly-rocblas-gemm.patch; \
+      git apply /workspace/poly-rocblas-gemm.patch; \
     fi
 
 # Сборка strata-poly под gfx906 (wave64 compat layer: STRATA_HIP_GFX906=ON, STRATA_ENABLE_HIP=OFF).

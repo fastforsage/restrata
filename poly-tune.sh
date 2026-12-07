@@ -29,4 +29,4 @@ else
   log "таблица осталась в контейнере: $OUT"
 fi
 log "гейт: строки case/best/keep_default выше; gain >= 1.15 на формах = §9.7 даёт, всё ~1.0 = не даёт"
-log "применение таблицы — после фазы B (патч kernels.cu: STRATA_POLY_ROCBLAS_TUNING=<файл>)"
+log "включить: echo 'STRATA_ROCBLAS_TUNING=$OUT' >> .env && ./manage.sh restart (таблица уже в /data контейнера)"
