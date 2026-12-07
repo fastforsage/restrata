@@ -97,6 +97,9 @@ services:
       # Упаковка staged-экспертов prefill в размерные классы запусков MMQ (медианный
       # staged-эксперт ~15 строк; без классов тайл 64 колонок заполнен на ~43%):
       STRATA_POLY_STAGED_TILES: "${STRATA_POLY_STAGED_TILES:-8,16,32}"
+      # Таблица решений rocBLAS для f32-GEMM strata-poly (INSTALL §9.7, ./poly-tune.sh):
+      # путь к файлу внутри контейнера; пусто — poly идёт по ядрам rocBLAS по умолчанию:
+      STRATA_ROCBLAS_TUNING: "${STRATA_ROCBLAS_TUNING:-}"
       # Пропуск «хвостовых» CPU-экспертов (decode +~2% на одной MI50, чуть меняет ответы):
       STRATA_ROUTE_TAIL_SKIP: "${STRATA_ROUTE_TAIL_SKIP:-0}"
       # На сервере без рабочего стола движку не нужно уступать CPU (nice +5 по умолчанию):
