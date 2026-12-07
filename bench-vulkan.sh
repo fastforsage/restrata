@@ -94,6 +94,41 @@ fi
 echo "OK: модель ($(du -h "$MODEL" | cut -f1)), ICD на месте, /dev/dri есть, restrata остановлен"
 
 mkdir -p "$OUT"
+PWR=""
+HB=""
+trap '[ -n "$PWR" ] && kill "$PWR" 2>/dev/null; [ -n "$HB" ] && kill "$HB" 2>/dev/null' EXIT
+
+# Heartbeat: каждые 10 с во время бенча — «висит или нет» без второго терминала.
+# Строки таблицы растут = тесты идут; VRAM растёт = грузится модель; busy/ватты
+# меняются = считает. Полная тишина + ноль изменений = стоп, Ctrl-C.
+heartbeat() {
+    local t0="$SECONDS" card="" tt rows u t v b p
+    while :; do
+        sleep 10
+        rows="$(awk '/^\| /{n++} END{print (n > 2 ? n - 2 : 0)}' "$OUT/llama-bench.txt" 2>/dev/null || echo 0)"
+        if [ -z "$card" ]; then
+            # дискретная GPU = vram_total > 8 ГиБ (iGPU card0 ~0.5 ГиБ)
+            for c in /sys/class/drm/card*; do
+                tt="$(cat "$c/device/mem_info_vram_total" 2>/dev/null || echo 0)"
+                if [ "${tt:-0}" -gt 8589934592 ] 2>/dev/null; then card="$c"; break; fi
+            done
+        fi
+        v="-"
+        b="-"
+        if [ -n "$card" ]; then
+            u="$(cat "$card/device/mem_info_vram_used" 2>/dev/null || true)"
+            t="$(cat "$card/device/mem_info_vram_total" 2>/dev/null || true)"
+            if [ -n "$u" ] && [ -n "$t" ]; then
+                v="$(awk -v a="$u" -v b="$t" 'BEGIN{printf "%.1f/%.1f GiB", a/1073741824, b/1073741824}')"
+            fi
+            b="$(cat "$card/device/gpu_busy_percent" 2>/dev/null || true)"
+        fi
+        p="$(tail -1 "$OUT/power.csv" 2>/dev/null | cut -d, -f2 || true)"
+        case "$p" in '' | *[!0-9.]*) p="-" ;; esac
+        printf '  [+%ss] таблица: %s/9 | VRAM %s | GPU busy %s%% | %s W\n' \
+            "$((SECONDS - t0))" "${rows:-0}" "$v" "${b:--}" "$p"
+    done
+}
 
 DC=(docker run --rm --device /dev/dri)
 vgid="$(getent group video 2>/dev/null | cut -d: -f3 || true)"
@@ -102,6 +137,11 @@ rgid="$(getent group render 2>/dev/null | cut -d: -f3 || true)"
 [ -n "$rgid" ] && DC+=(--group-add "$rgid")
 DC+=(-v /usr/share/vulkan/icd.d:/usr/share/vulkan/icd.d:ro)
 DC+=(-v "$(dirname "$MODEL")":/models:ro)
+# Кэш Vulkan-шейдеров на хосте: в --rm-контейнере кэш стирается каждый прогон —
+# RADV компилирует пайплайны заново (минуты тишины перед первой строкой таблицы).
+VK_CACHE="${VK_CACHE:-$HOME/.cache/restrata-vk-shader}"
+mkdir -p "$VK_CACHE"
+DC+=(-v "$VK_CACHE:/vkcache" -e XDG_CACHE_HOME=/vkcache -e RADV_CACHE_DIR=/vkcache)
 BENCH=(--entrypoint /app/llama-bench "$IMAGE")
 
 step "1/4 устройство Vulkan внутри контейнера (дискретная: uma:0)"
@@ -172,9 +212,11 @@ else
         { find /sys/class/drm -maxdepth 4 -name 'power*' 2>/dev/null | head -20; } >"$OUT/sysfs-probe.txt" || true
     fi
 fi
-[ -n "${PWR:-}" ] && trap '[ -n "${PWR:-}" ] && kill "$PWR" 2>/dev/null' EXIT
 
 step "3/4 llama-bench: pp $PP, tg $TG, r $REPEAT, dev $DEV, ngl $NGL${CPU_MOE:+, n-cpu-moe $CPU_MOE}${BATCH:+, b/ub $BATCH}"
+echo "INFO: первая строка — до ~10 минут: загрузка 23 ГБ + компиляция Vulkan-шейдеров (кэш: $VK_CACHE)"
+echo "INFO: каждые 10 с — строка прогресса; таблица: 0/9 → растёт = тесты идут"
+heartbeat & HB=$!
 ARGS=(-m "/models/$(basename "$MODEL")" -p "$PP" -n "$TG" -r "$REPEAT" -dev "$DEV" -o md -oe md)
 if [ "$NGL" = auto ]; then
     ARGS+=(-fitt "$FIT_MIB") # auto: common_fit_params подберёт слои и ctx сам
@@ -185,12 +227,13 @@ fi
 [ -n "$BATCH" ] && ARGS+=(-b "$BATCH" -ub "$BATCH")
 { time "${DC[@]}" "${BENCH[@]}" "${ARGS[@]}"; } 2>&1 | tee "$OUT/llama-bench.txt"
 bench_rc=${PIPESTATUS[0]}
+kill "$HB" 2>/dev/null || true
+HB=""
 
 step "4/4 сводка"
-if [ -n "${PWR:-}" ]; then
+if [ -n "$PWR" ]; then
     kill "$PWR" 2>/dev/null || true
     PWR=""
-    trap - EXIT
 fi
 if [ -s "$OUT/power.csv" ]; then
     awk -F, -v src="$PWR_SRC" '
