@@ -100,6 +100,8 @@ services:
       # Таблица решений rocBLAS для f32-GEMM strata-poly (INSTALL §9.7, ./poly-tune.sh):
       # путь к файлу внутри контейнера; пусто — poly идёт по ядрам rocBLAS по умолчанию:
       STRATA_ROCBLAS_TUNING: "${STRATA_ROCBLAS_TUNING:-}"
+      # Диагностика таблицы: 1 — в логе каждое решение, каждая форма без решения и счётчик при остановке:
+      STRATA_ROCBLAS_VERBOSE: "${STRATA_ROCBLAS_VERBOSE:-}"
       # Пропуск «хвостовых» CPU-экспертов (decode +~2% на одной MI50, чуть меняет ответы):
       STRATA_ROUTE_TAIL_SKIP: "${STRATA_ROUTE_TAIL_SKIP:-0}"
       # На сервере без рабочего стола движку не нужно уступать CPU (nice +5 по умолчанию):

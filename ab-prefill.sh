@@ -684,7 +684,7 @@ run_variant() {  # $1 = имя, $2 = назначения KEY=VAL[,KEY=VAL]
     # подтверждения включения переключателей из лога этого запуска (если движок пишет)
     local engage
     engage="$(docker exec "$CONTAINER" sh -c "tail -n +$(( offset + 1 )) $LOG" 2>/dev/null \
-      | grep -aE 'STRATA_POLY_STREAM_STAGE:|STAGED_TILES' | head -n 2 || true)"
+      | grep -aE 'STRATA_POLY_STREAM_STAGE:|STAGED_TILES|rocBLAS' | head -n 3 || true)"
     if [ -n "$engage" ]; then
       echo "   подтверждение:"
       printf '%s\n' "$engage" | sed 's/^/     /'

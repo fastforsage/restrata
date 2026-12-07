@@ -86,8 +86,8 @@ diff -ruN a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
                          "attention values");
 diff -ruN a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.hpp
 --- a/engine/src/poly/rocblas_tuning.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/engine/src/poly/rocblas_tuning.hpp	2026-12-07 10:16:42.040927236 +0000
-@@ -0,0 +1,302 @@
++++ b/engine/src/poly/rocblas_tuning.hpp	2026-12-07 15:57:57.462323497 +0000
+@@ -0,0 +1,332 @@
 +// src/poly/rocblas_tuning.hpp - §9.7 стадия B: таблица решений rocBLAS для f32-GEMM strata-poly.
 +//
 +// poly зовёт продукты cublasSgemm/cublasSgemmStridedBatched, и rocBLAS выбирает ядро сам; на части форм
@@ -107,6 +107,7 @@ diff -ruN a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.
 +#include <sstream>
 +#include <string>
 +#include <unordered_map>
++#include <unordered_set>
 +
 +#include <cublas_v2.h>
 +#include <cuda_runtime.h>
@@ -135,6 +136,13 @@ diff -ruN a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.
 +    }
 +};
 +
++// STRATA_ROCBLAS_VERBOSE: непустое и не «0» - диагностика таблицы (решения, формы без решения, счётчик при
++// остановке).  Пустая строка, которую compose пробрасывает по умолчанию, - выключено.
++inline bool verbose() {
++    const char* v = std::getenv("STRATA_ROCBLAS_VERBOSE");
++    return v && *v && *v != '0';
++}
++
 +struct Entry {
 +    int solution = 0;      // 0 - строки нет или `default`; решения rocBLAS отрицательные, поэтому != 0
 +    int refusals = 0;
@@ -144,14 +152,15 @@ diff -ruN a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.
 +
 +struct State {
 +    std::unordered_map<Key, Entry, KeyHash> table;
++    std::unordered_set<Key, KeyHash> missed;  // verbose: какие формы без решения уже перечислены
 +    rocblas_handle handle = nullptr;
 +    bool enabled = false;
-+    unsigned long long tuned = 0, fallbacks = 0;
++    unsigned long long tuned = 0, fallbacks = 0, misses = 0;
 +
 +    ~State() {
-+        if (std::getenv("STRATA_ROCBLAS_VERBOSE"))
-+            std::fprintf(stderr, "strata-poly: rocBLAS tuning summary: tuned=%llu fallbacks=%llu\n", tuned,
-+                         fallbacks);
++        if (verbose())
++            std::fprintf(stderr, "strata-poly: rocBLAS tuning summary: tuned=%llu fallbacks=%llu misses=%llu\n",
++                         tuned, fallbacks, misses);
 +        if (handle) rocblas_destroy_handle(handle);
 +    }
 +};
@@ -165,8 +174,6 @@ diff -ruN a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.
 +inline rocblas_operation rb_op(cublasOperation_t op) {
 +    return op == CUBLAS_OP_T ? rocblas_operation_transpose : rocblas_operation_none;
 +}
-+
-+inline bool verbose() { return std::getenv("STRATA_ROCBLAS_VERBOSE") != nullptr; }
 +
 +// Таблица читается один раз на первом f32-GEMM.  env не задан - молча выключено; файл не читается, не тот
 +// magic, arch или версия rocBLAS не совпали - одна строка в stderr и выключено (чужие таблицы, включая
@@ -334,6 +341,18 @@ diff -ruN a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.
 +                return CUBLAS_STATUS_SUCCESS;
 +            }
 +            refused(st, it->second, status, key);
++        } else {
++            ++st.misses;
++            if (verbose() && st.missed.insert(key).second) {
++                // Фаза B обещала список фактических форм: каждая без решения - одна строка (первый вызов).
++                std::fprintf(stderr, "strata-poly: rocBLAS tuning: no solution for %c%c m=%d n=%d k=%d "
++                                     "(table row %s); the original kernel runs\n",
++                             key.ta, key.tb, m, n, k,
++                             it == st.table.end()          ? "absent"
++                             : it->second.solution == 0    ? "is default"
++                             : it->second.dropped          ? "was dropped"
++                                                           : "did not prepare");
++            }
 +        }
 +    }
 +    return cublasSgemm(h, ta, tb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
@@ -364,6 +383,17 @@ diff -ruN a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.
 +                return CUBLAS_STATUS_SUCCESS;
 +            }
 +            refused(st, it->second, status, key);
++        } else {
++            ++st.misses;
++            if (verbose() && st.missed.insert(key).second) {
++                std::fprintf(stderr, "strata-poly: rocBLAS tuning: no solution for %c%c m=%d n=%d k=%d batched "
++                                     "(table row %s); the original kernel runs\n",
++                             key.ta, key.tb, m, n, k,
++                             it == st.table.end()          ? "absent"
++                             : it->second.solution == 0    ? "is default"
++                             : it->second.dropped          ? "was dropped"
++                                                           : "did not prepare");
++            }
 +        }
 +    }
 +    return cublasSgemmStridedBatched(h, ta, tb, m, n, k, alpha, A, lda, strideA, B, ldb, strideB, beta, C, ldc,
