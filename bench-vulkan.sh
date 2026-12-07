@@ -5,7 +5,7 @@
 # гибридный (10 496 экспертов: ~5452 в VRAM, ~5044 считаются на CPU — INSTALL, раздел
 # про expert-profile). Референс — akandr/bc250: там та же семья моделей (qwen3.5-35b-a3b)
 # гоняется llama.cpp+Vulkan; llama.cpp умеет нашу архитектуру (LLM_ARCH_QWEN35MOE).
-# Дисциплина замера по bc250: llama-bench (медианы -r) + лог питания 10 Гц.
+# Дисциплина замера по bc250: llama-bench (медианы -r) + лог питания под нагрузкой.
 #
 # ЧЕСТНОСТЬ СРАВНЕНИЯ (читать до запуска):
 #   * decode poly идёт с MTP-драфтами (drafts accepted ~85%) — у llama.cpp их, скорее
@@ -13,7 +13,7 @@
 #   * это другой движок со своими дефолтами (-b 2048, -ub 512): меряем стек как есть;
 #     BATCH=1024 добавит -b/-ub 1024 для приближения к §9.3.
 #   * лимит питания 190 Вт (BIOS): если на pp пики упираются в ~190 — потолок даёт BIOS;
-#     если ~150 — дело в раскладке экспертов/переносах. Смотрит лог power-10hz.csv.
+#     если ~150 — дело в раскладке экспертов/переносах. Смотрит лог power.csv.
 #
 # Порядок:
 #   1) ./manage.sh stop          # restrata держит VRAM — бенчу нужна вся карта
@@ -23,13 +23,15 @@
 # Переменные: MODEL, IMAGE, PP, TG, REPEAT, NGL (auto|число слоёв), CPU_MOE (напр. 24),
 #             BATCH (напр. 1024), FIT_MIB (запас при auto, по умолч. 1024), OUT (каталог)
 #
-# Тонкости llama-bench (из исходника tools/llama-bench/llama-bench.cpp):
+# Тонкости (из исходника tools/llama-bench/llama-bench.cpp и прогона на риге):
 #   * -ngl принимает только числа/ранги ("10-30+5"); "auto" — ошибка парсера.
-#     Значение auto реализовано через -fitt: common_fit_params сам подбирает число
-#     слоёв и n_ctx под память устройства с запасом. Поэтому при NGL=auto флаг -ngl
-#     НЕ передаётся вообще.
-#   * -dev: имя устройства ggml ("Vulkan0"...); на риге их два (MI50 + iGPU Ryzen) —
-#     пинним самое большое по VRAM, иначе layer-split утащит слои на iGPU.
+#     Автоподбор в llama-bench сделан через -fitt: common_fit_params сам подбирает
+#     число слоёв и n_ctx под память устройства. При NGL=auto флаг -ngl не передаётся.
+#   * -dev: на риге два Vulkan-устройства — MI50 (uma:0) и iGPU Ryzen (uma:1, 25 ГБ
+#     shared). Выбираем строго по признаку uma:0 (дискретная): по размеру памяти
+#     НЕЛЬЗЯ — shared iGPU больше, чем VRAM MI50, и бенч уходил на встройку.
+#   * питание: приоритет как в ab-prefill (rocm-smi --json проверен на риге; --csv
+#     падал, sysfs power1_average не найден), фолбэк — sysfs hwmon.
 set -u
 
 MODEL="${MODEL:-/home/admin/models/Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf}"
@@ -46,8 +48,42 @@ OUT="${OUT:-bench-vulkan-$(date +%Y%m%d-%H%M%S)}"
 die() { echo "FAIL: $*" >&2; exit 1; }
 step() { printf '\n=== %s\n' "$*"; }
 
+# Извлечь (power_W,sclk_MHz) из rocm-smi --json: максимум по картам (MI50 против iGPU),
+# значения любых форматов ("123.4W", "123.4 W", dict) — ищем первое число.
+json_power_sclk() {
+    ROCM_JSON="$1" python3 -c '
+import os, json, re, sys
+try:
+    d = json.loads(os.environ.get("ROCM_JSON", "") or "{}")
+except Exception:
+    sys.exit(0)
+
+def num(t):
+    m = re.search(r"-?\d+(?:\.\d+)?", str(t))
+    return float(m.group()) if m else None
+
+best_p, best_s = -1.0, None
+if isinstance(d, dict):
+    for v in d.values():
+        if not isinstance(v, dict):
+            continue
+        p = s = None
+        for k, t in v.items():
+            lk = k.lower()
+            if p is None and "power" in lk and "limit" not in lk:
+                p = num(t)
+            if s is None and ("sclk" in lk or "graphics clock" in lk):
+                s = num(t)
+        if p is not None and p > best_p:
+            best_p, best_s = p, s
+if best_p < 0:
+    sys.exit(0)
+print("%.1f,%s" % (best_p, "" if best_s is None else "%.0f" % best_s))' 2>/dev/null || true
+}
+
 step "0/4 преflight"
 command -v docker >/dev/null || die "docker не найден"
+command -v python3 >/dev/null || die "python3 не найден (нужен для разбора rocm-smi JSON)"
 [ -f "$MODEL" ] || die "модель не найдена: $MODEL (запуск: MODEL=/путь/к.gguf ./bench-vulkan.sh)"
 ls /usr/share/vulkan/icd.d/*.json >/dev/null 2>&1 ||
     die "Vulkan ICD не найден — нужен RADV (sudo apt install mesa-vulkan-drivers; ls /usr/share/vulkan/icd.d/)"
@@ -68,52 +104,75 @@ DC+=(-v /usr/share/vulkan/icd.d:/usr/share/vulkan/icd.d:ro)
 DC+=(-v "$(dirname "$MODEL")":/models:ro)
 BENCH=(--entrypoint /app/llama-bench "$IMAGE")
 
-step "1/4 устройство Vulkan внутри контейнера (нужен RADV с наибольшим VRAM)"
+step "1/4 устройство Vulkan внутри контейнера (дискретная: uma:0)"
 docker pull -q "$IMAGE" >/dev/null 2>&1 || echo "INFO: pull пропущен — docker run скачает образ сам"
 "${DC[@]}" "${BENCH[@]}" --list-devices 2>&1 | tee "$OUT/devices.txt" ||
     die "llama-bench --list-devices не прошёл — см. вывод выше (ICD/группы/устройство)"
-# самое большое Vulkan-устройство по VRAM (на риге: MI50 16 ГБ против iGPU Ryzen)
-DEV="$(sed -n 's/.*\(Vulkan[0-9]\+\):.*(\([0-9]\+\) MiB.*/\1 \2/p' "$OUT/devices.txt" |
-    sort -k2 -rn | head -1 | cut -d' ' -f1)"
-[ -n "$DEV" ] || die "не удалось выделить Vulkan-устройство из devices.txt"
-echo "OK: пинним $DEV (самый большой VRAM)"
+# Дискретная GPU = uma:0 в строке ggml_vulkan (у iGPU uma:1 и shared-память больше —
+# по размеру выбирать нельзя, иначе бенч уходит на встройку).
+idx="$(grep -E '^ggml_vulkan: [0-9]+ = ' "$OUT/devices.txt" | grep -E 'uma: 0[^0-9]' |
+    head -1 | sed -n 's/^ggml_vulkan: \([0-9]\+\) = .*/\1/p')"
+if [ -z "$idx" ]; then
+    # фолбэк: строк с uma:0 нет — если Vulkan-устройство одно, берём его; иначе стоп
+    n="$(grep -cE '^  Vulkan[0-9]+:' "$OUT/devices.txt" || true)"
+    if [ "${n:-0}" -eq 1 ]; then
+        idx="$(sed -n 's/^  \(Vulkan[0-9]\+\):.*/\1/p' "$OUT/devices.txt" | head -1 | sed 's/Vulkan//')"
+    else
+        die "не смог выбрать дискретную GPU (нет uma:0, устройств: ${n:-0}) — devices.txt: $OUT/devices.txt"
+    fi
+fi
+DEV="Vulkan$idx"
+echo "OK: пинним $DEV (дискретная, uma:0)"
 
-step "2/4 лог питания 10 Гц из sysfs (дисциплина bc250; источник — как в панели)"
-GPU_SYS=""
-for c in /sys/class/drm/card*; do
-    [ -f "$c/device/mem_info_vram_total" ] || continue
-    v="$(cat "$c/device/mem_info_vram_total" 2>/dev/null || echo 0)"
-    if [ "${v:-0}" -gt 8000000000 ] 2>/dev/null; then GPU_SYS="$c"; break; fi
-done
-PWR=""
-if [ -n "$GPU_SYS" ] && ls "$GPU_SYS"/device/hwmon/hwmon*/power1_average >/dev/null 2>&1; then
-    HW="$(ls -d "$GPU_SYS"/device/hwmon/hwmon* | head -1)"
-    cap0="$(cat "$HW/power1_cap" 2>/dev/null || true)"
-    echo "OK: $GPU_SYS, hwmon=$(basename "$HW"), лимит=${cap0:-?} мкВт, пишется $OUT/power-10hz.csv"
+step "2/4 лог питания (приоритет как в ab-prefill: rocm-smi --json, фолбэк sysfs)"
+PWR_SRC=""
+PWR_SLEEP=1
+if j="$(rocm-smi --showuse --showclocks --showpower --showtemp --json 2>/dev/null)" &&
+    [ -n "$(json_power_sclk "$j")" ]; then
+    PWR_SRC="rocm-json"
+    echo "OK: источник rocm-smi --json, пишется $OUT/power.csv (раз в ${PWR_SLEEP} с)"
     {
-        echo "epoch_ns,power_uW,cap_uW,sclk"
+        echo "epoch_ns,power_W,sclk_MHz"
         while :; do
-            p="$(cat "$HW/power1_average" 2>/dev/null || true)"
-            cap="$(cat "$HW/power1_cap" 2>/dev/null || true)"
-            sclk="$(grep '\*' "$GPU_SYS/device/pp_dpm_sclk" 2>/dev/null | head -1 | awk '{print $2}')"
-            printf '%s,%s,%s,%s\n' "$(date +%s%N)" "${p:-}" "${cap:-}" "${sclk:-}"
-            sleep 0.1
+            j="$(rocm-smi --showuse --showclocks --showpower --showtemp --json 2>/dev/null || true)"
+            out="$(json_power_sclk "$j")"
+            printf '%s,%s\n' "$(date +%s%N)" "${out:-,}"
+            sleep "$PWR_SLEEP"
         done
-    } >"$OUT/power-10hz.csv" 2>/dev/null &
+    } >"$OUT/power.csv" 2>/dev/null &
     PWR=$!
 else
-    echo "WARN: sysfs-мощность не найдена ($GPU_SYS) — пробую rocm-smi в сыром виде"
-    {
-        while :; do
-            printf '%s\t' "$(date +%s%N)"
-            rocm-smi --showpower 2>&1 | tr '\n' '|'
-            printf '\n'
-            sleep 0.1
-        done
-    } >"$OUT/power-10hz.raw" 2>/dev/null &
-    PWR=$!
+    # sysfs: перебираем все карточки, power1_average может отсутствовать (мининговый VBIOS)
+    for c in /sys/class/drm/card*; do
+        hw="$(ls -d "$c"/device/hwmon/hwmon* 2>/dev/null | while read -r h; do
+            [ -f "$h/power1_average" ] && { echo "$h"; break; }
+        done)"
+        [ -n "$hw" ] && { PWR_SYS="$c"; PWR_HW="$hw"; break; }
+    done
+    if [ -n "${PWR_HW:-}" ]; then
+        PWR_SRC="sysfs"
+        PWR_SLEEP=0.1
+        echo "OK: источник sysfs $PWR_HW/power1_average, пишется $OUT/power.csv (раз в 100 мс)"
+        {
+            echo "epoch_ns,power_W,sclk_MHz"
+            while :; do
+                p="$(cat "$PWR_HW/power1_average" 2>/dev/null || true)"
+                w="$(awk -v u="${p:-}" 'BEGIN{if (u != "") printf "%.1f", u / 1e6}')"
+                sclk="$(grep '\*' "$PWR_SYS/device/pp_dpm_sclk" 2>/dev/null | head -1 |
+                    sed -n 's/.*\([0-9]\+\)Mhz.*/\1/p')"
+                printf '%s,%s,%s\n' "$(date +%s%N)" "${w:-}" "${sclk:-}"
+                sleep "$PWR_SLEEP"
+            done
+        } >"$OUT/power.csv" 2>/dev/null &
+        PWR=$!
+    else
+        PWR=""
+        echo "WARN: ни rocm-smi JSON, ни sysfs power1_average не работают — лог питания пропущен"
+        echo "      (ручная проверка: rocm-smi --showpower --showpower --json | head; ls /sys/class/drm/card*/device/hwmon/hwmon*/)"
+        { find /sys/class/drm -maxdepth 4 -name 'power*' 2>/dev/null | head -20; } >"$OUT/sysfs-probe.txt" || true
+    fi
 fi
-trap '[ -n "${PWR:-}" ] && kill "$PWR" 2>/dev/null' EXIT
+[ -n "${PWR:-}" ] && trap '[ -n "${PWR:-}" ] && kill "$PWR" 2>/dev/null' EXIT
 
 step "3/4 llama-bench: pp $PP, tg $TG, r $REPEAT, dev $DEV, ngl $NGL${CPU_MOE:+, n-cpu-moe $CPU_MOE}${BATCH:+, b/ub $BATCH}"
 ARGS=(-m "/models/$(basename "$MODEL")" -p "$PP" -n "$TG" -r "$REPEAT" -dev "$DEV" -o md -oe md)
@@ -128,25 +187,23 @@ fi
 bench_rc=${PIPESTATUS[0]}
 
 step "4/4 сводка"
-if [ -n "$PWR" ]; then
+if [ -n "${PWR:-}" ]; then
     kill "$PWR" 2>/dev/null || true
     PWR=""
     trap - EXIT
 fi
-if [ -s "$OUT/power-10hz.csv" ]; then
-    awk -F, '
+if [ -s "$OUT/power.csv" ]; then
+    awk -F, -v src="$PWR_SRC" '
         NR > 1 && $2 != "" {
             v = $2 + 0; n++; s += v
             if (v > m) m = v
-            if ($3 + 0 > 0) cap = $3 + 0
+            if ($3 + 0 > sc) sc = $3 + 0
         }
         END {
-            if (n) printf "питание: замеров=%d, среднее=%.1f Вт, макс=%.1f Вт, лимит=%.0f Вт (BIOS 190)\n",
-                n, s / n / 1e6, m / 1e6, cap / 1e6
-            else print "питание: строк нет — проверьте cat /sys/class/drm/card*/device/hwmon/hwmon*/power1_average"
-        }' "$OUT/power-10hz.csv"
-elif [ -s "$OUT/power-10hz.raw" ]; then
-    echo "питание: сырой лог $OUT/power-10hz.raw (грепать 'Power')"
+            if (n) printf "питание (%s): замеров=%d, среднее=%.1f Вт, макс=%.1f Вт, max sclk=%.0f МГц (лимит BIOS 190 Вт)\n",
+                src, n, s / n, m, sc
+            else print "питание: строк нет — см. ручную проверку в WARN выше"
+        }' "$OUT/power.csv"
 fi
 cat <<EOF
 
@@ -158,7 +215,7 @@ cat <<EOF
 на 16 ГБ VRAM (poly держит ~5044 экспертов на CPU — llama.cpp тоже вынесет
 часть слоёв на CPU, но иначе: --n-cpu-moe слоями / авто-подбор -fitt).
 
-Результаты: $OUT/llama-bench.txt, $OUT/power-10hz.csv|raw, $OUT/devices.txt
+Результаты: $OUT/llama-bench.txt, $OUT/power.csv, $OUT/devices.txt
 Следующий шаг: ./manage.sh start
 EOF
 [ "$bench_rc" -eq 0 ] || exit "$bench_rc"
