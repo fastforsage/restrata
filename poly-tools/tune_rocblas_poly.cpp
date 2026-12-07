@@ -15,7 +15,7 @@
 //                   -I$ROCM_PATH/include -L$ROCM_PATH/lib -lrocblas -lamdhip64
 //
 // Формы по умолчанию: (m,k) плотных проекций/индексера × бакеты строк-токенов {256,1024,4096};
-// точные формы модели — --case T,N,M,N,K ( STRATA_POLY_GEMM_VERBOSE в фазе B выдаст точный список).
+// точные формы модели — --case T,N,M,N,K (их список даёт STRATA_ROCBLAS_VERBOSE=1 в логе движка).
 #define ROCBLAS_BETA_FEATURES_API
 #include <hip/hip_runtime.h>
 #include <rocblas/rocblas.h>
@@ -115,7 +115,7 @@ Options options(int argc, char** argv) {
     }
     if (!o.explicit_shapes) {
         // (m,k) плотных проекций и индексера, какие встречались у poly (kernels.cu:3559/:3900); строки — бакеты
-        // токенов. Точные размеры модели — --case (фаза B добавит STRATA_POLY_GEMM_VERBOSE для их списка).
+        // токенов. Точные размеры модели — --case (их список даёт STRATA_ROCBLAS_VERBOSE=1 в логе движка).
         const int mk[][2] = {{6144, 2560}, {2560, 6144}, {2560, 2560}, {10240, 2560},
                              {4096, 4096}, {128, 2560}, {64, 2560}};
         for (const auto& p : mk) for (int n : o.rows) o.shapes.push_back({'T', 'N', p[0], n, p[1]});
