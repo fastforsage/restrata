@@ -505,6 +505,18 @@ docker compose --env-file .env -f docker-compose.ab-xxdoman.yml down
 - `expert-profile` у основного движка свой (`expert-profile.bin`), накопленный poly-профиль не переносится — несколько десятков задач на прогрев;
 - незнакомые переменные окружения он игнорирует: `STRATA_HIP_VALUE_SPLIT` / `STRATA_HIP_SPLIT_ATTEND` / `STRATA_ROUTE_TAIL_SKIP` — механизмы poly, для основного движка их эффект не заявлен.
 
+### 10.2. Сравнение с llama.cpp (Vulkan): скрипт `bench-vulkan.sh`
+
+Референс — [akandr/bc250](https://github.com/akandr/bc250): та же семья моделей (`qwen3.5-35b-a3b`) гоняется там на llama.cpp+Vulkan. llama.cpp умеет нашу архитектуру (`qwen35moe`, `LLM_ARCH_QWEN35MOE`), официальный образ — `ghcr.io/ggml-org/llama.cpp:full-vulkan` (RADV на gfx906 поддержан). Скрипт `./bench-vulkan.sh` на хосте: преflight (Vulkan ICD, `/dev/dri`, restrata остановлен) → `--list-devices` (RADV видит карту) → `llama-bench` (pp 512/4096, tg 128, медианы ×3) → лог питания 10 Гц (дисциплина bc250) → сводка против эталона poly 344.2 / 75.0.
+
+```bash
+./manage.sh stop      # бенчу нужна вся карта: model ~20+ ГБ не поместится рядом с restrata
+./bench-vulkan.sh     # результаты: bench-vulkan-<время>/{llama-bench.txt, power-10hz.csv, devices.txt}
+./manage.sh start
+```
+
+Честность сравнения: decode poly идёт с MTP-драфтами (~85% acceptance), у llama.cpp их, скорее всего, нет — **decode сравнивать с оговоркой, prefill — честно**. Пики из `power-10hz.csv` рядом с лимитом 190 Вт (BIOS): упираются в ~190 → потолок даёт BIOS; держатся около 150 → дело в раскладке экспертов (≈5044 из 10 496 на CPU) и переносах. Настройки: `NGL=auto|<слои>`, `CPU_MOE=<N>` (`--n-cpu-moe` — вынос MoE-весов на CPU), `BATCH=1024` (приближение к `--prompt-batch 1024` poly).
+
 ---
 
 ## 11. Обновление системы
