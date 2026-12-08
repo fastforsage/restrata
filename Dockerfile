@@ -157,6 +157,9 @@ COPY --from=builder /workspace/build-poly/tune_rocblas_poly /usr/local/bin/tune_
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
 # Живые данные панели родного веба (встраивается manage.sh web-patch):
 COPY scripts/metrics-writer.py /workspace/metrics-writer.py
+# Наблюдатель старта: печатает в docker logs итоговое время до готовности /health
+# (бутстрап уходит в os.execv и напечатать сам уже не может):
+COPY scripts/startup-watcher.py /workspace/startup-watcher.py
 
 RUN set -eux; \
     chmod 0755 /usr/local/bin/restrata /usr/local/bin/restrata-entrypoint; \

@@ -20,6 +20,7 @@ PY = "/workspace/.venv/bin/python"
 TERM = pathlib.Path("/workspace/terminal")
 EXE = "/usr/local/bin/strata-poly"
 PORT = int(os.environ.get("STRATA_PORT") or "8085")
+START_AT = time.time()  # момент старта бутстрапа — для scripts/startup-watcher.py
 Q8_ARCHS = {
     "qwen35moe",
     "clover_moe",
@@ -246,5 +247,13 @@ try:
     print("[restrata] metrics-writer запущен (панель родного веба обновляется каждые 2 с)", flush=True)
 except OSError as exc:
     print(f"[restrata] metrics-writer не запущен ({exc})", flush=True)
+
+# Наблюдатель старта: сам бутстрап после os.execv не существует, а он — отдельный
+# процесс: дождётся /health (loaded=true) и напечатает итоговое время в лог.
+try:
+    subprocess.Popen([PY, "/workspace/startup-watcher.py"],
+                     env={**os.environ, "RESTRATA_START_AT": str(START_AT)})
+except OSError as exc:
+    print(f"[restrata] наблюдатель старта не запущен ({exc})", flush=True)
 
 os.execv(PY, srv_cmd)
