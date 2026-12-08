@@ -88,14 +88,15 @@
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
-  // Ждём, пока done_count превысит prev (метрика выросла = строка done: записана).
+  // Ждём, пока strata.done_count превысит prev (метрика выросла = строка done: записана).
   async function waitForDone(prev, ms) {
     var deadline = Date.now() + (ms || 8000);
     var last = null;
     while (Date.now() < deadline) {
       last = await loadPanel();
-      if (last && typeof last.done_count === "number" &&
-          typeof prev === "number" && last.done_count > prev) return last;
+      var st = last && last.strata;
+      if (st && typeof st.done_count === "number" &&
+          typeof prev === "number" && st.done_count > prev) return last;
       await sleep(600);
     }
     return last;
@@ -170,8 +171,8 @@
       var pre = await loadPanel();
       await probe(SHORT_MSGS, 220, 0.6);              // прогрев — как manage.sh test
       var p0;
-      if (pre && typeof pre.done_count === "number") {
-        await waitForDone(pre.done_count);            // строка прогрева записана
+      if (pre && pre.strata && typeof pre.strata.done_count === "number") {
+        await waitForDone(pre.strata.done_count);     // строка прогрева записана
         p0 = await loadPanel();
       } else {
         await sleep(2500);
@@ -183,20 +184,26 @@
       else res = await probe(LONG_MSGS, 1500);        // длинный: та же тема, что в базе
       status(t("eng"));
       var p1;
-      if (p0 && typeof p0.done_count === "number") p1 = await waitForDone(p0.done_count);
-      else { await sleep(3000); p1 = await loadPanel(); }
+      if (p0 && p0.strata && typeof p0.strata.done_count === "number") {
+        p1 = await waitForDone(p0.strata.done_count);
+      } else {
+        await sleep(3000);
+        p1 = await loadPanel();
+      }
+      var e0 = (p0 && p0.strata) || null;
+      var e1 = (p1 && p1.strata) || null;
       var row = {
         ts: Date.now(),
         name: kind === "short" ? t("short") : t("long"),
         wall: res.wall,
         tokens: res.tokens,
         eff: res.tokens / Math.max(res.wall, 0.001),
-        tps: p1 ? p1.decode_tps : null,
-        hit: p1 ? p1.expert_hit_pct : null,
-        evict: (p0 && p1 && typeof p0.evict_count === "number" && typeof p1.evict_count === "number")
-          ? p1.evict_count - p0.evict_count : null,
-        vram: (p1 && p1.experts && p1.experts.vram)
-          ? (p1.experts.vram + "/" + p1.experts.total) : null
+        tps: e1 ? e1.decode_tps : null,
+        hit: e1 ? e1.expert_hit_pct : null,
+        evict: (e0 && e1 && typeof e0.evict_count === "number" && typeof e1.evict_count === "number")
+          ? e1.evict_count - e0.evict_count : null,
+        vram: (e1 && e1.experts && e1.experts.vram)
+          ? (e1.experts.vram + "/" + e1.experts.total) : null
       };
       var h = loadHist();
       h.push(row);

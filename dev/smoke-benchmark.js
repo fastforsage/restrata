@@ -27,12 +27,18 @@ const src = fs.readFileSync(__dirname + "/../scripts/benchmark.js", "utf8");
 for (const m of src.matchAll(/el\("([a-z0-9-]+)"\)/g)) byId[m[1]] = fakeEl("div");
 
 // Каждая подгрузка panel-data растит счётчики и отдаёт НОВЫЙ объект — так же,
-// как metrics-writer перезаписывает panel-data.js (p0/p1 — разные снимки, дельта честная).
+// как metrics-writer перезаписывает panel-data.js (p0/p1 — разные снимки, дельта
+// честная). Структура как у продакшена: движок вложены в payload.strata.
 const BASE = {
-  done_count: 5, evict_count: 2, decode_tps: 77.6, expert_hit_pct: 83.8,
-  experts: { vram: 6004, total: 10496 }, ts: 1,
+  ts: 1,
+  strata: {
+    done_count: 5, evict_count: 2, decode_tps: 77.6, expert_hit_pct: 83.8,
+    experts: { vram: 6004, total: 10496 },
+  },
 };
-const snap = () => Object.assign({}, BASE, { experts: Object.assign({}, BASE.experts) });
+const snap = () => Object.assign({}, BASE, { strata: Object.assign({}, BASE.strata, {
+  experts: Object.assign({}, BASE.strata.experts),
+}) });
 let copied = null;
 global.window = { PANEL_DATA: snap() };
 global.document = {
@@ -40,8 +46,8 @@ global.document = {
   head: {
     appendChild(s) {
       realSetTimeout(() => {
-        BASE.done_count += 1;
-        BASE.evict_count += 1;
+        BASE.strata.done_count += 1;
+        BASE.strata.evict_count += 1;
         BASE.ts += 1;
         window.PANEL_DATA = snap();
         if (s.onload) s.onload();
