@@ -133,7 +133,7 @@ impl Tokenizer {
                 out.push(b);
             }
         }
-        let norm: String = text.replace(' ', SP);
+        let norm: String = text.replace(' ', "\u{2581}");
         let chars: Vec<char> = norm.chars().collect();
         let mut i = 0;
         while i < chars.len() {
