@@ -974,6 +974,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "Liquid AI's MoE; license: commercial use under $10M/yr only",
   "dl.preset.flint": "Recursive's coder-agent model; no draft (repeats)",
   "dl.preset.kolibri": "Aleph Alpha: German + English; the heaviest preset",
+  "dl.preset.qwopus": "APEX I-Balanced + MTP head in the file",
+  "dl.preset.inkling": "looped-MoE from Thinking Machines; needs llama.cpp b12600+",
  },
  "ru": {
   "tab.models": "Модели",
@@ -1072,6 +1074,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "MoE от Liquid AI; лицензия: коммерческим — только до $10M выручки в год",
   "dl.preset.flint": "модель Recursive для кодер-агентов; без черновика (повторы)",
   "dl.preset.kolibri": "Aleph Alpha: немецкий + английский; самый тяжёлый пресет",
+  "dl.preset.qwopus": "APEX I-Balanced + MTP-голова в файле",
+  "dl.preset.inkling": "looped-MoE Thinking Machines; нужен llama.cpp b12600+",
  },
  "de": {
   "tab.models": "Modelle",
@@ -1170,6 +1174,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "LFM2.5 von Liquid AI; Lizenz: kommerziell nur unter10 Mio.$/Jahr",
   "dl.preset.flint": "Recurses Modell für Code-Agenten; kein Entwurf (Wiederholungen)",
   "dl.preset.kolibri": "Aleph Alpha: Deutsch + Englisch; das schwerste Preset",
+  "dl.preset.qwopus": "APEX I-Balanced + MTP-Head in der Datei",
+  "dl.preset.inkling": "looped-MoE von Thinking Machines; braucht llama.cpp b12600+",
  },
  "fr": {
   "tab.models": "Modèles",
@@ -1268,6 +1274,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "LFM2.5 de Liquid AI; licence: usage commercial <10 M$/an seulement",
   "dl.preset.flint": "modèle de Recursive pour agents codeurs; sans brouillon (répétitions)",
   "dl.preset.kolibri": "Aleph Alpha: allemand + anglais; le preset le plus lourd",
+  "dl.preset.qwopus": "APEX I-Balanced + tête MTP dans le fichier",
+  "dl.preset.inkling": "looped-MoE de Thinking Machines; nécessite llama.cpp b12600+",
  },
  "es": {
   "tab.models": "Modelos",
@@ -1366,6 +1374,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "LFM2.5 de Liquid AI; licencia: solo comercial <10 M$/año",
   "dl.preset.flint": "modelo de Recursive para agentes de código; sin borrador (repeticiones)",
   "dl.preset.kolibri": "Aleph Alpha: alemán + inglés; el preset más pesado",
+  "dl.preset.qwopus": "APEX I-Balanced + cabeza MTP en el archivo",
+  "dl.preset.inkling": "looped-MoE de Thinking Machines; requiere llama.cpp b12600+",
  },
  "pt": {
   "tab.models": "Modelos",
@@ -1464,6 +1474,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "LFM2.5 da Liquid AI; licença: apenas comercial <10 M$/ano",
   "dl.preset.flint": "modelo da Recursive para agentes de código; sem rascunho (repetições)",
   "dl.preset.kolibri": "Aleph Alpha: alemão + inglês; o preset mais pesado",
+  "dl.preset.qwopus": "APEX I-Balanced + cabeça MTP no arquivo",
+  "dl.preset.inkling": "looped-MoE da Thinking Machines; requer llama.cpp b12600+",
  },
  "ja": {
   "tab.models": "モデル",
@@ -1562,6 +1574,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "Liquid AIのLFM2.5;ライセンス:商用は年間$10M未満のみ",
   "dl.preset.flint": "Recursiveのコーディングエージェント向け;ドラフトなし(リピート)",
   "dl.preset.kolibri": "Aleph Alpha:ドイツ語+英語;最重量級プリセット",
+  "dl.preset.qwopus": "APEX I-Balanced + ファイル内MTPヘッド",
+  "dl.preset.inkling": "Thinking Machinesのlooped-MoE; llama.cpp b12600+が必要",
  },
  "ko": {
   "tab.models": "모델",
@@ -1660,6 +1674,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "Liquid AI의 LFM2.5; 라이선스: 연매출 $10M 미만만 상업적 사용",
   "dl.preset.flint": "Recursive의 코딩 에이전트용; 드래프트 없음(반복)",
   "dl.preset.kolibri": "Aleph Alpha: 독일어 + 영어; 가장 무거운 프리셋",
+  "dl.preset.qwopus": "APEX I-Balanced + 파일 내 MTP 헤드",
+  "dl.preset.inkling": "Thinking Machines의 looped-MoE; llama.cpp b12600+ 필요",
  },
  "zh": {
   "tab.models": "模型",
@@ -1758,6 +1774,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "Liquid AI 的 LFM2.5；许可：仅年营收低于 $10M 的商用",
   "dl.preset.flint": "Recursive 的编码代理模型；无草稿（重复）",
   "dl.preset.kolibri": "Aleph Alpha：德语 + 英语；最重的预设",
+  "dl.preset.qwopus": "APEX I-Balanced + 文件内 MTP 头",
+  "dl.preset.inkling": "Thinking Machines 的 looped-MoE；需要 llama.cpp b12600+",
  },
  "he": {
   "tab.models": "מודלים",
@@ -1856,6 +1874,8 @@ MODELS_OVERLAY = {
   "dl.preset.lfm25": "LFM2.5 של Liquid AI; רישיון: מסחרי فقط מתחת ל-10M$/שנה",
   "dl.preset.flint": "מודל של Recursive לסוכני קוד; בלי משיכה (חזרות)",
   "dl.preset.kolibri": "Aleph Alpha: גרמנית + אנגלית; הפריט הכבד ביותר",
+  "dl.preset.qwopus": "APEX I-Balanced + ראש MTP בקובץ",
+  "dl.preset.inkling": "looped-MoE מ-Thinking Machines; נדרש llama.cpp b12600+",
  }
 }
 
