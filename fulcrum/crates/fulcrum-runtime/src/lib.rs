@@ -301,7 +301,7 @@ mod tests {
         let l1 = rt.forward(5);
         let l2 = rt.forward(5);
         let diff: f32 = l1.iter().zip(&l2).map(|(a, b)| (a - b).abs()).sum();
-        assert!(diff > 1e-6, "cache не влияет на выход?");
+        assert!(diff > 1e-6, "cache_matters diff={diff}");
     }
 
     #[test]
