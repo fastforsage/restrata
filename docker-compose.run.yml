@@ -16,7 +16,9 @@ services:
   restrata:
     image: fastforsage/restrata-gfx906:latest
     container_name: restrata
-    init: true
+    # init: true НЕ ставим: в образе ENTRYPOINT — /usr/bin/tini (PID 1 сам по себе).
+    # При init:true docker подсовывает свой /dev/init, и tini из образа работает
+    # ребёнком («Tini is not running as PID 1 ... zombie reaping won't work»).
     restart: unless-stopped
     stop_grace_period: 2m
     shm_size: 16g
