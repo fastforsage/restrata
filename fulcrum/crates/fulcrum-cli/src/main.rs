@@ -17,7 +17,7 @@ fn main() {
         (Some("inspect"), Some(path), None) => inspect(&path),
         (Some("tokenize"), Some(path), Some(text)) => tokenize(&path, &text),
         (Some("serve"), None, None) => serve("0.0.0.0:8090"),
-        (Some("serve"), Some(bind), None) => serve(bind),
+        (Some("serve"), Some(bind), None) => serve(&bind),
         (Some("-h") | Some("--help"), None, None) | (None, None, None) => {
             println!("fulcrum — E0..E3");
             println!("usage: fulcrum inspect <file.gguf>");
