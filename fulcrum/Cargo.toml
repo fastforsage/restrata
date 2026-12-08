@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/fulcrum-gguf", "crates/fulcrum-tokenizer", "crates/fulcrum-cli"]
+members = [
+    "crates/fulcrum-gguf",
+    "crates/fulcrum-tokenizer",
+    "crates/fulcrum-kernels",
+    "crates/fulcrum-cli",
+]
 
 [workspace.package]
 version = "0.1.0"
