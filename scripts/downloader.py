@@ -161,6 +161,23 @@ PRESETS = {
                 "base": "Kolibri1",
                 "title": "Kolibri1", "quant": "Q2_K", "ctx": 131072,
                 "speed": None, "ru": None, "mtp": False, "purpose": "multilingual"},
+    "qwopus": {"repo": "mudler/Qwopus3.6-35B-A3B-v1-APEX-MTP-GGUF",
+               "file": "Qwopus3.6-35B-A3B-v1-APEX-MTP-I-Balanced.gguf",
+               "bytes": None, "sha256": None,
+               "min_disk_gb": 28, "size": "26.1 GB",
+               "note": "APEX I-Balanced + MTP-голова в файле",
+               "base": "Qwen3.6-35B-A3B",
+               "title": "Qwopus3.6 APEX-MTP I-Balanced", "quant": "4 bit", "ctx": 131072,
+               "speed": None, "ru": None, "mtp": True, "purpose": "universal"},
+    "inkling": {"repo": "ggml-org/Inkling-2-Mini-GGUF",
+                "file": "Inkling-2-Mini-IQ4_NL.gguf",
+                "bytes": None,
+                "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
+                "min_disk_gb": 19, "size": "17.6 GB",
+                "note": "looped-MoE Thinking Machines; нужен llama.cpp b12600+",
+                "base": "Inkling-2-Mini",
+                "title": "Inkling 2 Mini", "quant": "IQ4_NL", "ctx": 1048576,
+                "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
 }
 
 LOCK = threading.Lock()
