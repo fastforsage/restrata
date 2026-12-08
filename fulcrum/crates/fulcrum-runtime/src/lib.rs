@@ -52,6 +52,8 @@ pub struct Model {
     pub cfg: ModelConfig,
     /// [vocab, d_model] — и embedding, и lm_head (weight tying).
     pub embed: Vec<f32>,
+    /// [max_ctx, d_model] — learned position embeddings (GPT-2 стиль).
+    pub pos_emb: Vec<f32>,
     pub layers: Vec<Layer>,
 }
 
@@ -84,7 +86,8 @@ impl Model {
             });
         }
         let embed = (0..cfg.vocab * d).map(|_| r.next_f32()).collect();
-        Model { cfg, embed, layers }
+        let pos_emb = (0..cfg.max_ctx * d).map(|_| r.next_f32()).collect();
+        Model { cfg, embed, pos_emb, layers }
     }
 }
 
@@ -230,6 +233,9 @@ impl Runtime {
         let t = token as usize;
         assert!(t < cfg.vocab, "token {t} вне vocab {}", cfg.vocab);
         let mut x = self.model.embed[t * d..(t + 1) * d].to_vec();
+        for (a, b) in x.iter_mut().zip(&self.model.pos_emb[pos * d..(pos + 1) * d]) {
+            *a += b;
+        }
 
         let (embed, layers) = (&self.model.embed, &self.model.layers);
         let cache = &mut self.cache;
