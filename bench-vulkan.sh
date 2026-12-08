@@ -125,8 +125,8 @@ heartbeat() {
         fi
         p="$(tail -1 "$OUT/power.csv" 2>/dev/null | cut -d, -f2 || true)"
         case "$p" in '' | *[!0-9.]*) p="-" ;; esac
-        printf '  [+%ss] таблица: %s/9 | VRAM %s | GPU busy %s%% | %s W\n' \
-            "$((SECONDS - t0))" "${rows:-0}" "$v" "${b:--}" "$p"
+        printf '  [+%ss] таблица: %s/%s | VRAM %s | GPU busy %s%% | %s W\n' \
+            "$((SECONDS - t0))" "${rows:-0}" "${EXP:-?}" "$v" "${b:--}" "$p"
     done
 }
 
@@ -215,7 +215,9 @@ fi
 
 step "3/4 llama-bench: pp $PP, tg $TG, r $REPEAT, dev $DEV, ngl $NGL${CPU_MOE:+, n-cpu-moe $CPU_MOE}${BATCH:+, b/ub $BATCH}"
 echo "INFO: первая строка — до ~10 минут: загрузка 23 ГБ + компиляция Vulkan-шейдеров (кэш: $VK_CACHE)"
-echo "INFO: каждые 10 с — строка прогресса; таблица: 0/9 → растёт = тесты идут"
+# сколько строк будет в таблице: один ряд на тест (pp-список + tg-список)
+EXP=$(( $(awk -F, '{print NF}' <<<"$PP") + $(awk -F, '{print NF}' <<<"$TG") ))
+echo "INFO: каждые 10 с — строка прогресса; таблица: 0/$EXP → растёт = тесты идут"
 heartbeat & HB=$!
 echo "модель: $MODEL"
 # -oe убран: это формат для stderr, склейка 2>&1 печатала таблицу дважды.
@@ -233,7 +235,13 @@ else
 fi
 [ -n "$CPU_MOE" ] && ARGS+=(-ncmoe "$CPU_MOE")
 [ -n "$BATCH" ] && ARGS+=(-b "$BATCH" -ub "$BATCH")
-{ time "${DC[@]}" "${BENCH[@]}" "${ARGS[@]}"; } 2>&1 | tee "$OUT/llama-bench.txt"
+# Терминал: только полезное (строки таблицы, прогресс, результат fit, ошибки,
+# time) — полный лог llama.cpp при -v это тысячи строк «ада»; он целиком
+# остаётся в $OUT/llama-bench.txt для разбора.
+SHOW='^\| |^build:|benchmark [0-9]|offloaded [0-9]|overridden to|model buffer size|KV buffer size|llama_kv_cache: size|n_ctx |error|fail|GGML_ASSERT|^real |^user |^sys '
+{ time "${DC[@]}" "${BENCH[@]}" "${ARGS[@]}"; } 2>&1 |
+    tee "$OUT/llama-bench.txt" |
+    grep --line-buffered -E "$SHOW"
 bench_rc=${PIPESTATUS[0]}
 kill "$HB" 2>/dev/null || true
 HB=""
