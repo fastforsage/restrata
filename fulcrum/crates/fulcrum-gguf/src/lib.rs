@@ -408,8 +408,17 @@ mod tests {
         b
     }
 
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
     fn write_tmp(bytes: &[u8]) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("fulcrum-test-{}.gguf", std::process::id()));
+        // тесты бегут параллельно в одном процессе — имя должно быть уникальным
+        let n = SEQ.fetch_add(1, Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!(
+            "fulcrum-test-{}-{n}.gguf",
+            std::process::id()
+        ));
         let mut f = File::create(&path).unwrap();
         f.write_all(bytes).unwrap();
         path
