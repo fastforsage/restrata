@@ -41,6 +41,7 @@ global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
     "dl.purpose.universal": "универсал", "dl.purpose.multilingual": "мультиязык", "dl.purpose.coder-agent": "кодер-агент",
     "dl.purpose.coder": "кодер", "dl.downloaded": "скачана", "dl.already": "Модель уже скачана",
     "dl.preset.ornith": "4–6 bit + MTP, по умолчанию", "dl.preset.kat": "RL-агент + MTP",
+    "dl.switching": "Переключаю…",
     "models.desc.title": "Описание модели", "models.desc.id": "Идентификатор",
     "models.desc.file": "Файл", "models.desc.path": "Путь", "models.desc.status": "Статус",
     "models.delete": "Удалить",
@@ -199,6 +200,20 @@ global.fetch = async (u, opts) => {
         + (okP ? "" : " [post]") + (cleared ? "" : " [sel]"));
       if (!(okP && cleared)) bad++;
     } else console.log("✗ нет обработчика кнопки Скачать"), bad++;
+    // кнопка «Загрузить» — только у скачанной строки; клик → POST /api/models/load
+    const chipsLd = byId["dl-presets"].innerHTML;
+    const btnOk = chipsLd.includes('data-dl-load="ornith"') && !chipsLd.includes('data-dl-load="kat"');
+    console.log(btnOk ? "✓" : "✗", "кнопка Загрузить только у скачанной (ornith есть, kat нет)");
+    if (!btnOk) bad++;
+    await hCard({ target: { getAttribute: (a) => (a === "data-dl-load" ? "ornith" : null), closest: () => null } });
+    await new Promise(r => realSetTimeout(r, 15));
+    const ldPosts = posts.filter(x => x.url.indexOf("api/models/load") >= 0);
+    const pLd = ldPosts[ldPosts.length - 1];
+    const ldOk = !!pLd && pLd.body && pLd.body.model === "a";   // slug файла a.gguf
+    const swOk = byId["dl-msg"].textContent.includes("Переключаю");
+    console.log(ldOk && swOk ? "✓" : "✗", "клик Загрузить → POST /api/models/load {model:a} + «Переключаю»"
+      + (ldOk ? "" : " [post]") + (swOk ? "" : " [msg]"));
+    if (!(ldOk && swOk)) bad++;
   } else console.log("✗ нет click-обработчика dl-card"), bad++;
   // прогресс: имя + проценты
   const progOk = byId["dl-progress"].hidden === false && byId["dl-status"].textContent.includes("5%")
