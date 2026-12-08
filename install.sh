@@ -32,7 +32,7 @@ usage() {
 Использование: ./install.sh [опции]
 
 Опции:
-  --preset <ornith|nail|kat|tiel|ornith-compact>  Какую модель поставить (по умолчанию: ornith)
+  --preset <ornith|nail|kat|tiel|ornith-compact|qwopus|inkling>  Какую модель поставить (по умолчанию: ornith)
   --models-dir <путь>    Папка/subvolume для весов и данных (по умолчанию: /home/admin/models или ~/models)
   --port <порт>          HTTP-порт API и Web UI (по умолчанию: 8085)
   --skip-sha256          Пропустить проверку SHA-256 после скачивания модели

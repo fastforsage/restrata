@@ -39,6 +39,8 @@ usage() {
   kat             Kwaipilot_KAT-Coder-V2.5-Dev-APEX-MTP-I-Balanced.gguf (26.2 ГБ, RL-агент + MTP)
   tiel            Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL.gguf     (22.7 ГБ, Sharp-шаблон + MTP)
   ornith-compact  Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf (17.4 ГБ, экономный по RAM)
+  qwopus          Qwopus3.6-35B-A3B-v1-APEX-MTP-I-Balanced.gguf (~26 ГБ, Qwen3.6 + MTP-голова)
+  inkling         Inkling-2-Mini-IQ4_NL.gguf (17.6 ГБ, looped-MoE Thinking Machines, без MTP)
 
 Опции:
   --preset <имя>       Выбрать один из пресетов выше (по умолчанию: ornith)
@@ -125,8 +127,19 @@ else
       EXPECTED_SHA256="54f46c4ce544c225122b0f066c2336f10404be7bc53b0cc94d1dbbc5e826bdc1"
       MIN_DISK_GB=25
       ;;
+    qwopus)
+      HF_REPO="mudler/Qwopus3.6-35B-A3B-v1-APEX-MTP-GGUF"
+      GGUF_FILE="Qwopus3.6-35B-A3B-v1-APEX-MTP-I-Balanced.gguf"
+      MIN_DISK_GB=28
+      ;;
+    inkling)
+      HF_REPO="ggml-org/Inkling-2-Mini-GGUF"
+      GGUF_FILE="Inkling-2-Mini-IQ4_NL.gguf"
+      EXPECTED_SHA256="cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4"
+      MIN_DISK_GB=19
+      ;;
     *)
-      echo "[download-model] Неизвестный пресет '${PRESET}'. Доступны: ornith, nail, kat, tiel, ornith-compact." >&2
+      echo "[download-model] Неизвестный пресет '${PRESET}'. Доступны: ornith, nail, kat, tiel, ornith-compact, qwopus, inkling." >&2
       exit 2
       ;;
   esac

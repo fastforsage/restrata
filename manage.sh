@@ -521,7 +521,7 @@ cmd_models() {
 cmd_switch() {
   local target="${1:-}"
   if [[ -z "${target}" ]]; then
-    echo "Использование: ./manage.sh switch <ornith|nail|kat|tiel|ornith-compact|ИмяФайла.gguf>" >&2
+    echo "Использование: ./manage.sh switch <ornith|nail|kat|tiel|ornith-compact|qwopus|inkling|ИмяФайла.gguf>" >&2
     exit 2
   fi
   if [[ ! -f "${ENV_FILE}" && -f "${REPO_ROOT}/.env.example" ]]; then
@@ -531,7 +531,7 @@ cmd_switch() {
     sed -i "s|^CONFIGS_DIR=.*|CONFIGS_DIR=${MODELS_DIR}/.strata/configs|" "${ENV_FILE}"
   fi
   case "${target}" in
-    ornith|ornith-quality|ornith-compact|nail|kat|tiel)
+    ornith|ornith-quality|ornith-compact|nail|kat|tiel|qwopus|inkling)
       "${REPO_ROOT}/scripts/download-model.sh" --preset "${target}" --dir "${MODELS_DIR}"
       ;;
     *.gguf)
@@ -580,7 +580,7 @@ usage() {
   btrfs-check            Проверить флаги +C (NODATACOW), compression=none и экстенты в /home/admin/models
   btrfs-fix [Файл.gguf]  Выставить +C на папки и переписать сжатые .gguf без сжатия (cp --reflink=never)
   models                 Показать скачанные .gguf в папке моделей и текущую активную модель
-  switch <пресет|файл>   Скачать/переключить модель (ornith, nail, kat, tiel или Имя.gguf) и перезапустить
+  switch <пресет|файл>   Скачать/переключить модель (ornith, nail, kat, tiel, qwopus, inkling или Имя.gguf) и перезапустить
 EOF
 }
 
