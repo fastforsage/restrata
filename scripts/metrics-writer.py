@@ -42,6 +42,13 @@ RE_TPS = re.compile(r"done: .*?\(([0-9.]+) tok/s\)")
 RE_HIT = re.compile(r"expert cache ([0-9.]+)% hit")
 RE_LOADED = re.compile(r"loaded in ([0-9.]+) s")
 RE_NICE = re.compile(r"engine priority: nice \+(\d+)")
+# сводная строка движка за запрос (regex ENGINE_REQUEST из serve/server_parts/engines.py):
+#   prompt 52 tokens = 0 reused + 52 read in 180.5 ms (288.1 tok/s), 44 generated in 1250.0 ms (35.1 tok/s)
+RE_ENG_REQ = re.compile(
+    r"prompt (\d+) tokens = \d+ reused \+ \d+(?: of \d+)? read in [\d.]+ ms \(([\d.]+) tok/s\), "
+    r"(\d+) generated in ([\d.]+) ms \(([\d.]+) tok/s\)")
+# строка вытеснения: «expert cache 6375 -> 6004 experts (10.41 GiB)» → GiB на эксперта
+RE_GIB = re.compile(r"(\d+) experts \(([\d.]+) GiB\)")
 
 
 def _read_int(root: str, name: str):
@@ -228,17 +235,19 @@ _LOG_DONE = 0
 _LOG_EVICT = 0
 _LOG_TPS = None   # последний done-строкой tok/s/hit по ВСЕМУ файлу (окно в200 строк
 _LOG_HIT = None   # может не успеть — свежий swap-лог размывает хвост)
+_LOG_REQ = None   # последняя сводка движка: {pp, tg, prompt, gen, gen_s} — prefill/hero Монитора
+_LOG_GIB_PER = None  # GiB на одного эксперта (из строки вытеснения) — легенда «где живут эксперты»
 
 
 def log_counters() -> tuple[int, int]:
-    global _LOG_POS, _LOG_DONE, _LOG_EVICT, _LOG_TPS, _LOG_HIT
+    global _LOG_POS, _LOG_DONE, _LOG_EVICT, _LOG_TPS, _LOG_HIT, _LOG_REQ, _LOG_GIB_PER
     try:
         size = os.path.getsize(LOG)
     except OSError:
         return _LOG_DONE, _LOG_EVICT
     if size < _LOG_POS:  # лог обрезан/пересоздан — полный пересчёт
         _LOG_POS, _LOG_DONE, _LOG_EVICT = 0, 0, 0
-        _LOG_TPS, _LOG_HIT = None, None
+        _LOG_TPS, _LOG_HIT, _LOG_REQ, _LOG_GIB_PER = None, None, None, None
     if size > _LOG_POS:
         try:
             with open(LOG, "rb") as f:
@@ -252,6 +261,14 @@ def log_counters() -> tuple[int, int]:
                 _LOG_TPS = float(m.group(1))
             for m in RE_HIT.finditer(txt):
                 _LOG_HIT = float(m.group(1))
+            for m in RE_ENG_REQ.finditer(txt):
+                _LOG_REQ = {"pp": float(m.group(2)), "tg": float(m.group(5)),
+                            "prompt": int(m.group(1)), "gen": int(m.group(3)),
+                            "gen_s": float(m.group(4)) / 1000.0}
+            for m in RE_GIB.finditer(txt):
+                c, g = int(m.group(1)), float(m.group(2))
+                if c > 0:
+                    _LOG_GIB_PER = g / c
         except OSError:
             pass
     return _LOG_DONE, _LOG_EVICT
@@ -261,7 +278,9 @@ def engine_snapshot() -> dict:
     d: dict = {"loaded": False, "load_s": None, "experts": None, "decode_tps": None,
                "expert_hit_pct": None, "engine_nice": None,
                "vmlck_gib": None, "vmrss_gib": None, "vmswap_gib": None,
-               "done_count": None, "evict_count": None}
+               "done_count": None, "evict_count": None,
+               "prefill_tps": None, "last_prompt_toks": None,
+               "last_gen_toks": None, "last_gen_s": None, "expert_gib": None}
     if MODEL:
         d["model"] = MODEL
     if MAXCTX.isdigit():
@@ -298,6 +317,15 @@ def engine_snapshot() -> dict:
         d["decode_tps"] = _LOG_TPS
     if d["expert_hit_pct"] is None and _LOG_HIT is not None:
         d["expert_hit_pct"] = _LOG_HIT
+    if _LOG_REQ:  # сводка движка: prefill/hero-блок Монитора + fallback decode
+        d["prefill_tps"] = _LOG_REQ["pp"]
+        d["last_prompt_toks"] = _LOG_REQ["prompt"]
+        d["last_gen_toks"] = _LOG_REQ["gen"]
+        d["last_gen_s"] = _LOG_REQ["gen_s"]
+        if d["decode_tps"] is None:
+            d["decode_tps"] = _LOG_REQ["tg"]
+    if _LOG_GIB_PER is not None:
+        d["expert_gib"] = round(_LOG_GIB_PER, 6)
     proc = pathlib.Path(PROC_ROOT)
     for p in proc.iterdir():
         if not p.name.isdigit():
