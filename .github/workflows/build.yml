@@ -180,5 +180,5 @@ jobs:
           rc=$?
           cat fulcrum-test.log
           # логи CI из песочницы недоступны — прокидываем ошибки в annotations
-          grep -E '^(error|test .* FAILED|failures:)' fulcrum-test.log | head -40 | sed 's/^/::error:: /'
+          grep -E '^(error|test .* FAILED|failures:)|panicked|left:|right:|assertion|Error:' fulcrum-test.log | head -40 | sed 's/^/::error:: /'
           exit $rc
