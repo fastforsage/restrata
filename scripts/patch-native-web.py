@@ -31,7 +31,7 @@ import re
 import shutil
 import sys
 
-from web_i18n_data import KEYS, CFG_HELP, STATIC_OVERLAY, MODELS_OVERLAY  # help-строки настроек + статические надписи + карточка скачивания (10 языков)
+from web_i18n_data import KEYS, CFG_HELP, STATIC_OVERLAY, MODELS_OVERLAY, BENCH_OVERLAY  # help-строки настроек + статические надписи + карточка скачивания + вкладка Benchmark (10 языков)
 
 UPSTREAM_URL = "https://github.com/simplexai-labs/PolyStrata"
 BRAND = "ReStrata"
@@ -73,7 +73,7 @@ REQUESTS_VIEW_NEW = (
 # вкладка Настроек в этот список не входит — без этого правила она обрезается по высоте.
 # Кнопки Images/Experts скрываются CSS (не удаляются: апстримный app.js жёстко
 # дереферсит и кнопки, и секции — удаление из DOM ломает переключение вкладок).
-RESTATA_CSS = ('<style id="restrata-css">#view-settings,#view-models{overflow-y:auto}'
+RESTATA_CSS = ('<style id="restrata-css">#view-settings,#view-models,#view-benchmark{overflow-y:auto}'
                '.st-tab[data-tab="images"],.st-tab[data-tab="experts"]{display:none!important}'
                '.models-list{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));margin-top:10px}'
                '.m-card{border:1px solid var(--line,rgba(128,128,128,.25));border-radius:12px;padding:12px 14px;background:var(--card,rgba(128,128,128,.06))}'
@@ -114,6 +114,9 @@ RESTATA_CSS = ('<style id="restrata-css">#view-settings,#view-models{overflow-y:
                '.dl-row{display:flex;align-items:center;gap:10px;justify-content:space-between;margin-top:10px}'
                '.dl-bar{height:8px;border-radius:6px;background:rgba(128,128,128,.2);margin-top:8px;overflow:hidden}'
                '.dl-bar i{display:block;height:100%;width:0;background:#10b981;transition:width .5s}'
+               '.bench-t{width:100%;border-collapse:collapse;font-size:12.5px;min-width:560px}'
+               '.bench-t th,.bench-t td{text-align:left;padding:5px 8px;border-top:1px solid rgba(128,128,128,.2);white-space:nowrap}'
+               '.bench-t thead th{color:var(--muted,rgba(128,128,128,.8));font-weight:500}'
                '</style>\n')
 
 FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
@@ -228,6 +231,46 @@ MODELS_SECTION = (
     '          <div class="muted small" id="dl-status"></div>\n'
     '        </div>\n'
     '        <p class="muted small" id="dl-msg" hidden></p>\n'
+        '      </div>\n'
+    '    </div>\n'
+    '  </section>\n'
+)
+
+# Вкладка «Замеры» (Benchmark): прогоны manage.sh test / длинный decode, история
+# в localStorage, статистика движка — из panel-data.js (см. scripts/benchmark.js).
+BENCH_NAV = (
+    '\n    <button class="st-tab" role="tab" id="tab-btn-benchmark" aria-controls="view-benchmark" '
+    'aria-selected="false" data-tab="benchmark">\n'
+    '      <svg class="st-icon st-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/>'
+    '<path d="M12 9.5V13l2.5 2.5M9 2h6"/></svg>\n'
+    '      <span data-i18n="tab.benchmark">Benchmark</span></button>'
+)
+
+BENCH_SECTION = (
+    '\n  <!-- ============================ Benchmark (restrata) ============================ -->\n'
+    '  <section class="view view--benchmark" id="view-benchmark" role="tabpanel" '
+    'aria-labelledby="tab-btn-benchmark" hidden>\n'
+    '    <div class="about">\n'
+    '      <div class="st-card">\n'
+    '        <div class="req-head"><span class="card-title" data-i18n="bench.title">Benchmark</span></div>\n'
+    '        <p class="muted small" data-i18n="bench.hint">Short — warmup + measurement like '
+    './manage.sh test. Long — 1500-token decode (comparison baseline).</p>\n'
+    '        <div class="m-actions">\n'
+    '          <button class="st-btn" id="bench-short" type="button" data-i18n="bench.short">Short + warmup</button>\n'
+    '          <button class="st-btn st-btn--primary" id="bench-long" type="button" data-i18n="bench.long">Long 1500</button>\n'
+    '          <button class="st-btn" id="bench-copy" type="button" data-i18n="bench.copy">Copy result</button>\n'
+    '          <button class="st-btn" id="bench-clear" type="button" data-i18n="bench.clear">Clear</button>\n'
+    '        </div>\n'
+    '        <p class="muted small" id="bench-status" hidden></p>\n'
+    '        <div class="dl-table-wrap">\n'
+    '        <table class="bench-t" id="bench-t" hidden>\n'
+    '          <thead><tr><th>Time</th><th>Test</th><th>Sec</th><th>Tok</th><th>Eff t/s</th>'
+    '<th>Engine t/s</th><th>Hit %</th><th>Evict</th></tr></thead>\n'
+    '          <tbody id="bench-rows"></tbody>\n'
+    '        </table>\n'
+    '        </div>\n'
+    '        <p class="muted small" id="bench-empty" data-i18n="bench.empty">No runs yet.</p>\n'
     '      </div>\n'
     '    </div>\n'
     '  </section>\n'
@@ -239,6 +282,9 @@ for _lang, _d in STATIC_OVERLAY.items():
     LOCALE_OVERLAY.setdefault(_lang, {}).update(_d)
 # карточка скачивания dl.* + пере-перевод cfg-сообщений (MODELS_OVERLAY)
 for _lang, _d in MODELS_OVERLAY.items():
+    LOCALE_OVERLAY.setdefault(_lang, {}).update(_d)
+# вкладка «Замеры» (Benchmark, scripts/benchmark.js)
+for _lang, _d in BENCH_OVERLAY.items():
     LOCALE_OVERLAY.setdefault(_lang, {}).update(_d)
 
 RESTRATA_I18N_JS = r"""/* restrata-i18n (generated by scripts/patch-native-web.py — do not edit)
@@ -422,6 +468,14 @@ def patch_index(html: str, done: list[str]) -> str:
             _step(done, "index.html: секция вкладки Models")
         else:
             _skip(done, "вкладка Models (секция: не найден якорь About)")
+    # --- вкладка Benchmark: секция перед About (кнопка добавляется ниже, после Models) ---
+    if 'id="view-benchmark"' not in html:
+        about_c = html.find("  <!-- ============================ About")
+        if about_c > 0:
+            html = html[:about_c] + BENCH_SECTION + html[about_c:]
+            _step(done, "index.html: секция вкладки Benchmark")
+        else:
+            _skip(done, "вкладка Benchmark (секция: не найден якорь About)")
     # установки после PR #38: карточка скачивания была скрыта до успешного
     # опроса — показываем её всегда (сообщение о недоступности — в dl-msg)
     if 'id="dl-card" hidden' in html:
@@ -494,6 +548,21 @@ def patch_index(html: str, done: list[str]) -> str:
                 _step(done, "index.html: кнопка вкладки Models (перед About)")
             else:
                 _skip(done, "кнопка вкладки Models")
+    # --- кнопка вкладки Benchmark: сразу после кнопки Models (запасные якоря ниже) ---
+    if 'id="tab-btn-benchmark"' not in html:
+        m_btn = html.find('<span data-i18n="tab.models">Models</span></button>')
+        if m_btn > 0:
+            m_end = m_btn + len('<span data-i18n="tab.models">Models</span></button>')
+            html = html[:m_end] + BENCH_NAV + html[m_end:]
+            _step(done, "index.html: кнопка вкладки Benchmark")
+        else:
+            s_btn2 = html.find('<span data-i18n="tab.settings">Settings</span></button>')
+            if s_btn2 > 0:
+                s_end2 = s_btn2 + len('<span data-i18n="tab.settings">Settings</span></button>')
+                html = html[:s_end2] + BENCH_NAV + html[s_end2:]
+                _step(done, "index.html: кнопка вкладки Benchmark (после Settings)")
+            else:
+                _skip(done, "кнопка вкладки Benchmark")
     return html
 
 
@@ -637,13 +706,13 @@ def patch(web_dir: pathlib.Path, repo_root: pathlib.Path) -> list[str]:
             done.append("index.html: restrata-i18n.js перед </body>")
     index.write_text(html, encoding="utf-8")
     patch_app_js(web_dir, done)
-    for name in ("panel.js", "apimon.js", "restrata-models.js"):
+    for name in ("panel.js", "apimon.js", "restrata-models.js", "benchmark.js"):
         src = repo_root / "scripts" / name
         dst = web_dir / name
         if src.is_file() and (not dst.is_file() or dst.read_text(encoding="utf-8") != src.read_text(encoding="utf-8")):
             shutil.copyfile(src, dst)
             done.append(f"{name} обновлён")
-    for name in ("panel.js", "apimon.js", "restrata-models.js"):
+    for name in ("panel.js", "apimon.js", "restrata-models.js", "benchmark.js"):
         tag = f'<script src="web/{name}"></script>'
         if tag not in html and "</body>" in html:
             html = index.read_text(encoding="utf-8")

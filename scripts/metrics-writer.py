@@ -219,10 +219,41 @@ class DiskRates:
 
 
 # ------------------------------------------------------------------ движок
+# Кумулятивные счётчики по ВСЕМУ strata.log — для вкладки Benchmark (scripts/benchmark.js):
+# done_count растёт на каждый «done:», evict_count — на каждое вытеснение
+# «expert cache N -> M ... for the VRAM free now». Фронт делает дельту «до/после
+# замера»; чтение инкрементальное (от сохранённой позиции), при обрезке лога — пересчёт.
+_LOG_POS = 0
+_LOG_DONE = 0
+_LOG_EVICT = 0
+
+
+def log_counters() -> tuple[int, int]:
+    global _LOG_POS, _LOG_DONE, _LOG_EVICT
+    try:
+        size = os.path.getsize(LOG)
+    except OSError:
+        return _LOG_DONE, _LOG_EVICT
+    if size < _LOG_POS:  # лог обрезан/пересоздан — полный пересчёт
+        _LOG_POS, _LOG_DONE, _LOG_EVICT = 0, 0, 0
+    if size > _LOG_POS:
+        try:
+            with open(LOG, "rb") as f:
+                f.seek(_LOG_POS)
+                chunk = f.read()
+            _LOG_DONE += chunk.count(b"done:")
+            _LOG_EVICT += chunk.count(b" for the VRAM free now")
+            _LOG_POS = size
+        except OSError:
+            pass
+    return _LOG_DONE, _LOG_EVICT
+
+
 def engine_snapshot() -> dict:
     d: dict = {"loaded": False, "load_s": None, "experts": None, "decode_tps": None,
                "expert_hit_pct": None, "engine_nice": None,
-               "vmlck_gib": None, "vmrss_gib": None, "vmswap_gib": None}
+               "vmlck_gib": None, "vmrss_gib": None, "vmswap_gib": None,
+               "done_count": None, "evict_count": None}
     if MODEL:
         d["model"] = MODEL
     if MAXCTX.isdigit():
@@ -274,6 +305,7 @@ def engine_snapshot() -> dict:
         except (OSError, ValueError):
             pass
         break
+    d["done_count"], d["evict_count"] = log_counters()
     return d
 
 
