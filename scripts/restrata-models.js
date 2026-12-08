@@ -263,6 +263,32 @@
     return fetch(path, { method: method, headers: headers(!!body),
       body: body !== undefined ? JSON.stringify(body) : undefined });
   }
+  /* идентификатор модели — тем же правилом, что entrypoint.sh/downloader.py */
+  function modelSlug(file) {
+    var stem = String(file || "").replace(/^.*[\\\/]/, "").replace(/\.gguf$/i, "");
+    var s = stem.toLowerCase().replace(/-00001-of-\d{5}$/, "")
+      .replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+    return s || "model";
+  }
+  /* «Загрузить» у скачанной строки: конфиг регистрирует качалка (_ensure_model_config),
+     здесь — штатный POST /api/models/load, как в карточке выше */
+  function dlLoad(name) {
+    var p = DL_PRESETS && DL_PRESETS[name];
+    if (!p || !p.exists) return;
+    dlMsg("", "");
+    dlApi("POST", "/api/models/load", { model: modelSlug(p.file || name) })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok) {
+          var d = res.d || {};
+          dlMsg((d.error && d.error.message) || d.message || tr("dl.failed", "failed"), "err");
+          return;
+        }
+        dlMsg(tr("dl.switching", "Switching…"));
+        poll();
+      })
+      .catch(function (e) { dlMsg(tr("dl.failed", "failed") + " — " + ((e && e.message) || e), "err"); });
+  }
   var DL_UNAVAIL = "Download service unavailable — run ./manage.sh restart.";
   function dlMsg(msg, cls) {
     var e = document.getElementById("dl-msg");
@@ -327,7 +353,9 @@
     var rows = names.map(function (name) {
       var p = presets[name];
       var nameCell = '<td class="dl-t-name"><strong>' + esc(p.title || name) + "</strong>"
-        + (p.exists ? '<span class="m-chip dl-exists">' + esc(tr("dl.downloaded", "downloaded")) + "</span>" : "")
+        + (p.exists ? '<span class="m-chip dl-exists">' + esc(tr("dl.downloaded", "downloaded")) + "</span>"
+             + '<button type="button" class="st-btn dl-load" data-dl-load="' + esc(name) + '">'
+             + esc(tr("models.load", "Load")) + "</button>" : "")
         + '<div class="dl-t-sub">' + esc(p.file || name) + "</div></td>";
       var cells = DL_COLS.filter(function (c) { return c.key !== "name"; })
         .map(function (c) { return "<td>" + presetCell(c, p) + "</td>"; }).join("");
@@ -476,14 +504,16 @@
       })
       .catch(function (e) { dlMsg(tr("dl.failed", "failed") + " — " + (e && e.message || e), "err"); dlBusy = false; });
   }
-  // делегирование: пресеты (в dl-card), старт кастома и отмена — ниже
+  // делегирование: пресеты (в dl-card), «Загрузить» скачанной строки, старт кастома и отмена — ниже
   var dlCard = document.getElementById("dl-card");
   if (dlCard) dlCard.addEventListener("click", function (ev) {
     var t = ev.target;
-    while (t && t !== dlCard && !(t.getAttribute && (t.getAttribute("data-sort-col") || t.getAttribute("data-preset"))))
+    while (t && t !== dlCard && !(t.getAttribute && (t.getAttribute("data-sort-col")
+      || t.getAttribute("data-preset") || t.getAttribute("data-dl-load"))))
       t = t.parentNode;
     if (!t || t === dlCard) return;
     if (t.getAttribute("data-sort-col")) { dlSort(t.getAttribute("data-sort-col")); return; }
+    if (t.getAttribute("data-dl-load")) { dlLoad(t.getAttribute("data-dl-load")); return; }
     dlSelect(t.getAttribute("data-preset"));
   });
   var dlStartBtn = document.getElementById("dl-custom-start");

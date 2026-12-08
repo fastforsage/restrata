@@ -15,9 +15,13 @@
 # но отмена — это отказ от файла: .part удаляется (в т.ч. при ошибке места во время записи).
 # =============================================================================
 import hashlib
+import glob
 import json
 import os
+import re
 import shutil
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -34,6 +38,11 @@ HF_TOKEN = os.environ.get("HF_TOKEN", "")
 HF_BASE = os.environ.get("HF_BASE", "https://huggingface.co").rstrip("/")
 STATE_PATH = os.environ.get("DOWNLOAD_STATE_PATH", os.path.join(MODELS_DIR, ".download-state.json"))
 CHUNK = 1024 * 1024
+# регистрация скачанной модели (см. _ensure_model_config): /work — конфиги strata-*.json,
+# /data/packs — токенизаторы; пути как в entrypoint.sh
+WORK_DIR = os.environ.get("WORK_DIR", "/work")
+PACKS_DIR = os.environ.get("PACKS_DIR", "/data/packs")
+TOKENIZER_TOOL = os.environ.get("TOKENIZER_TOOL", "/workspace/terminal/tools/strata_tokenizer.py")
 
 # Пресеты — зеркало download-model.sh (repo/file/bytes/sha256/min_disk).
 PRESETS = {
@@ -181,9 +190,90 @@ PRESETS = {
 }
 
 LOCK = threading.Lock()
+CONFIG_LOCK = threading.Lock()   # ensure-конфигов (GET poll может гоняться с качалкой)
 JOB = None            # текущая загрузка (dict) или None
 HISTORY = []          # последние завершённые
 CANCEL = threading.Event()
+_TOK_TRIED: dict = {}  # slug → время последней попытки извлечения токенизатора
+
+
+def _slug_of(fname: str) -> str:
+    """Идентификатор модели — тем же правилом, что entrypoint.sh (discover() ищет по нему)."""
+    stem = os.path.splitext(os.path.basename(fname))[0].lower()
+    slug = re.sub(r"-00001-of-\d{5}\Z", "", stem)
+    return re.sub(r"[^a-z0-9._-]+", "-", slug).strip("-") or "model"
+
+
+def _ensure_model_config(dest: str, display: str | None = None) -> None:
+    """Скачанный .gguf невидим для GET /api/models: discover() сканирует только
+    strata-*.json («модель = конфиг»). Пишем конфиг из шаблона и извлекаем
+    токенизатор — как entrypoint при switch — чтобы модель появилась в списке
+    и была доступна к загрузке (иначе «tokenizer is missing»)."""
+    slug = _slug_of(dest)
+    cfg_path = os.path.join(WORK_DIR, f"strata-{slug}.json")
+    if os.path.isfile(cfg_path):
+        return
+    with CONFIG_LOCK:
+        if os.path.isfile(cfg_path):
+            return
+        try:
+            cands = [p for p in glob.glob(os.path.join(WORK_DIR, "strata-*.json"))
+                     if p != cfg_path]
+            if not cands:
+                print(f"[downloader] шаблон конфига не найден в {WORK_DIR} — "
+                      f"{os.path.basename(dest)} не зарегистрирована", flush=True)
+                return
+            cands.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+            with open(cands[0], encoding="utf-8-sig") as f:
+                cfg = json.load(f)
+            args = [str(a) for a in cfg.get("args", [])]
+            for i, a in enumerate(args):
+                if a == "--model" and i + 1 < len(args):
+                    args[i + 1] = dest
+                    break
+            else:
+                args = ["--model", dest, *args]
+            cfg["args"] = args
+            cfg["model_name"] = slug
+            cfg["display_name"] = display or os.path.splitext(os.path.basename(dest))[0]
+            cfg["tokenizer"] = os.path.join(PACKS_DIR, slug, "tokenizer")
+            cfg["log"] = f"/data/{slug}.log"
+            tmp = cfg_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, cfg_path)
+            print(f"[downloader] зарегистрирована модель: {cfg_path}", flush=True)
+        except Exception as e:  # noqa: BLE001 — сервис не должен умирать
+            print(f"[downloader] конфиг не создан для {dest}: {e}", flush=True)
+            return
+        # токенизатор — однократно; при ошибке повтор не чаще раза в минуту
+        out_dir = cfg["tokenizer"]
+        if not os.path.isfile(os.path.join(out_dir, "vocab.json")):
+            now = time.time()
+            if now - _TOK_TRIED.get(slug, 0) < 60:
+                return
+            _TOK_TRIED[slug] = now
+            if not os.path.isfile(TOKENIZER_TOOL):
+                print(f"[downloader] инструмент токенизатора не найден: {TOKENIZER_TOOL}", flush=True)
+                return
+            try:
+                subprocess.run(
+                    [sys.executable, TOKENIZER_TOOL, "--gguf", dest, "--out", out_dir],
+                    check=True, capture_output=True, timeout=300)
+                print(f"[downloader] токенизатор извлечён: {out_dir}", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"[downloader] токенизатор не извлечён ({slug}): {e}", flush=True)
+
+
+def _ensure_present_configs() -> None:
+    """Для всех скачанных пресетов без конфига — создать (покрывает файлы, лежащие
+    до этого фикса; вызывается из _snapshot перед замком — быстрый isfile-путь)."""
+    for v in PRESETS.values():
+        f = v.get("file") or ""
+        if f:
+            dest = os.path.join(MODELS_DIR, f)
+            if os.path.isfile(dest):
+                _ensure_model_config(dest, v.get("title"))
 
 
 def _save_state():
@@ -206,6 +296,7 @@ def _remove_part(part):
 
 
 def _snapshot():
+    _ensure_present_configs()   # скачанное без конфига — регистрируем для списка моделей
     with LOCK:
         du = shutil.disk_usage(MODELS_DIR)
         return {
@@ -360,6 +451,8 @@ def download_job(spec):
             _finish_job("error", "SHA-256 не совпал — файл удалён, попробуйте ещё раз")
             return
         os.replace(part, dest)
+        # конфиг + токенизатор: модель сразу появляется в списке «Модели» выше
+        _ensure_model_config(dest, PRESETS.get(spec.get("preset") or "", {}).get("title"))
         _finish_job("finished")
     except Exception as e:                                   # noqa: BLE001 — сервис не должен умирать
         if CANCEL.is_set():                                  # отмена, пока read/timer бросил исключение
