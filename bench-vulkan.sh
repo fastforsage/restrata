@@ -217,7 +217,15 @@ step "3/4 llama-bench: pp $PP, tg $TG, r $REPEAT, dev $DEV, ngl $NGL${CPU_MOE:+,
 echo "INFO: первая строка — до ~10 минут: загрузка 23 ГБ + компиляция Vulkan-шейдеров (кэш: $VK_CACHE)"
 echo "INFO: каждые 10 с — строка прогресса; таблица: 0/9 → растёт = тесты идут"
 heartbeat & HB=$!
-ARGS=(-m "/models/$(basename "$MODEL")" -p "$PP" -n "$TG" -r "$REPEAT" -dev "$DEV" -o md -oe md)
+echo "модель: $MODEL"
+# -oe убран: это формат для stderr, склейка 2>&1 печатала таблицу дважды.
+# -v: без него llama-bench глушит логи llama.cpp (llama_null_log_callback) —
+#   с ним видно фактический fit: "offloaded X/Y layers" (колонка ngl в таблице —
+#   запрошенное значение ДО fit, она всегда -1 при авто-режиме).
+# --progress: отметки benchmark N/M и warmup между тестами.
+# KV q8_0: у poly запуск с --kv q8_0 (§9.3) — для честного сравнения.
+ARGS=(-m "/models/$(basename "$MODEL")" -p "$PP" -n "$TG" -r "$REPEAT" -dev "$DEV" -o md -v --progress)
+ARGS+=(-ctk q8_0 -ctv q8_0)
 if [ "$NGL" = auto ]; then
     ARGS+=(-fitt "$FIT_MIB") # auto: common_fit_params подберёт слои и ctx сам
 else
