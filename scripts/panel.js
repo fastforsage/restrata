@@ -92,6 +92,11 @@
     "GPU hot: {0}°C (junction) — raise the fan speed (§13.2).": "GPU горячо: {0}°C (junction) — поднимите обороты турбины (§13.2).",
     "Fan stalled (0 RPM) at {0}°C — check the fan connector (§13.2).": "Турбина стоит (0 RPM) при {0}°C — проверьте разъём вентилятора (§13.2).",
     "All nominal — temperatures and fans within range, disks quiet.": "Всё в норме — температуры и обороты в пределах, диски спокойны.",
+    // hero-блок «где живут эксперты»/Throughput (в духе майа-дашборда)
+    "decode · last request": "decode · последний запрос",
+    "Time per token": "Время на токен",
+    "Ready": "Готова",
+    "last answer: {0} tok • {1} s": "последний ответ: {0} ток • {1} с",
     // таблицы
     "Time": "Время", "Status": "Статус", "Prompt": "Промпт", "Decode t/s": "Декод, т/с",
     "Hit VRAM": "Hit VRAM", "Dur.": "Длит.", "Device": "Устройство", "Read": "Чтение", "Write": "Запись",
@@ -186,6 +191,34 @@
     ".rp .rp-badge.on.generating .d{background:#10b981;opacity:1}.rp .rp-badge.on.error .d{background:#e5534b;opacity:1}",
     ".rp .rp-track{height:6px;border-radius:3px;background:rgba(128,128,128,.2);margin-top:10px;overflow:hidden}",
     ".rp .rp-track i{display:block;height:100%;width:0;background:#10b981;border-radius:3px;transition:width .4s}",
+    /* hero Throughput (майа-стиль): гигантский decode последнего запроса */
+    ".rp .rp-hero{display:flex;gap:16px;align-items:center;flex-wrap:wrap;width:100%}",
+    ".rp .rp-hero-num{font-size:56px;font-weight:800;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums;"
+    + "background:linear-gradient(135deg,#22d3ee 0%,#818cf8 55%,#a855f7 100%);-webkit-background-clip:text;background-clip:text;color:transparent}",
+    ".rp .rp-hero-side{display:flex;flex-direction:column;gap:2px;min-width:120px}",
+    ".rp .rp-hero-unit{font-size:14px;font-weight:600}",
+    ".rp .rp-hero-pf{font-size:12.5px;color:var(--muted,rgba(128,128,128,.8));margin-top:4px}",
+    ".rp .rp-hero-pf b{font-weight:700;color:inherit}",
+    ".rp .rp-hero-st{display:flex;align-items:center;gap:0;flex-wrap:wrap;font-size:12.5px;color:var(--muted,rgba(128,128,128,.8));margin-top:12px;width:100%}",
+    ".rp .rp-dot{width:8px;height:8px;border-radius:50%;background:#10b981;display:inline-block;margin-right:7px;flex:none}",
+    ".rp .rp-dot.off{background:#9ca3af}",
+    ".rp .rp-hstats{display:flex;gap:22px;flex-wrap:wrap;margin-top:12px;padding-top:11px;width:100%;"
+    + "border-top:1px solid rgba(128,128,128,.18)}",
+    ".rp .rp-hstats>div{display:flex;flex-direction:column;gap:3px}",
+    ".rp .rp-hstats span{font-size:10.5px;color:var(--muted,rgba(128,128,128,.8));text-transform:uppercase;letter-spacing:.06em}",
+    ".rp .rp-hstats b{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}",
+    /* сегмент-бар «где живут эксперты» (VRAM / RAM / SSD) с легендой GiB */
+    ".rp .rp-stack{display:flex;height:24px;border-radius:7px;overflow:hidden;background:rgba(128,128,128,.14);margin-top:13px}",
+    ".rp .rp-stack i{display:block;height:100%;min-width:1px}",
+    ".rp .rp-stack .s-vram{background:linear-gradient(90deg,#22d3ee,#6366f1 55%,#a855f7)}",
+    ".rp .rp-stack .s-ram{background:#f59e0b}",
+    ".rp .rp-stack .s-ssd{background:#64748b}",
+    ".rp .rp-stack-lg{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;margin-top:9px}",
+    ".rp .rp-stack-lg .k{display:inline-flex;align-items:center;gap:6px;color:var(--muted,rgba(128,128,128,.8))}",
+    ".rp .rp-stack-lg b{font-weight:600;color:inherit}",
+    ".rp .rp-stack-lg .sw{width:9px;height:9px;border-radius:2px;display:inline-block;flex:none}",
+    /* спарклайны — maya-градиент вместо плоской заливки */
+    ".rp .rp-lvl i{background:linear-gradient(90deg,#10b981,#22d3ee)}",
     "#view-monitor>*:not(#restrata-panel){display:none!important}",
     "@media(max-width:1100px){.rp .rp-grid{grid-template-columns:repeat(2,1fr)}.rp .w2,.rp .w3,.rp .w4,.rp .w6{grid-column:span 2}}",
   ].join("\n");
@@ -325,7 +358,7 @@
       + '<div class="rp-grid">'
       + sect(t("Engine"))
       + cardW("models", "w2", '<h3>' + ICON.model + " " + t("Models") + '</h3><div id="rp-models">—</div><div class="rp-sub" id="rp-models-note" style="color:#d29922"></div>')
-      + cardW("speed", "", '<h3>' + t("Speed") + '</h3><div id="rp-speed" style="display:flex;justify-content:space-between"><div><div class="rp-big">—</div><div class="rp-sub">" + t("Decode") + "</div></div><div style="text-align:right"><div class="rp-big">—</div><div class="rp-sub">" + t("Prefill") + "</div></div></div>')
+      + cardW("speed", "w2", '<h3>' + t("Speed") + '</h3><div id="rp-speed" style="display:flex;justify-content:space-between;flex-wrap:wrap"><div><div class="rp-big">—</div><div class="rp-sub">" + t("Decode") + "</div></div><div style="text-align:right"><div class="rp-big">—</div><div class="rp-sub">" + t("Prefill") + "</div></div></div>')
       + cardW("ctx", "w2", '<h3>' + ICON.ctx + " " + t("Context") + '</h3><div id="rp-ctx">—</div>')
       + cardW("exp", "", '<h3>' + ICON.exp + " " + t("Experts") + '</h3><div id="rp-exp">—</div>')
       + cardW("swap", "", '<h3>' + ICON.ram + " " + t("Engine swap") + '</h3><div id="rp-swap">—</div>')
@@ -515,11 +548,57 @@
     set("rp-pcie", pGen ? '<div class="rp-big mid">Gen' + pGen + (pW ? " <small>" + pW.replace("x", "x") + "</small>" : "") + "</div>"
       + '<div class="rp-sub">' + (pSpd || "") + (pW ? " · " + pW : "") + " · " + t("sysfs current_link") : '<div class="rp-big">—</div><div class="rp-sub">' + t("sysfs link unavailable") + '</div>');
 
+    /* Hero Throughput (в духе майа-дашборда): decode последнего запроса из
+       done-строки (#62), prefill — из сводки движка; без данных — live-вид
+       из renderMetrics остаётся. */
+    if (s.decode_tps != null || s.prefill_tps != null) {
+      var dec2 = s.decode_tps;
+      set("rp-speed",
+        '<div class="rp-hero">'
+        + '<div class="rp-hero-num">' + (dec2 != null ? fmt(dec2, 1) : "—") + "</div>"
+        + '<div class="rp-hero-side">'
+        + '<div class="rp-hero-unit">tok/s</div>'
+        + '<div class="rp-sub">' + t("decode · last request") + "</div>"
+        + '<div class="rp-hero-pf">' + t("Prefill") + " <b>"
+        + (s.prefill_tps != null ? fmt(s.prefill_tps, 1) : "—") + "</b> tok/s</div>"
+        + "</div></div>"
+        + '<div class="rp-hero-st"><span class="rp-dot' + (s.loaded ? "" : " off") + '"></span>'
+        + (s.loaded ? t("Ready") : t("Loading")) + " · " + (s.model || "—")
+        + (s.max_context ? " • " + Math.round(s.max_context / 1024) + "K ctx" : "")
+        + (s.last_gen_toks != null
+          ? " · " + t("last answer: {0} tok • {1} s", fmt(s.last_gen_toks, 0), fmt(s.last_gen_s || 0, 1))
+          : "")
+        + "</div>"
+        + '<div class="rp-hstats">'
+        + '<div><span>' + t("Time per token") + "</span><b>"
+        + (dec2 ? fmt(1000 / dec2, 1) + " ms" : "—") + "</b></div>"
+        + '<div><span>VRAM hit</span><b>'
+        + (s.expert_hit_pct != null ? fmt(s.expert_hit_pct, 1) + "%" : "—") + "</b></div>"
+        + '<div><span>' + t("Requests") + "</span><b>"
+        + (s.done_count != null ? fmt(s.done_count, 0) : "—") + "</b></div>"
+        + "</div>");
+    }
+    /* Где живут эксперты: сегмент-бар VRAM/RAM/SSD + легенда с GiB
+       (GiB/эксперта — из строки вытеснения, писатель #62). */
+    var gib = s.expert_gib;
+    var gibL = function (v) { return gib ? " · " + fmt(v * gib, 1) + " GiB" : ""; };
     set("rp-exp", e.total
       ? '<div class="rp-big">' + fmt(e.vram) + "<small>/ " + fmt(e.total) + "</small></div>"
         + '<div class="rp-sub">' + fmt(e.ram) + " " + t("in RAM (mlock) · on disk {0}", j(e.disk))
         + (s.expert_hit_pct ? " · hit " + fmt(s.expert_hit_pct, 1) + "%" : "") + "</div>"
-        + '<div class="rp-lvl"><i style="width:' + pct(e.vram, e.total).toFixed(0) + '%"></i></div>'
+        + '<div class="rp-stack">'
+        + '<i class="s-vram" style="width:' + pct(e.vram, e.total).toFixed(0) + '%"></i>'
+        + '<i class="s-ram" style="width:' + pct(e.ram, e.total).toFixed(0) + '%"></i>'
+        + '<i class="s-ssd" style="width:' + pct(e.disk, e.total).toFixed(0) + '%"></i>'
+        + "</div>"
+        + '<div class="rp-stack-lg">'
+        + '<span class="k"><span class="sw" style="background:linear-gradient(90deg,#22d3ee,#a855f7)"></span>VRAM <b>'
+        + fmt(e.vram) + gibL(e.vram) + "</b></span>"
+        + '<span class="k"><span class="sw" style="background:#f59e0b"></span>RAM <b>'
+        + fmt(e.ram) + gibL(e.ram) + "</b></span>"
+        + '<span class="k"><span class="sw" style="background:#64748b"></span>SSD <b>'
+        + fmt(e.disk) + gibL(e.disk) + "</b></span>"
+        + "</div>"
       : '<div class="rp-big">—</div><div class="rp-sub">' + t("no data — is the writer running?") + '</div>');
 
     set("rp-hram", h.ram_total_gib

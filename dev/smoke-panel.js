@@ -87,7 +87,9 @@ const METRICS = {
 const PANEL_DATA = {
   ts: 2,
   gpu: [{ temp_c: 61, temp2_c: 68, temp3_c: 64 }],
-  strata: { experts: { vram: 20.4, ram: 3.1, total: 47, disk: 0 }, vmlck_gib: 12.5, vmswap_gib: 0.02 },
+  strata: { experts: { vram: 20.4, ram: 3.1, total: 47, disk: 0 }, vmlck_gib: 12.5, vmswap_gib: 0.02,
+    decode_tps: 77.9, prefill_tps: 288.1, done_count: 42, expert_hit_pct: 81.9, expert_gib: 0.00179,
+    last_gen_toks: 1500, last_gen_s: 20.4, loaded: true, model: "ornith-35b", max_context: 32768 },
   host: { ram_total_gib: 64, ram_avail_gib: 20, loadavg: 4.2 },
   cpu: { total_pct: 22, cores_pct: [10, 20, 90, 5], threads: 16, model: "AMD Ryzen 7 7700" },
   disks: [{ dev: "nvme0n1", r_mibs: 210.5, w_mibs: 12.1, r_iops: 9000, w_iops: 900, util_pct: 42 }],
@@ -172,6 +174,26 @@ Promise.resolve().then(async () => {
     ["RU: Турбина GPU", panelHTML.includes("Турбина GPU")],
     ["RU: нет «Decode» в EN", !/>Decode</.test(panelHTML)],
     ["RU: нет «Requests» в EN", !/>Requests</.test(panelHTML)],
+  ]) { console.log((ok ? "✓" : "✗"), name); if (!ok) bad++; }
+  // hero Throughput + сегмент-бар «где живут эксперты» (в духе майа-дашборда)
+  const heroEl = byId["rp-speed"], expEl = byId["rp-exp"];
+  const heroHTML = heroEl ? heroEl.innerHTML : "";
+  const expHTML = expEl ? expEl.innerHTML : "";
+  for (const [name, ok] of [
+    ["hero: число 77,9 (decode done-строки)", heroHTML.includes("77,9")],
+    ["hero: prefill 288,1", heroHTML.includes("288,1")],
+    ["hero: RU «decode · последний запрос»", heroHTML.includes("последний запрос")],
+    ["hero: RU «Время на токен»", heroHTML.includes("Время на токен")],
+    ["hero: статус Готова · ornith-35b • 32K ctx", heroHTML.includes("Готова · ornith-35b") && heroHTML.includes("32K ctx")],
+    ["hero: последний ответ 1500 ток • 20,4 с",
+      /последний ответ/.test(heroHTML) && /1[\s\u00A0]?500/.test(heroHTML) && heroHTML.includes("20,4")],
+    ["hero: Time per token 12,8 ms", heroHTML.includes("12,8 ms")],
+    ["hero: hit 81,9%", heroHTML.includes("81,9%")],
+    ["hero: нет EN «last request»", !heroHTML.includes("last request")],
+    ["stack: сегмент-бар rp-stack", expHTML.includes("rp-stack")],
+    ["stack: три сегмента", (expHTML.match(/<i class="s-/g) || []).length === 3],
+    ["stack: легенда GiB", expHTML.includes("GiB")],
+    ["stack: метки VRAM/RAM/SSD", expHTML.includes("VRAM") && expHTML.includes("RAM") && expHTML.includes("SSD")],
   ]) { console.log((ok ? "✓" : "✗"), name); if (!ok) bad++; }
   if (errors.length) { console.log("timer errors:", errors); bad += errors.length; }
   // --- менеджер моделей ---
