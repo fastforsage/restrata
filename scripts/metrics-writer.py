@@ -226,16 +226,19 @@ class DiskRates:
 _LOG_POS = 0
 _LOG_DONE = 0
 _LOG_EVICT = 0
+_LOG_TPS = None   # последний done-строкой tok/s/hit по ВСЕМУ файлу (окно в200 строк
+_LOG_HIT = None   # может не успеть — свежий swap-лог размывает хвост)
 
 
 def log_counters() -> tuple[int, int]:
-    global _LOG_POS, _LOG_DONE, _LOG_EVICT
+    global _LOG_POS, _LOG_DONE, _LOG_EVICT, _LOG_TPS, _LOG_HIT
     try:
         size = os.path.getsize(LOG)
     except OSError:
         return _LOG_DONE, _LOG_EVICT
     if size < _LOG_POS:  # лог обрезан/пересоздан — полный пересчёт
         _LOG_POS, _LOG_DONE, _LOG_EVICT = 0, 0, 0
+        _LOG_TPS, _LOG_HIT = None, None
     if size > _LOG_POS:
         try:
             with open(LOG, "rb") as f:
@@ -244,6 +247,11 @@ def log_counters() -> tuple[int, int]:
             _LOG_DONE += chunk.count(b"done:")
             _LOG_EVICT += chunk.count(b" for the VRAM free now")
             _LOG_POS = size
+            txt = chunk.decode("utf-8", "replace")
+            for m in RE_TPS.finditer(txt):
+                _LOG_TPS = float(m.group(1))
+            for m in RE_HIT.finditer(txt):
+                _LOG_HIT = float(m.group(1))
         except OSError:
             pass
     return _LOG_DONE, _LOG_EVICT
@@ -285,6 +293,11 @@ def engine_snapshot() -> dict:
             m = RE_NICE.search(ln)
             if m:
                 d["engine_nice"] = float(m.group(1))
+    # done-строка могла выйти за окно в200 строк — берём последнюю из всего файла
+    if d["decode_tps"] is None and _LOG_TPS is not None:
+        d["decode_tps"] = _LOG_TPS
+    if d["expert_hit_pct"] is None and _LOG_HIT is not None:
+        d["expert_hit_pct"] = _LOG_HIT
     proc = pathlib.Path(PROC_ROOT)
     for p in proc.iterdir():
         if not p.name.isdigit():

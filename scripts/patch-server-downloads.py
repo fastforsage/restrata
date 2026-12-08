@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Врезка в serve/server.py (restrata, идемпотентно, два независимых прохода).
+"""Врезка в serve/server.py (restrata, идемпотентно, три независимых прохода).
 
 Запускается bootstrap-командой docker-compose.run.yml ДО os.execv:
   1) прокси /api/downloads* → локальный downloader (127.0.0.1:8091);
-  2) POST /api/models/delete — удаление модели (конфиг strata-*.json + .gguf).
+  2) POST /api/models/delete — удаление модели (конфиг strata-*.json + .gguf);
+  3) done-строка запроса → дубль в файл лога: сервер печатает
+     "[strata] done: ... tok/s ... expert cache N% hit" только в stdout
+     (docker logs), а панель/Benchmark читают /data/strata.log — без дубля
+     done_count/hit% в panel-data.js всегда пустые.
 
 Каждый проход со своим маркером: установлен после спринта 28 прокси уже
-врезан — delete-проход всё равно добавится (и наоборот). Якоря не найдены
+врезан — остальные проходы всё равно добавятся (и наоборот). Якоря не найдены
 (образ обновился) → предупреждение, файл не меняется — старт сервера не
 ломается, функция просто будет недоступна (UI покажет сообщение).
 """
@@ -15,6 +19,7 @@ from pathlib import Path
 
 PROXY_MARKER = "def _proxy_downloads"
 DELETE_MARKER = "def _restrata_delete_model"
+DONE_MARKER = "_restrata: done → и в файл лога"
 
 # ---------- проход 1: прокси скачивания ----------
 
@@ -159,6 +164,25 @@ DELETE_BLOCK = '''        def _restrata_delete_model(self):
 '''
 
 
+# ---------- проход 3: done-строка → и в файл лога ----------
+# Якорь — точные две строки print из server.py @42e489d (закреплённый коммит
+# POLYSTRATA, cat -A проверен):28 пробелов у print, 34 у продолжения.
+DONE_ANCHOR = (
+    '                            print(f"[strata] done: {n} tokens in {el:.0f} s ({rate_txt}) "\n'
+    '                                  f"({finish}, cancel={cancel.is_set()}){hit_msg}", flush=True)\n'
+)
+DONE_NEW = (
+    '                            # _restrata: done → и в файл лога (панель/Benchmark)\n'
+    '                            try:\n'
+    '                                with open(os.environ.get("STRATA_LOG") or "/data/strata.log", "a", encoding="utf-8") as _rh:\n'
+    '                                    _rh.write(f"[strata] done: {n} tokens in {el:.0f} s ({rate_txt}) "\n'
+    '                                              f"({finish}, cancel={cancel.is_set()}){hit_msg}\\n")\n'
+    '                            except OSError:\n'
+    '                                pass\n'
+    + DONE_ANCHOR
+)
+
+
 def patch_text(text):
     """(новый текст, был_ли_изменен, список заметок) — каждый проход независим."""
     notes = []
@@ -189,6 +213,16 @@ def patch_text(text):
             text = text.replace(METHOD_ANCHOR, DELETE_BLOCK + METHOD_ANCHOR, 1)
             changed = True
             notes.append("delete: врезан POST /api/models/delete")
+
+    if DONE_MARKER in text:
+        notes.append("done→log: уже пропатчен — no-op")
+    else:
+        if text.count(DONE_ANCHOR) != 1:
+            notes.append("done→log: якорь не найден/не уникален — НЕ врезано")
+        else:
+            text = text.replace(DONE_ANCHOR, DONE_NEW, 1)
+            changed = True
+            notes.append("done→log: done-строка дублируется в файл лога (панель/Benchmark)")
 
     return text, changed, notes
 

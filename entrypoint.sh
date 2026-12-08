@@ -248,6 +248,10 @@ try:
 except OSError as exc:
     print(f"[restrata] metrics-writer не запущен ({exc})", flush=True)
 
+# Путь лога — в окружение server.py: done-строки в файл дублирует врезка
+# patch-server-downloads.py (проход done→log), панель/Benchmark читают их оттуда.
+os.environ.setdefault("STRATA_LOG", str(cfg.get("log") if isinstance(cfg.get("log"), str) else "/data/strata.log"))
+
 # Наблюдатель старта: сам бутстрап после os.execv не существует, а он — отдельный
 # процесс: дождётся /health (loaded=true) и напечатает итоговое время в лог.
 try:
