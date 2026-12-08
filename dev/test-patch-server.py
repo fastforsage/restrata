@@ -48,6 +48,14 @@ class Service:
         def _models_post(self, path):
             pass
 
+        def _run(self):
+            if 1:
+                if 1:
+                    if 1:
+                        if 1:
+                            print(f"[strata] done: {n} tokens in {el:.0f} s ({rate_txt}) "
+                                  f"({finish}, cancel={cancel.is_set()}){hit_msg}", flush=True)
+
         def _post(self):
             if not self._authorized():
                 return
@@ -68,6 +76,14 @@ GET_MARK = 'if path.startswith("/api/downloads"):'
 POST_MARK = 'return self._proxy_downloads("POST")'
 DEL_MARKER = "def _restrata_delete_model"
 DEL_ROUTE = 'if path == "/api/models/delete":'
+DONE_MARK = "_restrata: done → и в файл лога"
+# те же две строки, что в FIXTURE (синхронизация — assert ниже)
+DONE_FIX = ('            if 1:\n'
+            '                if 1:\n'
+            '                    if 1:\n'
+            '                        if 1:\n'
+            '                            print(f"[strata] done: {n} tokens in {el:.0f} s ({rate_txt}) "\n'
+            '                                  f"({finish}, cancel={cancel.is_set()}){hit_msg}", flush=True)\n')
 
 
 def run(patch_args):
@@ -92,8 +108,8 @@ def main():
         r = run([str(srv)])
         txt = srv.read_text(encoding="utf-8")
         ok1 = (r.returncode == 0 and MARKER in txt and GET_MARK in txt and POST_MARK in txt
-               and DEL_MARKER in txt and DEL_ROUTE in txt)
-        print("✓ врезка: прокси (GET/POST) + delete-маршрут" if ok1 else f"✗ врезка: {r.stdout!r} {r.stderr!r}")
+               and DEL_MARKER in txt and DEL_ROUTE in txt and DONE_MARK in txt)
+        print("✓ врезка: прокси (GET/POST) + delete-маршрут + done→log" if ok1 else f"✗ врезка: {r.stdout!r} {r.stderr!r}")
         if not ok1: bad += 1
         after = srv.read_bytes()
         try:
@@ -104,21 +120,24 @@ def main():
 
         r2 = run([str(srv)])
         ok2 = (r2.returncode == 0 and srv.read_bytes() == after
-               and r2.stdout.count("no-op") == 2)
-        print("✓ повторный запуск — no-op ×2 (оба прохода)" if ok2 else f"✗ идемпотентность: {r2.stdout!r}")
+               and r2.stdout.count("no-op") == 3)
+        print("✓ повторный запуск — no-op ×3 (все прохода)" if ok2 else f"✗ идемпотентность: {r2.stdout!r}")
         if not ok2: bad += 1
 
-        # независимость проходов: delete-якоря нет → прокси врезается, delete пропускается, exit 0
+        # независимость проходов: delete-якоря И done-якоря нет → прокси врезается, оба пропускаются, exit 0
+        assert DONE_FIX in FIXTURE, "DONE_FIX разошёлся с FIXTURE — поправьте константу"
         srv3 = pathlib.Path(td) / "half.py"
         srv3.write_text(FIXTURE.replace(
             '            if path in ("/api/models/load", "/api/models/unload"):\n'
             '                self._models_post(path)\n'
-            '                return\n', ""), encoding="utf-8")
+            '                return\n', "").replace(DONE_FIX, "            pass\n"), encoding="utf-8")
         r4 = run([str(srv3)])
         txt3 = srv3.read_text(encoding="utf-8")
         ok4 = (r4.returncode == 0 and MARKER in txt3 and DEL_MARKER not in txt3
-               and "delete" in r4.stdout and "НЕ врезано" in r4.stdout)
-        print("✓ нет delete-якоря → только proxy врезан, delete пропущен" if ok4 else f"✗ независимость: {r4.stdout!r}")
+               and DONE_MARK not in txt3
+               and "delete" in r4.stdout and "НЕ врезано" in r4.stdout
+               and "done→log" in r4.stdout)
+        print("✓ нет delete-/done-якорей → только proxy врезан, два пропущены" if ok4 else f"✗ независимость: {r4.stdout!r}")
         if not ok4: bad += 1
 
         srv2 = pathlib.Path(td) / "other.py"
