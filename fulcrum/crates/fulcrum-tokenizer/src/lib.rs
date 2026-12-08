@@ -36,6 +36,7 @@ pub enum Kind {
     Spm,
 }
 
+#[derive(Debug)]
 pub struct Tokenizer {
     pub kind: Kind,
     tokens: Vec<String>,
