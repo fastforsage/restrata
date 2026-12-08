@@ -1,8 +1,10 @@
-//! Fulcrum CLI — E0: `fulcrum inspect <file.gguf>`.
+//! Fulcrum CLI — E0/E1: `fulcrum inspect|tokenize`.
 //!
-//! Печатает шапку, метаданье и таблицу тензоров; данные тензоров не читает.
+//! inspect — шапка, метаданье и таблица тензоров (без чтения данных);
+//! tokenize — SPM-токенизация текста словарём из GGUF.
 
 use fulcrum_gguf::GgufFile;
+use fulcrum_tokenizer::Tokenizer;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -13,12 +15,15 @@ fn main() {
 
     match (cmd.as_deref(), arg, extra) {
         (Some("inspect"), Some(path), None) => inspect(&path),
+        (Some("tokenize"), Some(path), Some(text)) => tokenize(&path, &text),
         (Some("-h") | Some("--help"), None, None) | (None, None, None) => {
-            println!("fulcrum — E0 (inspect)");
+            println!("fulcrum — E0/E1");
             println!("usage: fulcrum inspect <file.gguf>");
+            println!("       fulcrum tokenize <file.gguf> <text>");
         }
         _ => {
             eprintln!("usage: fulcrum inspect <file.gguf>");
+            eprintln!("       fulcrum tokenize <file.gguf> <text>");
             std::process::exit(2);
         }
     }
@@ -65,4 +70,40 @@ fn trunc(s: &str, max: usize) -> String {
     }
     let cut: String = s.chars().take(max.saturating_sub(1)).collect();
     format!("{cut}…")
+}
+
+fn tokenize(path: &str, text: &str) {
+    let g = match GgufFile::open(path) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("ошибка: {path}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let tok = match Tokenizer::from_gguf(&g) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("ошибка: {path}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let ids = match tok.encode(text, true) {
+        Ok(ids) => ids,
+        Err(e) => {
+            eprintln!("ошибка: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    println!("vocab:    {} (type spm)", tok.vocab_size());
+    println!("bos/eos:  {:?} / {:?}", tok.bos_id, tok.eos_id);
+    println!("ids:      {}", ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", "));
+    println!(
+        "tokens:   [{}]",
+        ids.iter()
+            .map(|&i| format!("{:?}", tok.token_str(i).unwrap_or("?")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!("decode:   {:?}", tok.decode(&ids));
 }
