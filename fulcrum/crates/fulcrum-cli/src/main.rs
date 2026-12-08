@@ -16,16 +16,27 @@ fn main() {
     match (cmd.as_deref(), arg, extra) {
         (Some("inspect"), Some(path), None) => inspect(&path),
         (Some("tokenize"), Some(path), Some(text)) => tokenize(&path, &text),
+        (Some("serve"), None, None) => serve("0.0.0.0:8090"),
+        (Some("serve"), Some(bind), None) => serve(bind),
         (Some("-h") | Some("--help"), None, None) | (None, None, None) => {
-            println!("fulcrum — E0/E1");
+            println!("fulcrum — E0..E3");
             println!("usage: fulcrum inspect <file.gguf>");
             println!("       fulcrum tokenize <file.gguf> <text>");
+            println!("       fulcrum serve [bind]        (default 0.0.0.0:8090)");
         }
         _ => {
             eprintln!("usage: fulcrum inspect <file.gguf>");
             eprintln!("       fulcrum tokenize <file.gguf> <text>");
+            eprintln!("       fulcrum serve [bind]");
             std::process::exit(2);
         }
+    }
+}
+
+fn serve(bind: &str) {
+    if let Err(e) = fulcrum_server::serve(bind) {
+        eprintln!("serve {bind}: {e}");
+        std::process::exit(1);
     }
 }
 

@@ -5,6 +5,7 @@ members = [
     "crates/fulcrum-tokenizer",
     "crates/fulcrum-kernels",
     "crates/fulcrum-runtime",
+    "crates/fulcrum-server",
     "crates/fulcrum-cli",
 ]
 
