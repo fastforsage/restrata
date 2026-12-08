@@ -10,6 +10,7 @@ Instinct MI50 / MI60 / Radeon VII (wave64, Vega 20)**
 [![Docker Hub](https://img.shields.io/docker/pulls/fastforsage/restrata-gfx906?logo=docker&label=pulls)](https://hub.docker.com/r/fastforsage/restrata-gfx906)
 [![Docker Image](https://img.shields.io/badge/image-fastforsage%2Frestrata--gfx906%3Alatest-2496ED?logo=docker)](https://hub.docker.com/r/fastforsage/restrata-gfx906)
 [![Docs](https://img.shields.io/badge/%D0%B4%D0%BE%D0%BA%D1%83%D0%BC%D0%B5%D0%BD%D1%82%D0%B0%D1%86%D0%B8%D1%8F-INSTALL.md-green)](./INSTALL.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 MoE-модели 35B (Qwen3.6/Ornith/KAT/Tiel) **целиком в VRAM + RAM — 0 Б/с чтений с диска**,
 **128K контекста**, агентные API **OpenAI `/v1/chat/completions`** и **Anthropic `/v1/messages`** в одном контейнере.
@@ -17,6 +18,23 @@ MoE-модели 35B (Qwen3.6/Ornith/KAT/Tiel) **целиком в VRAM + RAM �
 </div>
 
 ---
+
+## Что это
+
+**restrata-gfx906** — self-hosted LLM-сервер, возвращающий вторую жизнь картам AMD
+Vega 20 (Instinct MI50/MI60, Radeon VII): на них гоняются MoE-модели до 35B целиком
+в памяти, отвечают агентные API и работает полноценный веб-интерфейс — без единой
+строки CUDA и без ROCm на хосте.
+
+- 🚀 **Ноль чтений с диска при генерации** — раскладка экспертов HBM2 + `mlock`-RAM, `mlock` запрещает вытеснение на диск/своп;
+- 🤖 **Два агентных API из коробки** — OpenAI `/v1/chat/completions` и Anthropic `/v1/messages` (Claude Code, Roo, Cline, OpenCode, Aider);
+- 🌐 **Веб на 10 языках** — «Монитор» (метрики в реальном времени: decode/prefill/hit, эксперты, вентиляторы), «Модели» (менеджер + качалка Hugging Face + регистрация скачанного), «Замеры» (бенчмарк);
+- 📦 **16 пресетов моделей** — от проверенных до совместимых (Qwen3.6, Gemma 4, LFM2.5, Flint, Qwopus3.6, Inkling 2 Mini…);
+- 📏 **Культура честных замеров** — A/B-стенды (`ab-prefill.sh`, §10), perf-check, вердикты только с подтверждённым env;
+- 🔧 **Одна команда управления** — `./manage.sh status|test|switch|logs…`.
+
+Подробнее об устройстве: **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** ·
+хронология: **[docs/HISTORY.md](./docs/HISTORY.md)**.
 
 ## Измеренная производительность (реальный стенд: 1× MI50 16 ГБ + 32 ГБ RAM)
 
@@ -113,6 +131,49 @@ API Key `none` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `1310
 
 Для `Ornith` добавьте в Custom Instructions: *«Пиши по-русски; в `<think>` план сжато (2–4 пункта) и сразу к инструментам»*.
 
+## Архитектура
+
+Один контейнер: **ROCm 10.1** (mixa3607) → **HIP-сборка `strata-poly`** (патчи `gfx906`) →
+**`server.py`** (OpenAI + Anthropic API) → **нативный веб + инъекции** (`panel.js`,
+`restrata-models.js`, `benchmark.js`) → **сервисы** (`metrics-writer`, `downloader`,
+`startup-watcher`). Веса в `/models` (Btrfs `+C`), конфиги моделей в `/work`, логи в `/data`.
+
+```text
+клиент → :8085 server.py → strata-poly (VRAM+RAM — диск молчит) → ответ
+                └→ /data/strata.log → metrics-writer → панель «Монитор» (2 с)
+```
+
+Слои, потоки данных, тома и env-контракты — в **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)**.
+
+## Что сделано
+
+- ✅ **Фундамент**: сборка `strata-poly` под `gfx906`, CI (build → smoke → Docker Hub), turnkey `install.sh`/`manage.sh`, Btrfs `+C`-хелперы, докачка без кэша;
+- ✅ **Производительность**: тюнинги gfx906, staged-tiles префил, тюнер форм rocBLAS (`§9.7`, `poly-tune.sh`), huge pages, `--lock-experts --expert-swaps 16`;
+- ✅ **A/B-вердикты**: `STREAM_STAGE=1` ✓, `ROUTE_TAIL_SKIP=7` ✓, `CONV_CACHE` отклонён; ветка llama.cpp/Vulkan исследована и закрыта — остаёмся на HIP/rocBLAS;
+- ✅ **Веб-платформа**: Монитор с hero-метриками и сегмент-баром экспертов, Модели (менеджер load/unload/delete + качалка + **авторегистрация скачанного**), Замеры, локализация на 10 языков;
+- ✅ **Наблюдаемость**: done-строки в `/data/strata.log` (патчер `done→log`), счётчики запросов/вытеснений, decode/prefill/hit в панели, строка итогового старта;
+- ✅ **Каталог**: 16 пресетов в шелле и в вебе, включая `qwopus` (Qwopus3.6 APEX-MTP) и `inkling` (Inkling 2 Mini).
+
+## Планы
+
+- 📋 **§9.7 rocBLAS** — хвост профиля + статус `--expert-swaps` в документации (INSTALL:301/401);
+- 📋 **maya-роадмап** (P1–P3): MTP/n-gram, PREFILL/EVICT-оптимизации, NVMe-вытеснение, GSQ-RCO/multi-GPU, vision/mmproj;
+- 📋 **Новые модели**: gemma-/gpt-oss-контейнеры и образ mixa3607 — отложены («пока нет»);
+- 📋 **Хост**: системное обновление pacman (archlinux-keyring → `Syu` + ребут);
+- 📋 **Мелочи на подтверждении**: watcher-строка «старт:», README-очередь.
+
+## Хронология (кратко)
+
+| Дата | Этап |
+|---|---|
+| 30.11.2026 | Фундамент: сборка gfx906, CI, install/manage, Btrfs, тюнинги, A/B-стенд |
+| 01–02.12.2026 | Рычаги mixa3607; веб-волна: «Модели», качалка, i18n ×10, apimon, +9 пресетов |
+| 03.12.2026 | Huge pages, A/B-стенд префила `ab-prefill.sh` |
+| 06–07.12.2026 | Тюнер rocBLAS (§9.7), диагностика, исследование Vulkan (закрыто) |
+| 08.12.2026 | Вкладка «Замеры», журнал done→log + метрики, hero-Монитор, пресеты qwopus/inkling, авторегистрация моделей |
+
+Полная версия с PR-вехами: **[docs/HISTORY.md](./docs/HISTORY.md)**.
+
 ## Требования и подробности
 
 - **Железо**: 1× MI50/MI60/Radeon VII (16 ГБ), ≥32 ГБ RAM, Linux с `amdgpu` (`/dev/kfd`, `/dev/dri`), Docker + Compose v2. ROCm на хосте **не нужен** — всё в образе.
@@ -129,22 +190,37 @@ CI (`.github/workflows/build.yml`) собирает образ, прогоняе
 ## Структура репозитория
 
 ```text
-install.sh                     # установка «под ключ» (проверки + Btrfs NOCOW + модель + контейнер + тест)
-manage.sh                      # status/test/disk-check/btrfs-check/btrfs-fix/models/switch/логи
-scripts/download-model.sh      # прямая докачиваемая загрузка GGUF без кэша в ~/.cache (SHA-256)
-scripts/btrfs-helper.sh        # автонастройка/диагностика Btrfs (+C NODATACOW, compression=none)
-docker-compose.run.yml         # готовый Compose под fastforsage/restrata-gfx906:latest
-.env.example                   # профиль MI50 16 ГБ + 32 ГБ RAM (128K, q8_0, --lock-experts)
-entrypoint.sh                  # entrypoint образа (токенизатор + конфиг + server.py)
-Dockerfile · build.sh          # multi-stage сборка поверх mixa3607/rocm-gfx906:10.1-complete
-gfx906-restrata.patch          # патч wave64/gfx906 (CMake, hip_compat, v_dot4_i32_i8)
-strata-tiel.json               # пример ручного JSON-конфига strata-poly
-INSTALL.md                     # подробное руководство по установке и агентам
-.github/workflows/build.yml    # CI: сборка + smoke-тест + публикация в Docker Hub
+install.sh · manage.sh          # установка «под ключ» и повседневное управление
+entrypoint.sh                   # старт контейнера: токенизатор → конфиг → патчи → сервисы
+Dockerfile · build.sh           # multi-stage поверх mixa3607/rocm-gfx906:10.1-complete
+docker-compose.run.yml          # готовый Compose (веб-патчи, качалка, метрики)
+gfx906-restrata.patch           # патч wave64/gfx906 (CMake, hip_compat, v_dot4_i32_i8)
+poly-rocblas-gemm.patch · poly-tuning.patch · poly-tune.sh   # тюнер rocBLAS (§9.7)
+scripts/
+  download-model.sh             # докачка GGUF напрямую в +C-каталог (SHA-256)
+  downloader.py                 # сервис качалки :8091 + регистрация скачанных моделей
+  btrfs-helper.sh               # +C / NODATACOW / compression=none
+  patch-server-downloads.py     # прокси качалки, delete, done→log — применяется при старте
+  patch-native-web.py           # инъекция panel.js и i18n в нативный веб
+  panel.js · restrata-models.js · benchmark.js · apimon.js   # вкладки веба
+  metrics-writer.py             # /data/strata.log → panel-data.js каждые 2 с
+  web_i18n_data.py              # локализация веба на 10 языков
+  startup-watcher.py            # строка итогового времени старта в лог
+dev/                            # смоуки и тесты: smoke-*.js, test-*.py
+docs/                           # ARCHITECTURE.md, HISTORY.md
+ab-prefill.sh · diag-rocblas.sh · setup-hugepages.sh · hugepages-diag.sh
+.env.example · strata-tiel.json · INSTALL.md · LICENSE
+.github/workflows/build.yml     # CI: сборка + smoke-тест + публикация в Docker Hub
 ```
 
 ## Благодарности
 
 - [PolyStrata (SimplexAI Labs)](https://github.com/simplexai-labs/PolyStrata) — движок `strata-poly` с гибридной раскладкой экспертов VRAM+RAM и MTP;
 - [mixa3607](https://github.com/mixa3607/ML-gfx906) — патченный ROCm 10.1 для `gfx906`;
-- авторы моделей [mudler/Ornith-1.5](https://huggingface.co/mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF), [peculiar-ragdoll](https://huggingface.co/peculiar-ragdoll) (Nail, Tiel), [Kwaipilot](https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev) / [gbuzhf](https://huggingface.co/gbuzhf) (KAT APEX-MTP GGUF).
+- авторы моделей [mudler/Ornith-1.5](https://huggingface.co/mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF), [peculiar-ragdoll](https://huggingface.co/peculiar-ragdoll) (Nail, Tiel), [Kwaipilot](https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev) / [gbuzhf](https://huggingface.co/gbuzhf) (KAT APEX-MTP GGUF), [mudler](https://huggingface.co/mudler) (Qwopus3.6 APEX-MTP), [ggml-org](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF) / [Thinking Machines Lab](https://thinkingmachines.ai/model-card/inkling-2-mini/) (Inkling 2 Mini).
+
+## Лицензия
+
+Проект распространяется под **[MIT](./LICENSE)** — см. [LICENSE](LICENSE).
+Апстримы ([PolyStrata](https://github.com/simplexai-labs/PolyStrata),
+[mixa3607/ML-gfx906](https://github.com/mixa3607/ML-gfx906)) — тоже MIT.
