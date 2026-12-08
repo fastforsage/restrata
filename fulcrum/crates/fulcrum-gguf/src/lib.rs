@@ -192,6 +192,7 @@ fn err(msg: impl Into<String>) -> io::Error {
 }
 
 /// Открытый GGUF: шапка, метаданье, таблица тензоров + файл для seek к данным.
+#[derive(Debug)]
 pub struct GgufFile {
     pub version: u32,
     pub metadata: HashMap<String, Value>,
@@ -249,7 +250,14 @@ impl GgufFile {
         let data_offset = pos.div_ceil(alignment) * alignment;
         r.seek(SeekFrom::Start(data_offset))?;
 
-        Ok(GgufFile { version, metadata, tensors, data_offset, alignment, reader })
+        Ok(GgufFile {
+            version,
+            metadata,
+            tensors,
+            data_offset,
+            alignment,
+            reader: r,
+        })
     }
 
     pub fn str_meta(&self, key: &str) -> Option<&str> {
