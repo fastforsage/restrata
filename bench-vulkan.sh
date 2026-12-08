@@ -270,6 +270,10 @@ cat <<EOF
   prefill 344.2 ток/с  (медиана ab-prefill -t5000, --prompt-batch 1024)
   decode   75.0 ток/с  (с MTP-драфтами ~85% acceptance — у llama.cpp их нет)
 
+Ваш прошлый замер Vulkan на этом стеке (08.12.2026, KV q8_0, INSTALL §10.2):
+  pp512 113.8 ± 15.2   pp4096 118.3 ± 5.2   tg128 6.62 ± 0.93
+  (×2.9 к prefill и ×11 к decode poly; причина — RADV без matrix cores на gfx906)
+
 Оговорки: другой движок и дефолты батча; карта 190 Вт (BIOS); модель 23 ГБ
 на 16 ГБ VRAM (poly держит ~5044 экспертов на CPU — llama.cpp тоже вынесет
 часть слоёв на CPU, но иначе: --n-cpu-moe слоями / авто-подбор -fitt).
