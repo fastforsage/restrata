@@ -51,7 +51,7 @@ ROCm userspace и Python на хосте **не нужны** — всё упак
    *(Если пользователь ещё не в группе docker: `sudo usermod -aG docker $USER && newgrp docker`.)*
 3. **Свободное место на диске: ~40 ГБ** (~23.7 ГБ `.gguf` + ~10 ГБ Docker-образ ROCm).
 4. **Свободная RAM перед стартом: желательно ≥ 15–16 ГБ** (`free -h`) под `mlock()` экспертов.
-5. Один из поддерживаемых `.gguf` (скачается автоматически): пресеты `ornith` (23.7 ГБ, по умолчанию), `nail` (22.9 ГБ), `kat` (26.2 ГБ), `tiel` (22.7 ГБ), `ornith-compact` (17.4 ГБ) — все с 256/256 экспертами и MTP.
+5. Один из поддерживаемых `.gguf` (скачается автоматически): пресеты `ornith` (23.7 ГБ, по умолчанию), `nail` (22.9 ГБ), `kat` (26.2 ГБ), `tiel` (22.7 ГБ), `ornith-compact` (17.4 ГБ) — все с 256/256 экспертами и MTP; `qwopus` (~26 ГБ, Qwopus3.6-35B APEX-MTP) и `inkling` (17.6 ГБ, Inkling 2 Mini — looped-MoE, без MTP).
 
 ---
 
@@ -101,7 +101,7 @@ chmod +x install.sh manage.sh scripts/*.sh
 # Зеркало Hugging Face при низкой скорости:
 HF_ENDPOINT=https://hf-mirror.com ./install.sh
 
-# Другая модель из пресетов (nail / kat / tiel / ornith-compact):
+# Другая модель из пресетов (nail / kat / tiel / ornith-compact / qwopus / inkling):
 ./install.sh --preset nail
 
 # Другая папка/subvolume и порт:
