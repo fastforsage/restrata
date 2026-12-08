@@ -148,6 +148,7 @@ services:
         TERM = pathlib.Path("/workspace/terminal")
         EXE = "/usr/local/bin/strata-poly"
         PORT = int(os.environ.get("STRATA_PORT") or "8085")
+        START_AT = time.time()  # момент старта бутстрапа — для scripts/startup-watcher.py
         Q8_ARCHS = {
             "qwen35moe", "clover_moe", "kolibri1", "flint",
             "lfm2moe", "laguna", "inkling2_loop", "inkling2",
@@ -373,6 +374,14 @@ services:
                 print("[restrata] downloader запущен (127.0.0.1:8091, API: :8085/api/downloads)", flush=True)
             except OSError as exc:
                 print(f"[restrata] downloader не запущен ({exc})", flush=True)
+
+        # Наблюдатель старта: сам бутстрап после os.execv не существует, а он — отдельный
+        # процесс: дождётся /health (loaded=true) и напечатает итоговое время в лог.
+        try:
+            subprocess.Popen([PY, "/workspace/startup-watcher.py"],
+                             env={**os.environ, "RESTRATA_START_AT": str(START_AT)})
+        except OSError as exc:
+            print(f"[restrata] наблюдатель старта не запущен ({exc})", flush=True)
 
         os.execv(PY, srv_cmd)
 

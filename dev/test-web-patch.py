@@ -368,6 +368,41 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
     else:
         print("✗ downloader.py: нет DOWNLOADER_HOST"); bad += 1
 
+    # 18) вкладка Benchmark: кнопка, секция, benchmark.js, локали на 10 языках
+    html4 = (web / "index.html").read_text(encoding="utf-8")
+    for needle in ('id="tab-btn-benchmark"', 'data-tab="benchmark"', 'id="view-benchmark"',
+                   'src="web/benchmark.js"', 'id="bench-long"', 'id="bench-rows"'):
+        if needle not in html4:
+            print(f"✗ benchmark: в index.html нет {needle}"); bad += 1
+    if not (web / "benchmark.js").is_file():
+        print("✗ benchmark.js не скопирован в web/"); bad += 1
+    else:
+        print("✓ вкладка Benchmark: кнопка/секция/тег/benchmark.js")
+    bench_keys = ("tab.benchmark", "bench.title", "bench.hint", "bench.short",
+                  "bench.long", "bench.copy", "bench.clear", "bench.empty")
+    bench_bad = 0
+    for code in LOCALES:
+        data = json.loads((web / "locales" / f"{code}.json").read_text(encoding="utf-8"))
+
+        def flat2(node, prefix=""):
+            out = {}
+            for k, v in node.items():
+                if isinstance(v, dict):
+                    out.update(flat2(v, f"{prefix}{k}."))
+                else:
+                    out[f"{prefix}{k}"] = v
+            return out
+
+        f2 = flat2(data)
+        ov = P.BENCH_OVERLAY.get(code, {})
+        for key in bench_keys:
+            if f2.get(key) != ov.get(key):
+                print(f"✗ {code}.json: {key} = {f2.get(key)!r}, ожидалось {ov.get(key)!r}")
+                bench_bad += 1
+    bad += bench_bad
+    if bench_bad == 0:
+        print("✓ локали: 8 ключей Benchmark на всех 10 языках")
+
     print("TEST OK" if bad == 0 else f"TEST FAIL ({bad})")
     shutil.rmtree(root, ignore_errors=True)
     return 1 if bad else 0
