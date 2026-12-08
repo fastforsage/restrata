@@ -341,18 +341,22 @@ cmd_perf_check() {
   echo
   echo "--- Переключатели, скомпилированные в этот бинар ---"
   local found
-  found="$(docker exec restrata /bin/bash -c "strings /usr/local/bin/strata-poly 2>/dev/null | grep -E 'STRATA_HIP_VALUE_SPLIT|STRATA_HIP_SPLIT_ATTEND|STRATA_ROUTE_TAIL_SKIP|STRATA_ENGINE_NICE' | sort -u" 2>/dev/null || true)"
+  # strings в runtime-образе НЕТ (в Dockerfile нет binutils) — ищем литералы getenv
+  # напрямую в файле: grep -a читает бинарь как текст, -o выдаёт только совпадения.
+  found="$(docker exec restrata /bin/bash -c "grep -aoE 'STRATA_HIP_VALUE_SPLIT|STRATA_HIP_SPLIT_ATTEND|STRATA_ROUTE_TAIL_SKIP|STRATA_ENGINE_NICE' /usr/local/bin/strata-poly 2>/dev/null | sort -u" 2>/dev/null || true)"
   if [[ -n "${found}" ]]; then
     echo "${found}" | sed 's/^/  [OK] /'
   else
-    echo "  [!] Ни одного переключателя не найдено в бинар (strings пуст) — сообщите в issue."
+    echo "  [~] Литералов не найдено в бинар (grep -a пуст) — вероятно, эти переключатели читает serve-слой; их значения — в разделе ниже."
   fi
   echo
   echo "--- Значения переменных в контейнере ---"
   docker exec restrata /bin/bash -c "env | grep -aE '^STRATA_(HIP_VALUE_SPLIT|HIP_SPLIT_ATTEND|ROUTE_TAIL_SKIP|ENGINE_NICE)=' | sort" 2>/dev/null || true
   echo
   echo "--- Скорость последних запросов (берите 2-3-й после старта: первый - прогрев) ---"
-  docker exec restrata /bin/bash -c "grep -aE 'answering:|done: .* tok/s' /data/strata.log 2>/dev/null | tail -n 8" 2>/dev/null || true
+  # Строки answering/done печатает serve-слой в stdout контейнера ([strata] ...),
+  # в /data/strata.log их НЕТ — читаем из docker logs, не из файла:
+  docker logs restrata --since 6h 2>&1 | grep -aE 'answering:|done: .* tok/s' | tail -n 8 || true
   echo
   echo "  A/B-методика: меняйте ОДИН переключатель в .env -> ./manage.sh restart -> один и тот же"
   echo "  длинный промпт (2-8К токенов) -> сравнивайте 'answering: ... tok/s' 2-го и 3-го запроса."
