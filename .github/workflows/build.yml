@@ -174,4 +174,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: cargo test (workspace fulcrum)
-        run: cargo test --manifest-path fulcrum/Cargo.toml --workspace
+        run: |
+          set +e
+          cargo test --manifest-path fulcrum/Cargo.toml --workspace > fulcrum-test.log 2>&1
+          rc=$?
+          cat fulcrum-test.log
+          # логи CI из песочницы недоступны — прокидываем ошибки в annotations
+          grep -E '^(error|test .* FAILED|failures:)' fulcrum-test.log | head -40 | sed 's/^/::error:: /'
+          exit $rc
