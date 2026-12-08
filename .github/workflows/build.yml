@@ -166,3 +166,12 @@ jobs:
             docker push "${SHA_TAG}"
           fi
           echo "Pushed ${PRIMARY_TAG} and ${SHA_TAG}"
+
+  # Fulcrum (docs/PLAN-fulcrum.md): E0 — ядро на Rust проверяем в CI
+  fulcrum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo test (workspace fulcrum)
+        run: cargo test --manifest-path fulcrum/Cargo.toml --workspace
