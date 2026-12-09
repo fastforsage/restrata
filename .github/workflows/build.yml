@@ -166,19 +166,3 @@ jobs:
             docker push "${SHA_TAG}"
           fi
           echo "Pushed ${PRIMARY_TAG} and ${SHA_TAG}"
-
-  # Fulcrum (docs/PLAN-fulcrum.md): E0 — ядро на Rust проверяем в CI
-  fulcrum:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: cargo test (workspace fulcrum)
-        run: |
-          set +e
-          cargo test --manifest-path fulcrum/Cargo.toml --workspace > fulcrum-test.log 2>&1
-          rc=$?
-          cat fulcrum-test.log
-          # логи CI из песочницы недоступны — прокидываем ошибки в annotations
-          grep -E '^(error|test .* FAILED|failures:)|panicked|left:|right:|assertion|Error:|expected|found:|diff=|stdout' fulcrum-test.log | head -60 | sed 's/^/::error:: /'
-          exit $rc

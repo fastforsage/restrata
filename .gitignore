@@ -6,6 +6,3 @@ web-native/
 # результаты A/B-замеров префила (./ab-prefill.sh) — локальные, в репозиторий не идут
 ab-prefill-results-*.txt
 .env.ab-prefill.bak
-
-# Fulcrum (Rust)
-fulcrum/target/
