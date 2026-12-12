@@ -43,6 +43,18 @@
 
 ---
 
+## Статус этапов
+
+| Этап | Статус | Что сделано |
+|---|---|---|
+| R1 Qwen3.5 | ✅ код готов, замеры — заюзером | пресет `qwen35` (`bartowski/Qwen_Qwen3.5-35B-A3B-GGUF`, Q4_K_M 22.3 ГБ) + `strata-qwen35.json` (ctx 131072, KV q8_0) |
+| R2 движок | ✅ перенесён | `POLYSTRATA_COMMIT` → `88dcc0a` (апстрим с `qwen4.hpp`), `gfx906-restrata.patch` перенесён на новую ревизию (15 файлов, +156/−64, dry-run 100%) |
+| R3 Qwen4 | ✅ код готов, замеры — заюзером | пресет `qwen4` (`bartowski/Qwen4-35B-A3B-GGUF`, Q4_K_M 37.3 ГБ, один файл) + `strata-qwen4.json`; **упрощение против плана**: PLE апстрим маппит в host-RAM штатно (без `-ot`), embedded MTP `blk.40` включён по умолчанию (sidecar не нужен), KV q8_0 по умолчанию для `qwen4exp` в entrypoint |
+| R4 доки | ✅ | этот статус; «Проверенные модели» НЕ трогаем до замеров |
+| R5 оптимизации | ⏳ по факту замеров | MTP уже включён по умолчанию (обе модели), YaRN/value-split — после замеров |
+
+---
+
 ## План работ
 
 ### R1 — Qwen3.5-35B-A3B (эквивалент Flash) 🔜 ближайший
@@ -53,12 +65,18 @@
 5. Документация: пресет в `restrata-models.js`, INSTALL-строка
 
 ### R2 — апгрейд движка до ≥ b12969 (блокер Qwen4)
+> **Уточнено при выполнении:** апстрим — **PolyStrata** (не llama.cpp): коммит `88dcc0a` уже содержит
+> `qwen4.hpp`/`qwen4.metal` и RFC по Qwen4 → блокер снимается обновлением `POLYSTRATA_COMMIT`.
 1. Апстрим Strata / llama.cpp master (дек2026) — что изменилось с b12717
 2. Перенести наши gfx906-патчи: FP16 prompt, rocBLAS, qwen35moe, value-split, staging
 3. **Регрессия**: Ornith + nail + Tiel — замеры не хуже базы (дельта <5%)
 4. Сборка образа, CI, замена тега
 
 ### R3 — Qwen4-35B-A3B
+> **Уточнено при выполнении:** PolyStrata читает **2-шардный unsloth** напрямую (mmap, без репака);
+> PLE маппится в host-RAM **штатно**; embedded MTP (`blk.40`) включён по умолчанию (CUDA/HIP/Metal),
+> sidecar и `-ot per_layer_token_embd=CPU` (флаги llama.cpp) НЕ требуются. Пресет — bartowski Q4_K_M
+> (один файл,37.3 GB): ядро в VRAM, PLE/эксперты — через штатный host-mapping и expert-cache.
 1. Квант: **Xylolabs Q4_K_M (35.17 GB)** — публикует VRAM+RAM-пресеты, либо unsloth UD-Q4_K_M (2 шарда)
 2. Память: `-ot per_layer_token_embd=CPU` (PLE в mlock-RAM), эксперты в VRAM, KV q8_0 — сверка с лимитом 32 ГБ
 3. MTP: sidecar Q8_0 + `--spec-type draft-mtp` → сравнение decode с/без

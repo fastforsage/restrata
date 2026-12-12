@@ -40,6 +40,8 @@ usage() {
   tiel            Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL.gguf     (22.7 ГБ, Sharp-шаблон + MTP)
   ornith-compact  Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf (17.4 ГБ, экономный по RAM)
   qwopus          Qwopus3.6-35B-A3B-v1-APEX-MTP-I-Balanced.gguf (~26 ГБ, Qwen3.6 + MTP-голова)
+  qwen35          Qwen3.5-35B-A3B-Q4_K_M.gguf (22.3 ГБ, официальные кванты bartowski)
+  qwen4           Qwen4-35B-A3B-Q4_K_M.gguf (37.3 ГБ, влезает при потоковой смене экспертов; PLE в RAM)
   inkling         Inkling-2-Mini-IQ4_NL.gguf (17.6 ГБ, looped-MoE Thinking Machines, без MTP)
 
 Опции:
@@ -131,6 +133,16 @@ else
       HF_REPO="mudler/Qwopus3.6-35B-A3B-v1-APEX-MTP-GGUF"
       GGUF_FILE="Qwopus3.6-35B-A3B-v1-APEX-MTP-I-Balanced.gguf"
       MIN_DISK_GB=28
+      ;;
+    qwen35)
+      HF_REPO="bartowski/Qwen_Qwen3.5-35B-A3B-GGUF"
+      GGUF_FILE="Qwen3.5-35B-A3B-Q4_K_M.gguf"
+      MIN_DISK_GB=24
+      ;;
+    qwen4)
+      HF_REPO="bartowski/Qwen4-35B-A3B-GGUF"
+      GGUF_FILE="Qwen4-35B-A3B-Q4_K_M.gguf"
+      MIN_DISK_GB=39
       ;;
     inkling)
       HF_REPO="ggml-org/Inkling-2-Mini-GGUF"

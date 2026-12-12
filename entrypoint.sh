@@ -23,6 +23,7 @@ PORT = int(os.environ.get("STRATA_PORT") or "8085")
 START_AT = time.time()  # момент старта бутстрапа — для scripts/startup-watcher.py
 Q8_ARCHS = {
     "qwen35moe",
+    "qwen4exp",
     "clover_moe",
     "kolibri1",
     "flint",

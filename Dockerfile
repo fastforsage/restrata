@@ -37,7 +37,7 @@ WORKDIR /workspace
 COPY . /workspace/
 
 ARG POLYSTRATA_REPO=https://github.com/simplexai-labs/PolyStrata.git
-ARG POLYSTRATA_COMMIT=42e489d145aaf4430b54f2c58679be27d45faf17
+ARG POLYSTRATA_COMMIT=88dcc0ab182b7d8c4f74eea74d8712d57bbb4d9d
 ARG BUILD_JOBS=
 
 # Если контекст сборки содержит только обёртку restrata (как в GitHub Actions),

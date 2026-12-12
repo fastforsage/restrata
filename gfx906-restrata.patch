@@ -1,8 +1,8 @@
 diff --git a/engine/cmake/strata_poly.cmake b/engine/cmake/strata_poly.cmake
-index cd9e49d..52e75b2 100644
+index c3cb5c7..1720740 100644
 --- a/engine/cmake/strata_poly.cmake
 +++ b/engine/cmake/strata_poly.cmake
-@@ -65,7 +65,7 @@ endif()
+@@ -102,7 +102,7 @@ endif()
  # Shared prepared-input GDN recurrence on the tensor cores (gdn_mma_tiles.cuh has the tiles it takes from llama.cpp's
  # mma.cuh). Either engine may link this library; the Poly Qwen35 adapter is the one caller so far. Keep FP32/BF16
  # hi+lo math separate from the MMQ targets' -use_fast_math compilation options.
@@ -11,7 +11,7 @@ index cd9e49d..52e75b2 100644
    add_library(strata_gdn_mma STATIC src/kernels/cuda/gdn_mma.cu)
    target_include_directories(strata_gdn_mma PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
    target_link_libraries(strata_gdn_mma PRIVATE ${_strata_gpu_runtime_target})
-@@ -85,7 +85,11 @@ endif()
+@@ -122,7 +122,11 @@ endif()
  # A second engine beside `strata`.  It shares the quantized matvec kernels, the grouped prompt kernel, the quant
  # layer and the GGUF reader.  On HIP it is the same CUDA-shaped code through the hip_compat headers (the wave32
  # RDNA backend; gfx906's wave64 compat layer is not supported here).
@@ -24,7 +24,7 @@ index cd9e49d..52e75b2 100644
    if(STRATA_POLY_MMQ)
    # The prompt path's quantized products: llama.cpp's MMQ kernels (ggml-cuda, MIT) for the types the model's
    # GGUFs keep their matrices in (the list in src/poly/mmq.cu), compiled from the given checkout.  A library of its
-@@ -165,7 +169,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
+@@ -202,7 +206,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
      target_include_directories(strata_poly_mmq PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
      target_compile_definitions(strata_poly_mmq PRIVATE STRATA_POLY_OWN=1)
      target_link_libraries(strata_poly_mmq PUBLIC strata_kernels ${_strata_gpu_runtime_target})
@@ -33,7 +33,7 @@ index cd9e49d..52e75b2 100644
        target_compile_definitions(strata_poly_mmq PRIVATE GGML_USE_HIP=1)   # fattn.cu: no kernel of either kind on HIP
      else()
        # fattn.cu with the arithmetic the llama.cpp build compiles it with (expf as __expf, approximate division,
-@@ -211,7 +215,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
+@@ -397,7 +401,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
    target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
    # the driver's virtual memory calls: the attention caches grow with the conversation; on HIP they are HIP's
    # memory management calls, which the HIP runtime itself provides (hip_compat/cuda.h)
@@ -42,7 +42,7 @@ index cd9e49d..52e75b2 100644
      set(_strata_poly_driver "")
    else()
      set(_strata_poly_driver CUDA::cuda_driver)
-@@ -326,20 +330,22 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
+@@ -529,20 +533,22 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
    target_include_directories(poly_merge_attn_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
                                                            ${_strata_gpu_include_directories})
    target_link_libraries(poly_merge_attn_test PRIVATE ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target})
@@ -79,7 +79,7 @@ index cd9e49d..52e75b2 100644
    # ink_attend_batch() on RDNA4's matrix cores against an FP64 reference and ink_attend(), and in 2 calls bit for bit;
    # needs a gfx12 card (77 = skipped)
    if(STRATA_ENABLE_HIP)
-@@ -357,15 +363,17 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
+@@ -560,15 +566,17 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
    target_link_libraries(poly_sink_attend_test PRIVATE ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target})
    # STRATA_HIP_PREFILL_FP32 (attend_batch() on FP32 inputs over a q8_0 cache): against an FP64 reference and the default path, and the
    # fallbacks; needs a card (77 = skipped)
@@ -104,7 +104,7 @@ index cd9e49d..52e75b2 100644
      add_executable(poly_fattn_test src/poly/fattn_test.cu src/poly/kernels.cu)
      target_include_directories(poly_fattn_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/poly
                                                        ${_strata_gpu_include_directories})
-@@ -446,7 +454,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
+@@ -709,7 +717,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
    endif()
    # Inkling 2's cached IQ3_S / IQ3_XXS slots launches with MmvqSlots::lanes against the same launches without it and
    # native_mmvq(), bit for bit, on random blocks (no model); CUDA only, needs a card
@@ -113,7 +113,7 @@ index cd9e49d..52e75b2 100644
      add_executable(poly_iq3_lanes_test src/poly/iq3_lanes_test.cu)
      target_include_directories(poly_iq3_lanes_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
      target_link_libraries(poly_iq3_lanes_test PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-@@ -465,7 +473,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
+@@ -728,7 +736,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
    endif()
    # Inkling 2's cached IQ2_XXS / IQ2_XS / IQ2_S / IQ1_S / IQ1_M slots launches with MmvqSlots::lanes against the same
    # launches without it and native_mmvq(), bit for bit, on random blocks (no model); CUDA only, needs a card
@@ -308,7 +308,7 @@ index 1948d25..f98f65b 100644
      if (cudaDeviceGetP2PAttribute(&atomic_ok, cudaDevP2PAttrNativeAtomicSupported, dev0, dev1) == cudaSuccess && atomic_ok) {
          return true;   // NVLink or true hardware P2P switch with native atomics
 diff --git a/engine/src/poly/bell.cuh b/engine/src/poly/bell.cuh
-index 32feb8c..1943976 100644
+index cb0d321..47e623a 100644
 --- a/engine/src/poly/bell.cuh
 +++ b/engine/src/poly/bell.cuh
 @@ -8,6 +8,8 @@
@@ -321,10 +321,10 @@ index 32feb8c..1943976 100644
  
  namespace strata::poly {
 diff --git a/engine/src/poly/engine.cpp b/engine/src/poly/engine.cpp
-index 0511b80..0af9e9e 100644
+index 7986508..170e337 100644
 --- a/engine/src/poly/engine.cpp
 +++ b/engine/src/poly/engine.cpp
-@@ -415,7 +415,7 @@ std::string memlock_kib() {
+@@ -849,7 +849,7 @@ std::string memlock_kib() {
  #endif
  }
  
@@ -333,7 +333,7 @@ index 0511b80..0af9e9e 100644
  // The mirror's lock line: the NVIDIA driver pins past RLIMIT_MEMLOCK (under `ulimit -l 8192` it pinned 3.3 GiB of
  // Qwen3.6's experts, driver 580 on Linux).
  std::string memlock_note() {
-@@ -446,7 +446,7 @@ void host_free(void* p) {
+@@ -880,7 +880,7 @@ void host_free(void* p) {
  #endif
  
  void free_pieces(std::vector<MirrorPiece>& pieces) {
@@ -342,7 +342,7 @@ index 0511b80..0af9e9e 100644
      for (const MirrorPiece& p : pieces) {
          if (!p.base) continue;
          if (p.registered) {
-@@ -612,7 +612,7 @@ private:
+@@ -1108,7 +1108,7 @@ private:
  // or ROCR_VISIBLE_DEVICES chooses (device_pick.hpp).  Prints one line, once, saying which and why.
  const std::vector<int>& device_ids() {
      static const std::vector<int> ids = [] {
@@ -351,7 +351,7 @@ index 0511b80..0af9e9e 100644
          int n = 0;
          ck(cudaGetDeviceCount(&n), "cudaGetDeviceCount");
          std::vector<device_pick::Dev> devs((size_t) std::max(n, 0));
-@@ -653,7 +653,7 @@ double card_gbs(int d) {
+@@ -1149,7 +1149,7 @@ double card_gbs(int d) {
          for (int k = 0; k < d && at; ++k) at = std::strchr(at, ',') ? std::strchr(at, ',') + 1 : nullptr;
          return at ? std::max(0.0, std::atof(at)) : 0.0;
      }
@@ -360,7 +360,7 @@ index 0511b80..0af9e9e 100644
      return 0;
  #else
      int khz = 0, bits = 0;
-@@ -992,7 +992,7 @@ void* Engine::hmalloc(size_t bytes, const char* what, [[maybe_unused]] bool live
+@@ -1648,7 +1648,7 @@ void* Engine::hmalloc(size_t bytes, const char* what, [[maybe_unused]] bool live
      // while a download filled its page cache; a moment later the kernel has reclaimed some.
      cudaError_t e = cudaSuccess;
      for (int tries = 0; tries < 4; ++tries) {
@@ -369,25 +369,25 @@ index 0511b80..0af9e9e 100644
          // hipHostMalloc's default memory is not coherent (HIP_HOST_COHERENT=0): a kernel may read it from a cache
          // and see the host's writes only at its next launch; portable lets --expert-gpu access the bell too
          if (live)
-@@ -3619,7 +3619,7 @@ void Engine::load(const Options& o) {
-     // allocation each (kv_alloc()) and the expert cache still gives VRAM to other programs and takes it back
-     // (mind_vram()): refilled in one allocation instead, it only ever got smaller.
-     ck(cudaGetDevice(&device_), "cudaGetDevice");
+@@ -8540,7 +8540,7 @@ void Engine::load(const Options& o) {
+         }
+     }
+ #endif
 -#if defined(STRATA_USE_HIP) && defined(__linux__)
 +#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
      // ROCm keeps a file descriptor open for each VMM handle (its dmabuf; librocdxg under WSL2): with --vram-pool's
      // 2 MiB handles the usual soft limit of 1,024 descriptors held an RX 9070 XT's pool to 2 GiB ("fail to import fd",
      // and the map fails as a card without VRAM does).  The soft limit goes up to the hard one (at most 2^20), as a
-@@ -5998,7 +5998,7 @@ bool Engine::picks_like_alone(const Layer& L) const {
- void Engine::bell_serve() {
- #if !defined(STRATA_GPU_METAL)
+@@ -13805,7 +13805,7 @@ void Engine::bell_serve() {
+     }
+ #else
      ck(cudaEventRecord((cudaEvent_t) ev_bell_, cs(st_)), "the doorbell");
 -#if defined(STRATA_USE_HIP)
 +#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
      // Under WSL2 (dxg) HIP may hold launches back until the host makes another HIP call: a launch followed only by
      // a look at host memory was not submitted within 2 s in 32 of 40 tries on an RX 9070 XT, and one hipStreamQuery
      // after it was enough.  This query is that call; the loop's queries go on making them.
-@@ -6261,7 +6261,7 @@ GatherPiece* Engine::gather_slot() {
+@@ -14882,7 +14882,7 @@ bool Engine::attach_cold_lut(int il, int e, CpuExpert& ce) {
  // with no spare left is copied into the mirror too, by lock_loop()'s thread, so it comes to stay in RAM as well.
  // Where there is no mirror, the mapping's pages are locked as before.
  void Engine::build_mirror() {
@@ -396,38 +396,38 @@ index 0511b80..0af9e9e 100644
      return;
  #else
      const char* asked = std::getenv("STRATA_POLY_MIRROR");
-@@ -6593,7 +6593,7 @@ void Engine::lock_queue(int il, int e) {
- // request up no longer than that.  Only this thread touches lock_blocks_ until the engine joins it; it reads none
+@@ -15407,7 +15407,7 @@ void Engine::lock_queue(int il, int e) {
  // of what the main thread changes (the slots, mirror_of_).
  void Engine::lock_loop() {
+     lower_background_thread_priority();
 -#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
 +#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
      cudaSetDevice(device_);
      const size_t ne = (size_t) n_expert_;
      std::vector<std::vector<uint8_t*>> slots((size_t) n_trade_);
-@@ -7343,7 +7343,7 @@ size_t Engine::drop_recordings() {
-     }
+@@ -17268,7 +17268,7 @@ size_t Engine::drop_recordings() {
+     on_drop_recordings();
      graphs_.erase(std::remove_if(graphs_.begin(), graphs_.end(), [&](void* g) { return gone.count(g) > 0; }),
                    graphs_.end());
 -#if defined(STRATA_USE_HIP)
 +#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
      // (CUDA frees a recording still in flight when it is done; HIP is not documented to: none is, after this.  HIP
      // has no doorbell, so nothing on the stream waits for this thread.)
-     ck(cudaStreamSynchronize(cs(st_)), "a recording");
+     sync_st("a recording");
 diff --git a/engine/src/poly/inkling2.cpp b/engine/src/poly/inkling2.cpp
-index 906c4c6..7f398bc 100644
+index e523138..069d1df 100644
 --- a/engine/src/poly/inkling2.cpp
 +++ b/engine/src/poly/inkling2.cpp
-@@ -129,7 +129,7 @@ void Inkling2::load_geometry() {
- #if defined(STRATA_GPU_METAL)
-     one_sequence(false, "on Metal");
- #endif
+@@ -151,7 +151,7 @@ void Inkling2::load_geometry() {
+         opt_.batch = 0;
+     };
+     static_assert(16 <= kInkRows && 16 < kStageRows, "a step's rows fit the _rows kernels and the few-token paths");
 -#if defined(STRATA_USE_HIP)
 +#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
      // the _rows kernels are the fused q/k/v and clips kernels HIP does not run (inkling2.cu: clips_hip())
      one_sequence(false, "on AMD");
  #endif
-@@ -209,7 +209,7 @@ void Inkling2::load_geometry() {
+@@ -232,7 +232,7 @@ void Inkling2::load_geometry() {
      // the cached experts' IQ3_S / IQ3_XXS and IQ1_S / IQ2_* products through the kernels that keep all lanes busy (CUDA;
      // the same bits)
      lane_slots_ = true;
@@ -436,7 +436,7 @@ index 906c4c6..7f398bc 100644
      // In a prompt's read of several calls, a call's row tables go to the card by a kernel, not behind the experts'
      // copies (kernel_tables_).  The same tables reach the same buffers, so the results are the same.  Measured on
      // CUDA only; STRATA_INK_KERNEL_TABLES=0 turns it off.
-@@ -1154,7 +1154,7 @@ void Inkling2::control(const float* cur, const float* msg, const Ctrl& c, float*
+@@ -2257,7 +2257,7 @@ void Inkling2::control(const float* cur, const float* msg, const Ctrl& c, float*
          const int outs[2] = {n_embd_, n_embd_};
          gemv_set(w, x, y, outs, 2, rank_, n, st_);
      } else {
@@ -445,7 +445,7 @@ index 906c4c6..7f398bc 100644
          // a prompt's: lin_pair()'s two hipblasSgemm calls and the gate in one launch, the same bits
          if (up_gate_ok(c, n) && ink_ctrl_up_gate(cur, msg, ch_, c.gain.p, c.forget.p, out, n_embd_, rank_, n, st_,
                                                   c.gain.type == kTypeBF16))
-@@ -1165,7 +1165,7 @@ void Inkling2::control(const float* cur, const float* msg, const Ctrl& c, float*
+@@ -2268,7 +2268,7 @@ void Inkling2::control(const float* cur, const float* msg, const Ctrl& c, float*
      ink_gate(cur, msg, gain_, forget_, out, (size_t) n * n_embd_, st_);
  }
  
@@ -454,7 +454,7 @@ index 906c4c6..7f398bc 100644
  // Where lin_pair() takes a controller's gain and forget through gemm_f32()'s hipblasSgemm (a prompt batch of F32, or
  // of BF16 widened into wf_; more than the 256 outputs gemm_f32() keeps for its own kernels), whose bits
  // ink_ctrl_up_gate() has.
-@@ -1304,7 +1304,7 @@ bool Inkling2::project(const Block& B, const float* const* x, int n, bool quanti
+@@ -2407,7 +2407,7 @@ bool Inkling2::project(const Block& B, const float* const* x, int n, bool quanti
  #else
      constexpr bool kOneType = true;
  #endif
@@ -463,7 +463,7 @@ index 906c4c6..7f398bc 100644
      // one launch of several types: 1..8 tokens on CUDA (HIP keeps its launches)
      static const bool mixed_on = [] {
          const char* v = std::getenv("STRATA_INK_PROJECT_MIXED");
-@@ -1314,7 +1314,7 @@ bool Inkling2::project(const Block& B, const float* const* x, int n, bool quanti
+@@ -2417,7 +2417,7 @@ bool Inkling2::project(const Block& B, const float* const* x, int n, bool quanti
  #else
      constexpr bool mixed = false;
  #endif
@@ -472,7 +472,7 @@ index 906c4c6..7f398bc 100644
      // a token's on HIP: a launch for each type among the five, as on Metal (below)
      const bool by_type = n == 1;
  #else
-@@ -1377,7 +1377,7 @@ bool Inkling2::project(const Block& B, const float* const* x, int n, bool quanti
+@@ -2480,7 +2480,7 @@ bool Inkling2::project(const Block& B, const float* const* x, int n, bool quanti
          return true;
      }
  #endif
@@ -481,7 +481,7 @@ index 906c4c6..7f398bc 100644
      // A token's on HIP: native_mmvq_many() of the matrices of each type among the five (plus sink and taps when
      // quantized), on the inputs quantized once; a type it does not take falls back to lin() with the quantized input.
      if (n == 1) {
-@@ -1756,7 +1756,7 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
+@@ -2901,7 +2901,7 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
      // the branch and its join inside the recording made a token slower, not faster (UD-Q2_K_XL's BF16 sink and taps,
      // 256 tokens after 302: RX 9070 XT 60.0 tokens/s with it, 83.7 without; RX 7800 XT 38.0 and 65.7).
      const auto plain_bf16 = [](const Dev& d) { return !d.p || (d.type == kTypeBF16 && d.scale == 1.0f); };
@@ -491,11 +491,11 @@ index 906c4c6..7f398bc 100644
  #else
      constexpr bool kBranch = true;
 diff --git a/engine/src/poly/inkling2.hpp b/engine/src/poly/inkling2.hpp
-index dea9072..97c15ff 100644
+index c267116..33e94d3 100644
 --- a/engine/src/poly/inkling2.hpp
 +++ b/engine/src/poly/inkling2.hpp
-@@ -57,7 +57,7 @@ protected:
-     int whole_first_layers() const override { return 4; }
+@@ -83,7 +83,7 @@ protected:
+ #endif
      // its kernels in inkling2.cu wait for the launch before them in pdl_wait()
      bool whole_pdl() const override { return true; }
 -#if defined(STRATA_USE_HIP)
@@ -503,7 +503,7 @@ index dea9072..97c15ff 100644
      // On AMD a token's layers recorded one by one (some experts outside VRAM) took longer than the launches alone:
      // RX 9070 XT, IQ4_NL, 41.4 against 44.2 tokens/s after 302.  The whole pass's recording is kept.
      bool layer_records() const override { return false; }
-@@ -143,7 +143,7 @@ private:
+@@ -170,7 +170,7 @@ private:
      /// The stream waits for what side_ has.
      void join();
      void control(const float* cur, const float* msg, const Ctrl& c, float* out, int n);
@@ -512,7 +512,7 @@ index dea9072..97c15ff 100644
      bool up_gate_ok(const Ctrl& c, int n) const;
  #endif
      bool control3(const float* const* cur, float* const* msg, const Ctrl* c, float* const* out, int n);
-@@ -170,7 +170,7 @@ private:
+@@ -199,7 +199,7 @@ private:
  #else
      int default_swaps() const override { return 128; }
  #endif
@@ -522,12 +522,12 @@ index dea9072..97c15ff 100644
      // more than the memset: with experts on the CPU and no doorbell a token's layers are launched one by one
      bool shared_recorded() const override { return false; }
 diff --git a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
-index 71643b7..a1f4dc4 100644
+index 1923e94..2a7a3f6 100644
 --- a/engine/src/poly/kernels.cu
 +++ b/engine/src/poly/kernels.cu
-@@ -1,16 +1,17 @@
- // src/poly/kernels.cu - see the header.  The reference for every formula is llama.cpp's graph of the model and the
+@@ -2,6 +2,11 @@
  // ggml ops it builds.  Where a kernel takes several tokens, blockIdx.y is the token unless it says otherwise.
+ #define STRATA_Q81_FASTMATH_DIV 1
  #include "strata/poly/kernels.hpp"
 +
 +#include <cublas_v2.h>
@@ -536,7 +536,8 @@ index 71643b7..a1f4dc4 100644
 +
  #include "bell.cuh"
  #include "strata/kernels/dp4a.hpp"
- #ifdef STRATA_POLY_GDN_MMA
+ #include "strata/kernels/q8_1_finite.hpp"
+@@ -9,10 +14,6 @@
  #include "gdn_mma.hpp"
  #include "strata/kernels/gdn_mma_policy.hpp"
  #endif
@@ -547,7 +548,7 @@ index 71643b7..a1f4dc4 100644
  #if defined(STRATA_USE_HIP)
  #include "hip_prefill_gemm.cuh"
  #include "hip_split_attend.cuh"
-@@ -3425,7 +3426,7 @@ void* blas_create(void* stream) {
+@@ -3947,7 +3948,7 @@ void* blas_create(void* stream) {
      cublasGemmStridedBatchedEx(h, CUBLAS_OP_T, CUBLAS_OP_N, n, n, n, &one, a, CUDA_R_16F, n, n * n, a + n * n,
                                 CUDA_R_16F, n, n * n, &zero, (float*) (a + 2 * n * n), CUDA_R_32F, n, n * n, 1,
                                 CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT);
@@ -556,7 +557,7 @@ index 71643b7..a1f4dc4 100644
      // hipBLASLt loads a product type's kernels at its first call: on Windows the first single-precision product took
      // 4 s with the card idle (an RX 9070 XT, ROCm 10.2), inside the first prompt.  A prompt's two other kinds of
      // product, halves into floats and floats (gemm_f32), are made here once on the zeroed scratch, so the load happens
-@@ -3440,7 +3441,7 @@ void* blas_create(void* stream) {
+@@ -3962,7 +3963,7 @@ void* blas_create(void* stream) {
      }
  #endif
      cudaStreamSynchronize(cs(stream));
@@ -566,23 +567,23 @@ index 71643b7..a1f4dc4 100644
      // products, so whatever they leave must not reach the next launch's check
      (void) cudaGetLastError();
 diff --git a/engine/src/poly/logits_dump.cpp b/engine/src/poly/logits_dump.cpp
-index 35a7d64..6a64753 100644
+index c4dd099..60a0fb5 100644
 --- a/engine/src/poly/logits_dump.cpp
 +++ b/engine/src/poly/logits_dump.cpp
-@@ -119,7 +119,7 @@ int number(const std::string& opt, const char* v, long lo) {
+@@ -208,7 +208,7 @@ std::string resolve_out_file(const std::string& out_arg, const std::string& defa
  }  // namespace
  
  int main(int argc, char** argv) {
 -#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
 +#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
-     // strata-poly's default (main.cpp): the cached experts' warp kernel, the same bits
-     if (!std::getenv("STRATA_SLOTS_WARP")) {
- #ifdef _WIN32
+     if (!std::getenv("STRATA_SLOTS_WARP")) set_env_var("STRATA_SLOTS_WARP", "1", false);
+ #endif
+     try {
 diff --git a/engine/src/poly/main.cpp b/engine/src/poly/main.cpp
-index 32980b6..45dc4f1 100644
+index acd57f2..2ef9181 100644
 --- a/engine/src/poly/main.cpp
 +++ b/engine/src/poly/main.cpp
-@@ -2100,7 +2100,7 @@ void on_terminate() {
+@@ -4961,7 +4961,7 @@ static bool poly_load_control_vectors(const Options& o, std::string& err) {
  int main(int argc, char** argv) {
      std::set_terminate(on_terminate);
      no_power_throttling();
@@ -592,10 +593,10 @@ index 32980b6..45dc4f1 100644
      // here too unless STRATA_SLOTS_WARP says otherwise: the same bits, and on lab-pro6000 (RTX PRO 6000) Qwen3.6
      // UD-Q3_K_M wrote 380-391 tokens/s where 353-360 with every expert in VRAM, 267-269 where 232-238 held to 12 GB.
 diff --git a/engine/src/poly/qwen35.cpp b/engine/src/poly/qwen35.cpp
-index 40d9989..795dbe2 100644
+index 2225906..1a991e2 100644
 --- a/engine/src/poly/qwen35.cpp
 +++ b/engine/src/poly/qwen35.cpp
-@@ -207,7 +207,7 @@ void Qwen35::alloc_caches() {
+@@ -203,7 +203,7 @@ void Qwen35::alloc_caches() {
      const size_t q4_row = (size_t) n_kv_ * (head_dim_ / 32) * sizeof(block_q4_0);    // Q4_0
      int8_t* codes = nullptr;
      uint16_t* scales = nullptr;
@@ -604,16 +605,16 @@ index 40d9989..795dbe2 100644
      // q8_0 on CUDA: a row of every attention layer's keys and values side by side, in one array of codes and one of
      // scales a sequence.  The cache grows kKvGrow rows at a time in whole 2 MB pieces of each array, and 44 arrays
      // of Qwen3.6's took 132 MB a sequence for its first rows where these two take 48 MB.  A streamed cache (ring)
-@@ -279,7 +279,7 @@ void Qwen35::alloc_caches() {
-     const size_t fewest = mask_ >= 0 ? std::min(opt_.window, rows_) : 1;
-     chunk_ = (int) std::clamp<size_t>(kScoreFloats / ((size_t) n_head_ * opt_.max_context), fewest, (size_t) rows_);
-     if (axes_) return;   // bind(): a call's scratch is every sequence's
+@@ -363,7 +363,7 @@ void Qwen35::alloc_caches() {
+         basin_stage_k_ = (uint16_t*) dmalloc((size_t) basin_stage_rows_ * row, "BasinKV prefill stage K");
+         basin_stage_v_ = (uint16_t*) dmalloc((size_t) basin_stage_rows_ * row, "BasinKV prefill stage V");
+     }
 -#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
 +#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
      // The attention's scores, sized for the context and not for a call's tokens: apart from the scratch, so that its
      // two layouts (scratch_layouts()) share them.  In each they were 64 MB of Qwen3.6's at 131,072 tokens.
      score_ = (float*) dmalloc((size_t) chunk_ * n_head_ * opt_.max_context * sizeof(float), "the attention's scores");
-@@ -396,7 +396,7 @@ void Qwen35::assign_scratch() {
+@@ -480,7 +480,7 @@ void Qwen35::assign_scratch() {
      if (!opt_.metal_balanced)
  #endif
      {
@@ -623,10 +624,10 @@ index 40d9989..795dbe2 100644
  #endif
          if (!scratch_alias && buf_rows_ >= kStageRows) awork_ = fbuf(heads + heads / 2 + 1 + 3 * n * n_head_);   // a prompt batch's attention
 diff --git a/engine/src/poly/qwen35.hpp b/engine/src/poly/qwen35.hpp
-index 80d3041..5191169 100644
+index d6fa78f..c4c86cf 100644
 --- a/engine/src/poly/qwen35.hpp
 +++ b/engine/src/poly/qwen35.hpp
-@@ -34,7 +34,7 @@ protected:
+@@ -37,7 +37,7 @@ protected:
      void load_extra(const uint8_t* src, int64_t pos) override;
      void alloc_caches() override;
      void assign_scratch() override;
