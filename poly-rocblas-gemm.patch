@@ -1,9 +1,10 @@
-diff -ruN a/engine/cmake/strata_poly.cmake b/engine/cmake/strata_poly.cmake
---- a/engine/cmake/strata_poly.cmake	2026-12-07 01:54:48.857891184 +0000
-+++ b/engine/cmake/strata_poly.cmake	2026-12-07 10:43:29.493046290 +0000
-@@ -244,6 +244,12 @@
-                                       src/poly/lfm2moe.cpp src/poly/flint.cpp src/poly/kolibri1.cpp src/poly/laguna.cpp src/poly/inkling2.cpp src/poly/inkling2_pictures.cpp src/poly/inkling2.cu
-                                       src/poly/cpu_experts.cpp src/poly/kernels.cu src/poly/kernels_dsv4.cu
+diff --git a/engine/cmake/strata_poly.cmake b/engine/cmake/strata_poly.cmake
+index d6ec595..12a419a 100644
+--- a/engine/cmake/strata_poly.cmake
++++ b/engine/cmake/strata_poly.cmake
+@@ -431,6 +431,12 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
+                                       src/poly/lfm2moe.cpp src/poly/flint.cpp src/poly/kolibri1.cpp src/poly/laguna.cpp src/poly/qwen4.cpp src/poly/inkling2.cpp src/poly/inkling2_pictures.cpp
+                                       src/poly/cpu_experts.cpp
                                        src/core/conversation_memory.cpp)
 +  # §9.7 стадия B: kernels.cu (обёртки rocblas_tuning) зовёт rocblas_gemm_* — линкуем rocblas во все цели с
 +  # kernels.cu. roc::hipblas держит rocblas PRIVATE и не транзитирует его: у strata-poly и poly_expert_parity
@@ -13,20 +14,21 @@ diff -ruN a/engine/cmake/strata_poly.cmake b/engine/cmake/strata_poly.cmake
 +  target_link_libraries(poly_expert_parity PRIVATE roc::rocblas)
    target_include_directories(poly_draft_race_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
                                                           ${_strata_gpu_include_directories})
-   target_link_libraries(poly_draft_race_test PRIVATE strata_poly_mmq strata_kernels strata_spec strata_quant
-diff -ruN a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
---- a/engine/src/poly/kernels.cu	2026-12-07 01:00:29.633429247 +0000
-+++ b/engine/src/poly/kernels.cu	2026-12-07 10:09:39.434792707 +0000
-@@ -18,6 +18,8 @@
+   target_link_libraries(poly_draft_race_test PRIVATE strata_poly_kernels strata_poly_mmq strata_kernels strata_spec strata_quant
+diff --git a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
+index 2a7a3f6..1953d71 100644
+--- a/engine/src/poly/kernels.cu
++++ b/engine/src/poly/kernels.cu
+@@ -20,6 +20,8 @@
  #include "hip_value_split.cuh"
  #endif
  
 +#include "rocblas_tuning.hpp"
 +
  #include <algorithm>
+ #include <cfloat>
  #include <climits>
- #include <cmath>
-@@ -3557,11 +3559,11 @@
+@@ -4099,11 +4101,11 @@ void gemm_f32(void* blas, const float* w, const float* x, float* y, int n_in, in
          return;
      }
      if (groups == 1) {
@@ -40,7 +42,7 @@ diff -ruN a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
                                        (long long) rows_per_x * n_in, x, groups * n_in, n_in, &zero, y, n_out,
                                        rows_per_x, groups),
              "a batch's projections");
-@@ -3846,14 +3848,14 @@
+@@ -4389,14 +4391,14 @@ void dsa_attend(void* blas, const float* q, const uint16_t* cache, const int32_t
              (const half*) cache, sel, sel_stride, top_rows, kpool, (long long) pos, first, dense_rows, keys, rank,
              n_keys);
          // score[head][key] = scale * (q[head] . keys[key]).  cuBLAS reads a buffer of rows as the transpose.
@@ -57,7 +59,7 @@ diff -ruN a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
                                            score, n_keys, score_n, &zero, out + size_t(first) * head, rank, head, c),
                  "attention values");
      }
-@@ -3898,7 +3900,7 @@
+@@ -4441,7 +4443,7 @@ void idx_score_batch(void* blas, const float* q, const float* w, const float* po
      if (chunk < 1) throw std::invalid_argument("idx_score_batch: no room for a token's products");
      for (int first = 0; first < rows; first += chunk) {
          const int c = std::min(chunk, rows - first);
@@ -66,7 +68,7 @@ diff -ruN a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
                              dim, q + size_t(first) * n_head * dim, dim, &zero, work, n_pool),
                  "indexer scores");
          idx_weigh_kernel<<<dim3(grid(n_pool, 256), c), 256, 0, cs(stream)>>>(
-@@ -5204,7 +5206,7 @@
+@@ -5991,7 +5993,7 @@ void attend_batch(void* blas, const float* q, const uint16_t* kcache, const uint
                                                                                         (float*) kwork, width, row);
                  dequant_q8_f32_kernel<<<dim3(grid(width, 256), m), 256, 0, cs(stream)>>>(vq8.codes, vq8.scales,
                                                                                         (float*) vwork, width, row);
@@ -75,7 +77,7 @@ diff -ruN a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
                                                    (const float*) kwork, width, dim, qg32, dim, cols * dim, &zero, score,
                                                    m, cols * m, kv_heads),
                          "attention scores");
-@@ -5213,7 +5215,7 @@
+@@ -6000,7 +6002,7 @@ void attend_batch(void* blas, const float* q, const uint16_t* kcache, const uint
                      k0 == 0);
                  if (k0 > 0)
                      attn_scale_kernel<<<dim3(grid(dim, 256), c * n_head), 256, 0, cs(stream)>>>(og, shrink, dim, false);
@@ -84,9 +86,11 @@ diff -ruN a/engine/src/poly/kernels.cu b/engine/src/poly/kernels.cu
                                                    (const float*) vwork, width, dim, weight32, m, cols * m,
                                                    k0 > 0 ? &one : &zero, og, dim, cols * dim, kv_heads),
                          "attention values");
-diff -ruN a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.hpp
---- a/engine/src/poly/rocblas_tuning.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/engine/src/poly/rocblas_tuning.hpp	2026-12-07 15:57:57.462323497 +0000
+diff --git a/engine/src/poly/rocblas_tuning.hpp b/engine/src/poly/rocblas_tuning.hpp
+new file mode 100644
+index 0000000..e459eab
+--- /dev/null
++++ b/engine/src/poly/rocblas_tuning.hpp
 @@ -0,0 +1,332 @@
 +// src/poly/rocblas_tuning.hpp - §9.7 стадия B: таблица решений rocBLAS для f32-GEMM strata-poly.
 +//
