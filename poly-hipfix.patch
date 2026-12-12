@@ -1,0 +1,22 @@
+diff --git a/engine/src/poly/qwen4_kv_nvfp4.hpp b/engine/src/poly/qwen4_kv_nvfp4.hpp
+index fb201e4..9fb9e24 100644
+--- a/engine/src/poly/qwen4_kv_nvfp4.hpp
++++ b/engine/src/poly/qwen4_kv_nvfp4.hpp
+@@ -13,6 +13,17 @@
+ // exact (0.0 rounding error) in IEEE FP16.
+ #pragma once
+ 
++// restrata: fattn.cu reaches this header (fattn.cu:8) before any HIP runtime include; clang defines __HIPCC__
++// from the first line, so STRATA_POLY_NVFP4_HD below expands to __host__ __device__ __forceinline__ with neither
++// the macros nor <cstdint> names known yet. Pull the runtime in here and define the spelling HIP lacks.
++#if defined(__HIPCC__) && !defined(STRATA_POLY_NVFP4_HIP_FIX)
++#define STRATA_POLY_NVFP4_HIP_FIX 1
++#include <hip/hip_runtime.h>
++#ifndef __forceinline__
++#define __forceinline__ __attribute__((always_inline)) inline
++#endif
++#endif
++
+ #include <cmath>
+ #include <cstddef>
+ #include <cstdint>
