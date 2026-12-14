@@ -258,9 +258,9 @@
   }, 3000);
 
   /* ---------- качалка: /api/downloads на том же :8085 (прокси → downloader в контейнере) ---------- */
-  var dlBusy = false, dlTimer = null;
+  var dlBusy = false, dlPolling = false, dlFailures = 0;
   function dlApi(method, path, body) {
-    return fetch(path, { method: method, headers: headers(!!body),
+    return fetch(path, { method: method, headers: headers(!!body), cache: "no-store",
       body: body !== undefined ? JSON.stringify(body) : undefined });
   }
   /* идентификатор модели — тем же правилом, что entrypoint.sh/downloader.py */
@@ -453,33 +453,59 @@
     }
   }
   function dlPoll() {
-    dlApi("GET", "/api/downloads").then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-      .then(function (res) {
-        if (!res.ok || !res.d) { dlMsg(tr("dl.unavailable", DL_UNAVAIL), "err"); return; }
-        dlMsg("", "");
-        DL_SNAP = res.d;
-        var dEl = document.getElementById("dl-disk");
-        if (dEl && res.d.disk_free_gb != null) {
-          dEl.textContent = tr("dl.disk", "Free {free} GB of {total} GB",
-            { free: res.d.disk_free_gb, total: res.d.disk_total_gb != null ? res.d.disk_total_gb : "?" });
-          dEl.hidden = false;
+    // One request at a time: older failed responses must not overwrite newer
+    // progress. Keep polling after failures, including the first page load.
+    if (dlPolling) return;
+    dlPolling = true;
+    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timeout = controller ? setTimeout(function () { controller.abort(); }, 10000) : null;
+    fetch("/api/downloads", { method: "GET", headers: headers(false), cache: "no-store",
+                               signal: controller ? controller.signal : undefined })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        if (!data || typeof data !== "object" || !data.presets || typeof data.presets !== "object")
+          throw new Error("invalid download status");
+        dlFailures = 0;
+        DL_SNAP = data;
+        try {
+          dlMsg("", "");
+          var dEl = document.getElementById("dl-disk");
+          if (dEl && data.disk_free_gb != null) {
+            dEl.textContent = tr("dl.disk", "Free {free} GB of {total} GB",
+              { free: data.disk_free_gb, total: data.disk_total_gb != null ? data.disk_total_gb : "?" });
+            dEl.hidden = false;
+          }
+          var card = document.getElementById("dl-card");
+          if (!card) return;
+          var changed = !DL_PRESETS || Object.keys(data.presets).length !== Object.keys(DL_PRESETS).length;
+          if (!changed) changed = Object.keys(data.presets).some(function (name) {
+            return !DL_PRESETS[name] || data.presets[name].exists !== DL_PRESETS[name].exists;
+          });
+          if (!card.dataset.presets || changed) { renderPresets(data.presets); card.dataset.presets = "1"; }
+          var job = data.job;
+          renderJob(job && (job.state === "downloading" || job.state === "checking") ? job : null);
+          if (!job || (job.state !== "downloading" && job.state !== "checking")) dlBusy = false;
+        } catch (e) {
+          // A rendering problem is not evidence that the downloader is down.
+          console.error("restrata: download status display:", e);
+          dlMsg(tr("dl.displayerror", "Download status received, but could not be displayed."), "err");
         }
-        var card = document.getElementById("dl-card");
-        if (!card) return;
-        if (!card.dataset.presets) { renderPresets(res.d.presets); card.dataset.presets = "1"; }
-        var j = res.d.job;
-        renderJob(j && (j.state === "downloading" || j.state === "checking") ? j : null);
-        if (j && (j.state === "downloading" || j.state === "checking") && !dlTimer) {
-          dlTimer = setInterval(function () {
-            var sec = document.getElementById("view-models");
-            if (!sec || sec.hidden) return;
-            dlPoll();
-          }, 1200);
-        } else if (!(j && (j.state === "downloading" || j.state === "checking")) && dlTimer) {
-          clearInterval(dlTimer); dlTimer = null;
+      }, function (e) {
+        dlFailures++;
+        // A single missed poll does not mean that an ongoing download stopped.
+        if (!DL_SNAP || dlFailures >= 3) {
+          var detail = e && e.message ? " (" + e.message + ")" : "";
+          dlMsg(tr("dl.pollerror", "Download status unavailable; retrying. The download may still be running.") + detail, "err");
         }
       })
-      .catch(function () { dlMsg(tr("dl.unavailable", DL_UNAVAIL), "err"); });
+      .then(function () { if (timeout) clearTimeout(timeout); dlPolling = false; }, function (e) {
+        if (timeout) clearTimeout(timeout);
+        dlPolling = false;
+        console.error("restrata: download status:", e);
+      });
   }
   function dlStart(spec) {
     if (dlBusy) return;
@@ -552,4 +578,8 @@
     if (ev.target && ev.target.closest && ev.target.closest('.st-tab[data-tab="models"]')) setTimeout(dlPoll, 10);
   });
   dlPoll();
+  setInterval(function () {
+    var sec = document.getElementById("view-models");
+    if (sec && !sec.hidden && !document.hidden) dlPoll();
+  }, 2000);
 })();
