@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regression tests for incremental engine log ingestion."""
 import importlib.util
+import json
+from unittest.mock import patch
 import os
 from pathlib import Path
 import tempfile
@@ -31,6 +33,35 @@ class LogTests(unittest.TestCase):
         d = m.engine_snapshot()
         self.assertEqual((d['done_count'], d['decode_tps'], d['prefill_tps'], d['expert_hit_pct']), (1, 35.1, 288.1, 95.0))
         self.assertEqual(m.log_counters(), (1, 0))
+
+    def test_model_switch_clears_previous_model_metrics(self):
+        root = Path(self.tmp.name)
+        m.WORK_DIR = m.DATA_DIR = str(root)
+        first, second = root / 'first.log', root / 'second.log'
+        first.write_text('[strata] done: 1 tokens in 1 s (42.0 tok/s)\n')
+        second.write_text('ready\n')
+        for name, log in [('first', first), ('second', second)]:
+            (root / f'strata-{name}.json').write_text(json.dumps({'log': str(log)}))
+        class Response:
+            def __init__(self, data): self.data = data
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self): return json.dumps(self.data).encode()
+        def activate(name):
+            with patch.object(m.urllib.request, 'urlopen', return_value=Response(
+                    {'model': name, 'loaded': True, 'max_context': 8192})):
+                self.assertTrue(m.refresh_active_model())
+        activate('first')
+        self.assertEqual(m.engine_snapshot()['decode_tps'], 42.0)
+        activate('second')
+        snapshot = m.engine_snapshot()
+        self.assertEqual(snapshot['model'], 'second')
+        self.assertEqual(snapshot['done_count'], 0)
+        self.assertIsNone(snapshot['decode_tps'])
+        with patch.object(m.urllib.request, 'urlopen', side_effect=OSError('offline')):
+            self.assertFalse(m.refresh_active_model())
+        self.assertEqual(m.MODEL, '')
+        self.assertIsNone(m.engine_snapshot()['decode_tps'])
 
     def test_rotation_to_larger_file_and_truncation(self):
         self.append("[strata] done: 1 tokens in 1 s (42.0 tok/s)\n")

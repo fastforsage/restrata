@@ -26,12 +26,15 @@ import os
 import pathlib
 import re
 import time
+import urllib.request
 
 DRM_ROOT = os.environ.get("STRATA_DRM_ROOT", "/sys/class/drm")      # для тестов
 HWMON_ROOT = os.environ.get("STRATA_HWMON_ROOT", "/sys/class/hwmon")  # для тестов
 PROC_ROOT = os.environ.get("STRATA_PROC_ROOT", "/proc")             # для тестов
 OUT = os.environ.get("STRATA_PANEL_JSON", "/workspace/terminal/serve/web/panel-data.js")
 LOG = os.environ.get("STRATA_LOG", "/data/strata.log")
+WORK_DIR = os.environ.get("STRATA_CONFIGS_DIR", "/work")
+DATA_DIR = os.environ.get("STRATA_DATA_DIR", "/data")
 MODEL = os.environ.get("STRATA_METRICS_MODEL", "")
 MAXCTX = os.environ.get("STRATA_METRICS_CTX", "")
 PERIOD = float(os.environ.get("STRATA_PANEL_PERIOD_S", "2"))
@@ -284,6 +287,38 @@ def log_counters() -> tuple[int, int]:
     return _LOG_DONE, _LOG_EVICT
 
 
+def refresh_active_model() -> bool:
+    """Use the live server identity, never startup env, after web model switches."""
+    global LOG, MODEL, MAXCTX, _LOG_ID, _LOG_POS, _LOG_PENDING
+    global _LOG_DONE, _LOG_EVICT, _LOG_TPS, _LOG_HIT, _LOG_REQ, _LOG_GIB_PER
+    try:
+        port = int(os.environ.get("STRATA_PORT", "8085"))
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/health")
+        with urllib.request.urlopen(req, timeout=1) as response:
+            health = json.load(response)
+        model = health.get("model") if health.get("loaded") else None
+        if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9._-]+", model):
+            model = ""
+        context = str(health.get("max_context") or "") if model else ""
+        log = "/dev/null"
+        if model:
+            cfg = pathlib.Path(WORK_DIR) / ("strata-" + model + ".json")
+            try:
+                log_candidate = json.loads(cfg.read_text(encoding="utf-8-sig")).get("log", "")
+                if isinstance(log_candidate, str) and os.path.realpath(log_candidate).startswith(os.path.realpath(DATA_DIR) + os.sep):
+                    log = log_candidate
+            except (OSError, ValueError, AttributeError):
+                pass
+    except (OSError, ValueError, TypeError, AttributeError):
+        model, context, log = "", "", "/dev/null"
+    if (model, log) != (MODEL, LOG):
+        _LOG_ID, _LOG_POS, _LOG_PENDING = None, 0, b""
+        _LOG_DONE = _LOG_EVICT = 0
+        _LOG_TPS = _LOG_HIT = _LOG_REQ = _LOG_GIB_PER = None
+    MODEL, MAXCTX, LOG = model, context, log
+    return bool(model)
+
+
 def engine_snapshot() -> dict:
     done_count, evict_count = log_counters()
     d: dict = {"loaded": False, "load_s": None, "experts": None, "decode_tps": None,
@@ -423,6 +458,9 @@ if __name__ == "__main__":
     print(f"[metrics-writer] {OUT} каждые {PERIOD:.0f} с (панель родного веба :8085)", flush=True)
     while True:
         try:
+            active = refresh_active_model()
+            engine = engine_snapshot()
+            engine["loaded"] = active
             payload = {
                 "ts": int(time.time()),
                 "gpu": gpu_cards(),
@@ -430,7 +468,7 @@ if __name__ == "__main__":
                 "host": host_cpu_ram(),
                 "cpu": cpu_info(),
                 "disks": rates.step(),
-                "strata": engine_snapshot(),
+                "strata": engine,
                 "fan_curve": FAN_CURVE,
             }
             body = "window.PANEL_DATA = " + json.dumps(payload, ensure_ascii=False) + ";\n"
