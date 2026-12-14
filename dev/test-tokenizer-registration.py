@@ -61,6 +61,24 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(cfg['args'][1], str(self.model))
         self.assertEqual(cfg['args'][3], str(Path(dl.PACKS_DIR) / self.slug / 'expert-profile.txt'))
 
+    def test_leanqwen_config_does_not_inherit_other_model(self):
+        lean = self.root / dl.PRESETS['leanqwen']['file']
+        lean.write_bytes(b'GGUF')
+        dl._ensure_model_config(str(lean))
+        self.wait()
+        cfg = json.loads((Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(lean))}.json").read_text())
+        args = cfg['args']
+        self.assertEqual(args[args.index('--max-context') + 1], '8192')
+        self.assertEqual(args[args.index('--conversation-cache-mib') + 1], '0')
+        self.assertEqual(cfg['env']['STRATA_ROUTE_TAIL_SKIP'], '0')
+        self.assertNotIn('--lock-experts', args)
+        self.assertNotIn('custom', cfg)
+        cfg['custom'] = 'keep'
+        path = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(lean))}.json"
+        path.write_text(json.dumps(cfg))
+        dl._ensure_model_config(str(lean))
+        self.assertEqual(json.loads(path.read_text())['custom'], 'keep')
+
     def test_existing_config_missing_tokenizer_retries_without_overwriting(self):
         target = self.root / 'custom-tok'
         cfg = {'tokenizer': str(target), 'custom': 123, 'args': ['--model', str(self.model)]}

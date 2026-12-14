@@ -369,3 +369,14 @@ index fb201e4..9fb9e24 100644
  // Mapped host memory is how the GPU and the CPU talk inside a running graph (the doorbells, the CPU experts'
  // results, the verify flags): a kernel spins on a word the CPU writes, and the CPU on a word the kernel writes.
  // On AMD that needs FINE-GRAINED (coherent) memory - coarse-grained host memory may sit in the GPU's L2 for the
+--- a/engine/src/poly/runtime.hpp
++++ b/engine/src/poly/runtime.hpp
+@@ -271,7 +271,7 @@
+         ck(cudaMemcpy(dst, src, n * width, kind), what);
+         return;
+     }
+-#if defined(STRATA_USE_HIP)
++#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+     copy_rows_2d_staged_1d(dst, dpitch, src, spitch, width, n, kind, what);
+ #elif defined(STRATA_GPU_METAL)
+     uint8_t* d = static_cast<uint8_t*>(dst);

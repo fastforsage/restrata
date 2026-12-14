@@ -255,15 +255,27 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                 with open(cfg_path, encoding="utf-8-sig") as f:
                     cfg = json.load(f)
             else:
-                cands = [p for p in glob.glob(os.path.join(WORK_DIR, "strata-*.json"))
-                         if p != cfg_path]
-                if not cands:
-                    print(f"[downloader] шаблон конфига не найден в {WORK_DIR} — "
-                          f"{os.path.basename(dest)} не зарегистрирована", flush=True)
-                    return
-                cands.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-                with open(cands[0], encoding="utf-8-sig") as f:
-                    cfg = json.load(f)
+                # LeanQwen is experimental: never inherit unrelated model tuning,
+                # 128K contexts or expert-skipping settings from the newest config.
+                lean_file = PRESETS["leanqwen"]["file"]
+                if os.path.basename(dest) == lean_file:
+                    cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
+                           "cwd": "/workspace/terminal", "lib_dirs": ["/opt/rocm/lib"],
+                           "host": "0.0.0.0", "port": int(os.environ.get("STRATA_PORT", "8085")),
+                           "args": ["--model", dest, "--max-context", "8192",
+                                    "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
+                                    "--kv", "q8_0"],
+                           "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}
+                else:
+                    cands = [p for p in glob.glob(os.path.join(WORK_DIR, "strata-*.json"))
+                             if p != cfg_path]
+                    if not cands:
+                        print(f"[downloader] шаблон конфига не найден в {WORK_DIR} — "
+                              f"{os.path.basename(dest)} не зарегистрирована", flush=True)
+                        return
+                    cands.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+                    with open(cands[0], encoding="utf-8-sig") as f:
+                        cfg = json.load(f)
                 args = [str(a) for a in cfg.get("args", [])]
                 for i, a in enumerate(args):
                     if a == "--model" and i + 1 < len(args):
