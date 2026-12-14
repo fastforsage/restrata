@@ -72,17 +72,19 @@
     return new Promise(function (resolve) {
       var settled = false;
       var s = document.createElement("script");
-      var done = function () {
+      var timer;
+      var done = function (ok) {
         if (settled) return;
         settled = true;
+        if (timer) clearTimeout(timer);
         try { s.remove(); } catch (e) {}
-        resolve(window.PANEL_DATA || null);
+        resolve(ok ? (window.PANEL_DATA || null) : null);
       };
       s.src = "web/panel-data.js?t=" + Date.now();
-      s.onload = done;
-      s.onerror = done;
+      s.onload = function () { done(true); };
+      s.onerror = function () { done(false); };
+      timer = setTimeout(function () { done(false); }, 3000);
       document.head.appendChild(s);
-      setTimeout(done, 3000);
     });
   }
 
@@ -290,7 +292,7 @@
     for (var i = 1; i <= 450; i++) filler.push("Архивная строка " + i + ": плановая проверка оборудования, без изменений.");
     return [
       {name: "Русский / Russian", messages: [{role:"user", content:"Ответь только по-русски: объясни в 3 пунктах, зачем нужны резервные копии, и приведи один пример."}]},
-      {name: "Python / code", messages: [{role:"user", content:"Напиши функцию Python first_unique(nums), которая возвращает первое число, встречающееся ровно один раз, либо None. Сохрани порядок; добавь 3 assert, включая пустой список."}]},
+      {name: "Python / code", maxTokens: 2048, messages: [{role:"user", content:"Напиши функцию Python first_unique(nums), которая возвращает первое число, встречающееся ровно один раз, либо None. Сохрани порядок; добавь 3 assert, включая пустой список."}]},
       {name: "Tool call (no execution)", messages: [{role:"user", content:"Вызови инструмент lookup_weather для города Казань с days=2. Не выдумывай результат."}], tools: [{type:"function", function:{name:"lookup_weather", description:"Получить прогноз погоды", parameters:{type:"object", properties:{city:{type:"string"}, days:{type:"integer"}}, required:["city","days"], additionalProperties:false}}}]},
       {name: "Context retrieval (synthetic)", maxTokens: 256, messages: [{role:"user", content:"Запомни код архива: ТИХАЯ-ЛИСА-7429.\n" + filler.join("\n") + "\nВопрос: какой код архива был в начале? Ответь только кодом."}]}
     ];
@@ -299,7 +301,8 @@
     var data = await loadPanel();
     if (!data) return "unavailable";
     var gpu = data.gpu && data.gpu[0] || {}, host = data.host || {}, st = data.strata || {};
-    return JSON.stringify({sample_ts: data.ts || null, gpu: gpu.card || null,
+    var age = typeof data.ts === "number" ? Math.round(Date.now() / 1000 - data.ts) : null;
+    return JSON.stringify({sample_ts: data.ts || null, sample_age_s: age, gpu: gpu.card || null,
       vram_used_gib: gpu.vram_used_gib == null ? null : gpu.vram_used_gib,
       vram_total_gib: gpu.vram_total_gib == null ? null : gpu.vram_total_gib,
       ram_total_gib: host.ram_total_gib == null ? null : host.ram_total_gib,
@@ -324,10 +327,14 @@
         var test = tests[i];
         qualityText("bench-quality-status", Q.running + " " + (i + 1) + "/" + tests.length + ": " + test.name);
         lines.push("\n=== " + test.name + " ===");
+        lines.push("Max completion tokens: " + (test.maxTokens || 600));
         if (i === 3) lines.push("Prompt characters: " + test.messages[0].content.length + "; expected: ТИХАЯ-ЛИСА-7429");
         try {
           var result = await qualityProbe(test, model);
           lines.push("Wall: " + result.seconds.toFixed(2) + " s; usage: " + JSON.stringify(result.usage) + "; finish: " + result.finish);
+          if (result.finish === "length") lines.push("WARNING: completion hit its token limit; answer may be incomplete.");
+          if ((result.content === "" || result.content == null) && !result.tool_calls.length)
+            lines.push("WARNING: no final answer returned (reasoning alone is not an answer).");
           var outputTokens = result.usage.completion_tokens;
           if (typeof outputTokens === "number" && result.seconds > 0) lines.push("Effective: " + (outputTokens / result.seconds).toFixed(1) + " tok/s (wall-clock)");
           var response = JSON.stringify({content: result.content, tool_calls: result.tool_calls, reasoning_content: result.reasoning}, null, 2);

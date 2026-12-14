@@ -26,6 +26,27 @@ class LogTests(unittest.TestCase):
         with open(m.LOG, "ab") as f:
             f.write(text.encode())
 
+    def test_find_engine_ignores_bootstrap_script_mentions(self):
+        proc = Path(self.tmp.name) / 'proc'
+        proc.mkdir()
+        for pid, comm, cmd, rss in [
+            ('1', 'python', b'/usr/bin/python\0-c\0launch strata-poly\0', 100),
+            ('2', 'strata-poly', b'/usr/local/bin/strata-poly\0--serve\0', 2097152),
+        ]:
+            p = proc / pid
+            p.mkdir()
+            (p / 'comm').write_text(comm + '\n')
+            (p / 'cmdline').write_bytes(cmd)
+            (p / 'status').write_text(f'VmLck:\t1048576 kB\nVmRSS:\t{rss} kB\nVmSwap:\t524288 kB\n')
+        original = m.PROC_ROOT
+        self.addCleanup(setattr, m, 'PROC_ROOT', original)
+        m.PROC_ROOT = str(proc)
+        snap = m.engine_snapshot()
+        self.assertEqual((snap['vmlck_gib'], snap['vmrss_gib'], snap['vmswap_gib']), (1.0, 2.0, 0.5))
+        (proc / '2' / 'comm').write_text('python\n')
+        (proc / '2' / 'cmdline').write_bytes(b'/usr/bin/python\0strata-poly\0')
+        self.assertIsNone(m.engine_snapshot()['vmlck_gib'])
+
     def test_split_lines_snapshot_and_repeated_reads(self):
         self.append("prompt 52 tokens = 0 reused + 52 read in 180.5 ms (288.1 tok/s), 44 generated in 1250.0 ms (35.1 tok/s)\n[strata] do")
         self.assertEqual(m.log_counters(), (0, 0))
