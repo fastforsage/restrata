@@ -71,6 +71,7 @@ jobs:
           python3 dev/test-patch-server.py
           node dev/smoke-panel.js
           node dev/smoke-benchmark.js
+          node dev/smoke-models.js
           python3 dev/test-web-patch.py
 
       - name: Determine publish mode

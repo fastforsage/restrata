@@ -102,7 +102,7 @@ def main():
         code, d = api("GET", "/api/downloads")
         pres = d.get("presets", {})
         o, k = pres.get("ornith", {}), pres.get("kat", {})
-        ok = (code == 200 and len(pres) == 16 and not d["busy"]
+        ok = (code == 200 and len(pres) == 17 and not d["busy"]
               and d.get("disk_free_gb", 0) > 0 and d.get("disk_total_gb", 0) > d["disk_free_gb"]
               and o.get("exists") is True and k.get("exists") is False
               and o.get("title") == "Ornith-1.5 APEX-MTP-I Quality" and o.get("quant") == "4–6 bit"
@@ -127,8 +127,13 @@ def main():
               and pres.get("kolibri", {}).get("purpose") == "multilingual"
               and pres.get("kolibri", {}).get("sha256", "").startswith("de2fac52")
               and pres.get("inkling", {}).get("file") == "Inkling-2-Mini-IQ4_NL.gguf"
-              and pres.get("qwopus", {}).get("mtp") is True)
-        print("✓ статус: 16 пресетов + мета/base/exists, диск free/total" if ok
+              and pres.get("qwopus", {}).get("mtp") is True
+              and pres.get("leanqwen", {}).get("repo") == "headroomlabs/LeanQwen-35B-A3B-GGUF"
+              and pres.get("leanqwen", {}).get("file") == "LeanQwen-35B-A3B-Q4_K_M.gguf"
+              and pres.get("leanqwen", {}).get("bytes") == 36107027744
+              and pres.get("leanqwen", {}).get("sha256") == "ff21b58a1aa1c375bbf9a564a4800023114d8d0b3728af99925a241ef9832ca4"
+              and pres.get("leanqwen", {}).get("ru") is None)
+        print("✓ статус: 17 пресетов + мета/base/exists, диск free/total" if ok
               else f"✗ статус: {code} {str(d)[:200]}")
         bad += not ok
         # 2b) проверка места ДО старта: заведомо непомещающийся файл → 507, слот не занят
