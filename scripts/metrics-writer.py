@@ -377,7 +377,11 @@ def engine_snapshot() -> dict:
         if not p.name.isdigit():
             continue
         try:
-            if "strata-poly" not in (p / "cmdline").read_bytes().decode(errors="replace"):
+            # Do not match a Python bootstrap/server whose command line merely
+            # contains the string strata-poly. Inspect executable name/argv[0].
+            argv0 = (p / "cmdline").read_bytes().split(b"\0", 1)[0].decode(errors="replace")
+            comm = (p / "comm").read_text(errors="replace").strip()
+            if comm != "strata-poly" and os.path.basename(argv0) not in ("strata-poly", "restrata"):
                 continue
         except OSError:
             continue

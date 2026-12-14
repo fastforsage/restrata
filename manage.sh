@@ -129,10 +129,11 @@ show_gpu_and_ram() {
       ""|[[:alpha:]!_-]*) vmlck_kb=0 ;;
     esac
     if [ "${vmlck_kb}" -lt 1048576 ]; then
-      echo "  [!] VmLck < 1 GiB: эксперты НЕ залочены в RAM (с --lock-experts ожидалось ~10 ГБ)."
-      echo "      Причины и что делать — см. строки lock/expert ниже или:"
-      echo "      docker exec restrata grep -aiE \"lock|expert|ram\" /data/strata.log | tail -n 30"
-      echo "      Частая причина: мало свободной RAM на хосте при старте (free -h), mlock() не сработал."
+      if tr "\000" "\n" < "/proc/${pid}/cmdline" | grep -qx -- "--lock-experts"; then
+        echo "  [!] VmLck < 1 GiB при --lock-experts: проверьте журнал текущей модели и свободную RAM."
+      else
+        echo "  [i] --lock-experts не запрошен; эксперты не обязаны быть залочены."
+      fi
     fi
   ' engine-probe "${engine_pid}"
 }
