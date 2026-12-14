@@ -976,6 +976,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recursive's coder-agent model; no draft (repeats)",
   "dl.preset.kolibri": "Aleph Alpha: German + English; the heaviest preset",
   "dl.preset.qwopus": "APEX I-Balanced + MTP head in the file",
+  "dl.preset.leanqwen": "Experimental: Qwen4 needs a newer engine; Russian and MI50 compatibility are untested",
   "dl.preset.inkling": "looped-MoE from Thinking Machines; gfx906 support not yet verified",
  },
  "ru": {
@@ -1077,6 +1078,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "модель Recursive для кодер-агентов; без черновика (повторы)",
   "dl.preset.kolibri": "Aleph Alpha: немецкий + английский; самый тяжёлый пресет",
   "dl.preset.qwopus": "APEX I-Balanced + MTP-голова в файле",
+  "dl.preset.leanqwen": "Экспериментально: Qwen4 требует нового движка; русский язык и работа на MI50 не проверены",
   "dl.preset.inkling": "looped-MoE Thinking Machines; запуск на gfx906 не проверен",
  },
  "de": {
@@ -1178,6 +1180,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recurses Modell für Code-Agenten; kein Entwurf (Wiederholungen)",
   "dl.preset.kolibri": "Aleph Alpha: Deutsch + Englisch; das schwerste Preset",
   "dl.preset.qwopus": "APEX I-Balanced + MTP-Head in der Datei",
+  "dl.preset.leanqwen": "Experimental: Qwen4 needs a newer engine; Russian and MI50 compatibility are untested",
   "dl.preset.inkling": "looped-MoE von Thinking Machines; gfx906 nicht geprüft",
  },
  "fr": {
@@ -1279,6 +1282,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "modèle de Recursive pour agents codeurs; sans brouillon (répétitions)",
   "dl.preset.kolibri": "Aleph Alpha: allemand + anglais; le preset le plus lourd",
   "dl.preset.qwopus": "APEX I-Balanced + tête MTP dans le fichier",
+  "dl.preset.leanqwen": "Experimental: Qwen4 needs a newer engine; Russian and MI50 compatibility are untested",
   "dl.preset.inkling": "looped-MoE de Thinking Machines ; gfx906 non vérifié",
  },
  "es": {
@@ -1380,6 +1384,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "modelo de Recursive para agentes de código; sin borrador (repeticiones)",
   "dl.preset.kolibri": "Aleph Alpha: alemán + inglés; el preset más pesado",
   "dl.preset.qwopus": "APEX I-Balanced + cabeza MTP en el archivo",
+  "dl.preset.leanqwen": "Experimental: Qwen4 needs a newer engine; Russian and MI50 compatibility are untested",
   "dl.preset.inkling": "looped-MoE de Thinking Machines; gfx906 sin verificar",
  },
  "pt": {
@@ -1481,6 +1486,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "modelo da Recursive para agentes de código; sem rascunho (repetições)",
   "dl.preset.kolibri": "Aleph Alpha: alemão + inglês; o preset mais pesado",
   "dl.preset.qwopus": "APEX I-Balanced + cabeça MTP no arquivo",
+  "dl.preset.leanqwen": "Experimental: Qwen4 needs a newer engine; Russian and MI50 compatibility are untested",
   "dl.preset.inkling": "looped-MoE da Thinking Machines; gfx906 não verificado",
  },
  "ja": {
@@ -1582,6 +1588,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recursiveのコーディングエージェント向け;ドラフトなし(リピート)",
   "dl.preset.kolibri": "Aleph Alpha:ドイツ語+英語;最重量級プリセット",
   "dl.preset.qwopus": "APEX I-Balanced + ファイル内MTPヘッド",
+  "dl.preset.leanqwen": "Experimental: Qwen4 needs a newer engine; Russian and MI50 compatibility are untested",
   "dl.preset.inkling": "Thinking Machinesのlooped-MoE; gfx906は未検証",
  },
  "ko": {
@@ -1683,6 +1690,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recursive의 코딩 에이전트용; 드래프트 없음(반복)",
   "dl.preset.kolibri": "Aleph Alpha: 독일어 + 영어; 가장 무거운 프리셋",
   "dl.preset.qwopus": "APEX I-Balanced + 파일 내 MTP 헤드",
+  "dl.preset.leanqwen": "Experimental: Qwen4 needs a newer engine; Russian and MI50 compatibility are untested",
   "dl.preset.inkling": "Thinking Machines의 looped-MoE; gfx906 미검증",
  },
  "zh": {
@@ -1784,6 +1792,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recursive 的编码代理模型；无草稿（重复）",
   "dl.preset.kolibri": "Aleph Alpha：德语 + 英语；最重的预设",
   "dl.preset.qwopus": "APEX I-Balanced + 文件内 MTP 头",
+  "dl.preset.leanqwen": "Experimental: Qwen4 needs a newer engine; Russian and MI50 compatibility are untested",
   "dl.preset.inkling": "Thinking Machines 的 looped-MoE；gfx906 尚未验证",
  },
  "he": {
@@ -1885,6 +1894,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "מודל של Recursive לסוכני קוד; בלי משיכה (חזרות)",
   "dl.preset.kolibri": "Aleph Alpha: גרמנית + אנגלית; הפריט הכבד ביותר",
   "dl.preset.qwopus": "APEX I-Balanced + ראש MTP בקובץ",
+  "dl.preset.leanqwen": "Experimental: Qwen4 needs a newer engine; Russian and MI50 compatibility are untested",
   "dl.preset.inkling": "looped-MoE של Thinking Machines; תמיכה ב-gfx906 לא נבדקה",
  }
 }

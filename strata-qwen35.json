@@ -1,0 +1,28 @@
+{
+  "exe": "/usr/local/bin/strata-poly",
+  "backend": "hip",
+  "cwd": "/workspace/terminal",
+  "tokenizer": "/data/packs/qwen35/tokenizer",
+  "model_name": "qwen3.5-35b-a3b-q4_k_m",
+  "display_name": "Qwen3.5 35B-A3B Q4_K_M",
+  "log": "/data/strata-qwen35.log",
+  "lib_dirs": [
+    "/opt/rocm/lib"
+  ],
+  "host": "0.0.0.0",
+  "port": 8085,
+  "args": [
+    "--model", "/models/Qwen3.5-35B-A3B-Q4_K_M.gguf",
+    "--max-context", "131072",
+    "--vram-reserve-mib", "1024",
+    "--conversation-cache-mib", "auto",
+    "--kv", "q8_0"
+  ],
+  "env": {
+    "HIP_VISIBLE_DEVICES": "0",
+    "HSA_USERPTR_FOR_PAGED_MEM": "0",
+    "HSA_SVM_FOR_PAGED_MEM": "0",
+    "GPU_MAX_HW_QUEUES": "1",
+    "STRATA_WATCHDOG_S": "300"
+  }
+}

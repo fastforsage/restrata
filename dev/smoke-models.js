@@ -69,6 +69,8 @@ let PAYLOAD = { current: "m1", models: [
     params_total: 8e9, quantization: "Q4_K_M", context: 32768, ram_gb: 8.5, vram_gb: { least: 5.1, all: 9.0 } },
 ] };
 let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, presets: {
+  leanqwen: { repo: "headroomlabs/LeanQwen-35B-A3B-GGUF", file: "LeanQwen-35B-A3B-Q4_K_M.gguf", size:"36.1 GB", min_disk_gb:39, bytes:36107027744,
+    note:"Экспериментально: русский язык и работа на MI50 не проверены", title:"LeanQwen 35B A3B", base:"Qwen4-35B-A3B", quant:"Q4_K_M", ctx:null, speed:null, ru:null, mtp:null, purpose:"coder-agent", exists:false },
   ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
             exists: true, title: "Ornith-1.5 APEX-MTP-I Quality", quant: "4–6 bit", ctx: 131072,
             speed: "59–62", ru: "8.5–9/10", mtp: true, purpose: "universal",
@@ -163,6 +165,15 @@ global.fetch = async (u, opts) => {
       && descHtml.indexOf('data-preset="kat"') < descHtml.indexOf('data-preset="ornith"');
     console.log(ascOk && descSOk ? "✓" : "✗", "сортировка по «Размер»: asc ▲ / desc ▼, порядок строк");
     if (!(ascOk && descSOk)) bad++;
+    // LeanQwen: explicit download choice, source links and untested-Russian warning.
+    await hCard({ target: { getAttribute: a => a === "data-preset" ? "leanqwen" : null, closest: () => null } });
+    const leanDesc = byId["dl-desc"].innerHTML;
+    const leanOk = leanDesc.includes('href="https://huggingface.co/headroomlabs/LeanQwen-35B-A3B-GGUF"')
+      && leanDesc.includes('/blob/main/LeanQwen-35B-A3B-Q4_K_M.gguf')
+      && leanDesc.includes('rel="noopener noreferrer"') && leanDesc.includes('не проверены')
+      && leanDesc.includes('≥ 39 GB');
+    console.log(leanOk ? "✓" : "✗", "LeanQwen: ссылки и предупреждение о непроверенном русском");
+    if (!leanOk) bad++;
     // скачанный пресет: старт → отказ dl.already без POST
     await hCard({ target: { getAttribute: (a) => (a === "data-preset" ? "ornith" : null), closest: () => null } });
     const beforeAl = dlPosts();

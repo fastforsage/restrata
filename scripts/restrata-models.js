@@ -392,7 +392,16 @@
       rows.push("<tr><th>" + esc(label) + "</th><td>" + esc(String(val)) + "</td></tr>");
     }
     // файл/размер/квант/контекст — в таблице выше; здесь только то, чего там нет
-    add(tr("dl.desc.repo", "Repository"), p.repo);
+    // Only construct links for a strictly validated Hugging Face repo/file.
+    var repo = String(p.repo || "");
+    var file = String(p.file || "");
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(repo)) {
+      var modelUrl = "https://huggingface.co/" + repo;
+      var links = '<a href="' + esc(modelUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(repo) + '</a>';
+      if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.gguf$/i.test(file))
+        links += ' · <a href="' + esc(modelUrl + "/blob/main/" + encodeURIComponent(file)) + '" target="_blank" rel="noopener noreferrer">GGUF</a>';
+      rows.push("<tr><th>" + esc(tr("dl.desc.repo", "Repository")) + "</th><td>" + links + "</td></tr>");
+    } else { add(tr("dl.desc.repo", "Repository"), p.repo); }
     add(tr("dl.desc.note", "Description"), tr("dl.preset." + DL_SEL, p.note || ""));
     var need = Math.ceil(Math.max((p.bytes || 0) / 1e9 + 2, p.min_disk_gb || 20));
     add(tr("dl.desc.need", "Space needed"), "≥ " + need + " GB");
