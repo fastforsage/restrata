@@ -61,6 +61,12 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(cfg['args'][1], str(self.model))
         self.assertEqual(cfg['args'][3], str(Path(dl.PACKS_DIR) / self.slug / 'expert-profile.txt'))
 
+    def test_granite_download_does_not_create_a_fake_config(self):
+        granite = self.root / dl.PRESETS['granite4']['file']
+        granite.write_bytes(b'GGUF')
+        dl._ensure_model_config(str(granite))
+        self.assertFalse((Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(granite))}.json").exists())
+
     def test_leanqwen_config_does_not_inherit_other_model(self):
         lean = self.root / dl.PRESETS['leanqwen']['file']
         lean.write_bytes(b'GGUF')

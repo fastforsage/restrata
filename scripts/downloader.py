@@ -57,7 +57,7 @@ PRESETS = {
                "min_disk_gb": 25, "size": "23.7 GB", "note": "4-6 bit + MTP, по умолчанию",
                "base": "Qwen3.6-35B-A3B",
                "title": "Ornith-1.5 APEX-MTP-I Quality", "quant": "4–6 bit", "ctx": 131072,
-               "speed": "59–62", "ru": "8.5–9/10", "mtp": True, "purpose": "universal"},
+               "speed": None, "ru": None, "mtp": True, "purpose": "universal"},
     "ornith-compact": {"repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF",
                        "file": "Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf",
                        "bytes": 17437861408,
@@ -187,6 +187,14 @@ PRESETS = {
                  "note": "Экспериментально: Qwen4 требует нового движка; русский и MI50 не проверены",
                  "base": "Qwen4-35B-A3B", "title": "LeanQwen 35B A3B", "quant": "Q4_K_M",
                  "ctx": None, "speed": None, "ru": None, "mtp": None, "purpose": "coder-agent"},
+    "granite4": {"repo": "unsloth/granite-4.0-h-small-GGUF",
+                 "file": "granite-4.0-h-small-Q4_K_M.gguf", "bytes": 19571977120,
+                 "sha256": "b61f1ad43e8ce9af0fa68251a4c6df6ee633ec377c0b7601d9123f31d2b7fce5",
+                 "min_disk_gb": 22, "size": "19.6 GB",
+                 "note": "Только скачивание: архитектура Granite не поддерживается текущим движком. Русский не заявлен автором и не проверен.",
+                 "base": "Granite 4.0 H Small", "title": "Granite 4.0 H Small", "quant": "Q4_K_M",
+                 "ctx": None, "speed": None, "ru": None, "mtp": None, "purpose": "universal",
+                 "download_only": True},
     "inkling": {"repo": "ggml-org/Inkling-2-Mini-GGUF",
                 "file": "Inkling-2-Mini-IQ4_NL.gguf",
                 "bytes": None,
@@ -247,6 +255,10 @@ def _extract_tokenizer(dest: str, out_dir: str) -> None:
 
 def _ensure_model_config(dest: str, display: str | None = None) -> None:
     """Register GGUF once; retry missing tokenizer even for an existing config."""
+    # No supported Granite backend in this build. Do not clone another model's
+    # config or pretend a downloaded GGUF can run; preserve existing files.
+    if os.path.basename(dest) == PRESETS["granite4"]["file"]:
+        return
     slug = _slug_of(dest)
     cfg_path = os.path.join(WORK_DIR, f"strata-{slug}.json")
     with CONFIG_LOCK:

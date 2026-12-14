@@ -1902,6 +1902,13 @@ MODELS_OVERLAY = {
 
 
 # Вкладка «Замеры» (Benchmark, scripts/benchmark.js): кнопки прогона и подсказка.
+# Granite GGUF can be downloaded, but this build has no matching backend.
+for _lang, _values in MODELS_OVERLAY.items():
+    _values["dl.downloadonly"] = "Только скачивание" if _lang == "ru" else "Download only"
+    _values["dl.preset.granite4"] = ("Только скачивание: архитектура Granite не поддерживается текущим движком. Русский не заявлен автором и не проверен."
+                                    if _lang == "ru" else
+                                    "Download only: this engine does not support Granite. Russian is not listed by the author and remains untested.")
+
 BENCH_OVERLAY = {
  "en": {
   "tab.benchmark": "Benchmark",

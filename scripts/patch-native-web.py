@@ -547,6 +547,12 @@ def patch_index(html: str, done: list[str]) -> str:
     if RESTATA_CSS not in html and "</head>" in html:
         html = html.replace("</head>", RESTATA_CSS + "</head>", 1)
         _step(done, "index.html: restrata-css (скролл Настроек, скрытие Images/Experts)")
+    # Keep the upstream tab element for app.js, but hide its navigation button.
+    # Separate style id also migrates installations patched with older CSS.
+    trace_css = '<style id="restrata-hide-ttrace">.st-tab[data-tab="ttrace"]{display:none!important}</style>'
+    if 'id="restrata-hide-ttrace"' not in html and "</head>" in html:
+        html = html.replace("</head>", trace_css + "</head>", 1)
+        _step(done, "index.html: скрыта кнопка TTRACE")
     # --- кнопка вкладки Settings в навигации ---
     if 'data-tab="settings"' not in html:
         anchor = html.find('<button class="st-tab" role="tab" id="tab-btn-about"')
