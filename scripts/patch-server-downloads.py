@@ -177,8 +177,8 @@ DONE_NEW = (
     '                                with open(os.environ.get("STRATA_LOG") or "/data/strata.log", "a", encoding="utf-8") as _rh:\n'
     '                                    _rh.write(f"[strata] done: {n} tokens in {el:.0f} s ({rate_txt}) "\n'
     '                                              f"({finish}, cancel={cancel.is_set()}){hit_msg}\\n")\n'
-    '                            except OSError:\n'
-    '                                pass\n'
+    '                            except OSError as _re:\n'
+    '                                print(f"[restrata] cannot write done to STRATA_LOG: {_re}", flush=True)\n'
     + DONE_ANCHOR
 )
 

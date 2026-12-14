@@ -155,7 +155,7 @@
   }
 
   function setBusy(on) {
-    ["bench-short", "bench-long"].forEach(function (id) {
+    ["bench-short", "bench-long", "bench-quality"].forEach(function (id) {
       var b = el(id);
       if (b) b.disabled = !!on;
     });
@@ -244,6 +244,117 @@
     }
   }
 
+  // Diagnostic uses only fixed synthetic prompts; no generated code or tool is executed.
+  var Q = LANG === "ru" ? {
+    title: "Диагностика модели", run: "Проверить модель", copy: "Копировать отчёт",
+    hint: "4 запроса: русский, Python, вызов инструмента и поиск в контексте (~20 тыс. символов). Ничего не исполняется. Отчёт не сохраняется; проверьте его перед отправкой.",
+    running: "Диагностика", done: "Диагностика завершена. Проверьте и скопируйте отчёт.",
+    copied: "Отчёт скопирован", fail: "Не удалось скопировать: выделите текст вручную"
+  } : {
+    title: "Model diagnostic", run: "Run diagnostic", copy: "Copy report",
+    hint: "4 requests: Russian, Python, tool calling and context retrieval (~20k characters). Nothing is executed. Report is not stored; review before sharing.",
+    running: "Diagnostic", done: "Diagnostic complete. Review and copy the report.",
+    copied: "Report copied", fail: "Could not copy: select the report manually"
+  };
+  function qualityText(id, text) { var x = el(id); if (x) x.textContent = text; }
+  async function qualityModel() {
+    try {
+      var r = await fetch("/api/models", { cache: "no-store", headers: { Authorization: "Bearer " + apiKey() } });
+      if (!r.ok) return null;
+      var d = await r.json();
+      var active = (d.models || []).find(function (m) { return m.current; });
+      return active ? String(active.id || active.display_name || "") : (typeof d.current === "string" ? d.current : null);
+    } catch (e) { return null; }
+  }
+  async function qualityProbe(test, model) {
+    var body = { messages: test.messages, temperature: 0, max_tokens: test.maxTokens || 600 };
+    if (model) body.model = model;
+    if (test.tools) { body.tools = test.tools; body.tool_choice = "auto"; }
+    var started = performance.now();
+    var ctl = new AbortController();
+    var timeout = setTimeout(function () { ctl.abort(); }, 300000);
+    try {
+      var r = await fetch("/v1/chat/completions", { method: "POST", signal: ctl.signal,
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey() }, body: JSON.stringify(body) });
+      var text = await r.text();
+      if (!r.ok) throw new Error("HTTP " + r.status + " " + text.slice(0, 600));
+      var data = JSON.parse(text), choice = data.choices && data.choices[0];
+      if (!choice || !choice.message) throw new Error("response has no choices[0].message");
+      var msg = choice.message, usage = data.usage || {}, seconds = (performance.now() - started) / 1000;
+      return { seconds: seconds, usage: usage, finish: choice.finish_reason || null,
+        content: msg.content, tool_calls: msg.tool_calls || [], reasoning: msg.reasoning_content || null };
+    } finally { clearTimeout(timeout); }
+  }
+  function qualityTests() {
+    var filler = [];
+    for (var i = 1; i <= 450; i++) filler.push("Архивная строка " + i + ": плановая проверка оборудования, без изменений.");
+    return [
+      {name: "Русский / Russian", messages: [{role:"user", content:"Ответь только по-русски: объясни в 3 пунктах, зачем нужны резервные копии, и приведи один пример."}]},
+      {name: "Python / code", messages: [{role:"user", content:"Напиши функцию Python first_unique(nums), которая возвращает первое число, встречающееся ровно один раз, либо None. Сохрани порядок; добавь 3 assert, включая пустой список."}]},
+      {name: "Tool call (no execution)", messages: [{role:"user", content:"Вызови инструмент lookup_weather для города Казань с days=2. Не выдумывай результат."}], tools: [{type:"function", function:{name:"lookup_weather", description:"Получить прогноз погоды", parameters:{type:"object", properties:{city:{type:"string"}, days:{type:"integer"}}, required:["city","days"], additionalProperties:false}}}]},
+      {name: "Context retrieval (synthetic)", maxTokens: 256, messages: [{role:"user", content:"Запомни код архива: ТИХАЯ-ЛИСА-7429.\n" + filler.join("\n") + "\nВопрос: какой код архива был в начале? Ответь только кодом."}]}
+    ];
+  }
+  async function qualityMemory() {
+    var data = await loadPanel();
+    if (!data) return "unavailable";
+    var gpu = data.gpu && data.gpu[0] || {}, host = data.host || {}, st = data.strata || {};
+    return JSON.stringify({sample_ts: data.ts || null, gpu: gpu.card || null,
+      vram_used_gib: gpu.vram_used_gib == null ? null : gpu.vram_used_gib,
+      vram_total_gib: gpu.vram_total_gib == null ? null : gpu.vram_total_gib,
+      ram_total_gib: host.ram_total_gib == null ? null : host.ram_total_gib,
+      ram_available_gib: host.ram_avail_gib == null ? null : host.ram_avail_gib,
+      vmlck_gib: st.vmlck_gib == null ? null : st.vmlck_gib,
+      vmswap_gib: st.vmswap_gib == null ? null : st.vmswap_gib});
+  }
+  async function runQuality() {
+    if (busy) return;
+    busy = true; setBusy(true);
+    var output = el("bench-quality-report"), copy = el("bench-quality-copy"), lines = [];
+    if (copy) copy.disabled = true;
+    if (output) output.value = "";
+    try {
+      var model = await qualityModel();
+      lines.push("ReStrata model diagnostic v1", "UTC: " + new Date().toISOString(),
+        "Model: " + (model || "unknown (server default)"),
+        "Synthetic prompts only; results require manual review. No tool or code executed.");
+      lines.push("Memory before (panel sample, not peak): " + await qualityMemory());
+      var tests = qualityTests();
+      for (var i = 0; i < tests.length; i++) {
+        var test = tests[i];
+        qualityText("bench-quality-status", Q.running + " " + (i + 1) + "/" + tests.length + ": " + test.name);
+        lines.push("\n=== " + test.name + " ===");
+        if (i === 3) lines.push("Prompt characters: " + test.messages[0].content.length + "; expected: ТИХАЯ-ЛИСА-7429");
+        try {
+          var result = await qualityProbe(test, model);
+          lines.push("Wall: " + result.seconds.toFixed(2) + " s; usage: " + JSON.stringify(result.usage) + "; finish: " + result.finish);
+          var outputTokens = result.usage.completion_tokens;
+          if (typeof outputTokens === "number" && result.seconds > 0) lines.push("Effective: " + (outputTokens / result.seconds).toFixed(1) + " tok/s (wall-clock)");
+          var response = JSON.stringify({content: result.content, tool_calls: result.tool_calls, reasoning_content: result.reasoning}, null, 2);
+          lines.push("Response: " + (response.length > 12000 ? response.slice(0, 12000) + "\n[truncated]" : response));
+        } catch (e) { lines.push("ERROR: " + (e && e.message ? e.message : String(e))); }
+        if (output) output.value = lines.join("\n");
+      }
+      var finalModel = await qualityModel();
+      lines.push("\nModel at end: " + (finalModel || "unknown"));
+      if (model && finalModel && model !== finalModel) lines.push("WARNING: active model changed during diagnostic; results may not be comparable.");
+      lines.push("Memory after (panel sample, not peak): " + await qualityMemory());
+      if (output) output.value = lines.join("\n");
+      qualityText("bench-quality-status", Q.done);
+      if (copy) copy.disabled = false;
+    } finally { busy = false; setBusy(false); }
+  }
+  async function copyQuality() {
+    var out = el("bench-quality-report");
+    if (!out || !out.value) return;
+    try {
+      await navigator.clipboard.writeText(out.value);
+      qualityText("bench-quality-status", Q.copied);
+    } catch (e) {
+      out.focus(); out.select(); qualityText("bench-quality-status", Q.fail);
+    }
+  }
+
   function boot() {
     var bShort = el("bench-short"), bLong = el("bench-long"),
         bCopy = el("bench-copy"), bClear = el("bench-clear");
@@ -251,6 +362,13 @@
     var heads = ["thTime", "thTest", "thSec", "thTok", "thEff", "thEng", "thHit", "thEv"];
     var ths = document.querySelectorAll("#bench-t thead th");
     for (var i = 0; i < ths.length && i < heads.length; i++) ths[i].textContent = t(heads[i]);
+    qualityText("bench-quality-title", Q.title);
+    qualityText("bench-quality-hint", Q.hint);
+    qualityText("bench-quality", Q.run);
+    qualityText("bench-quality-copy", Q.copy);
+    var qualityButton = el("bench-quality"), qualityCopy = el("bench-quality-copy");
+    if (qualityButton) qualityButton.onclick = runQuality;
+    if (qualityCopy) qualityCopy.onclick = copyQuality;
     bShort.onclick = function () { run("short"); };
     bLong.onclick = function () { run("long"); };
     bCopy.onclick = copyAll;

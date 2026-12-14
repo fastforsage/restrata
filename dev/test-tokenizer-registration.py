@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Tokenizer registration: --out contract, existing configs, retry and concurrency."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+
+spec = importlib.util.spec_from_file_location('downloader', Path(__file__).resolve().parents[1] / 'scripts/downloader.py')
+dl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dl)
+
+
+class TokenizerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        dl.WORK_DIR = str(self.root / 'work')
+        dl.PACKS_DIR = str(self.root / 'packs')
+        Path(dl.WORK_DIR).mkdir()
+        self.model = self.root / 'Inkling-2-Mini-IQ4_NL.gguf'
+        self.model.write_bytes(b'GGUF')
+        self.slug = dl._slug_of(str(self.model))
+        self.cfg = Path(dl.WORK_DIR) / f'strata-{self.slug}.json'
+        self.tool = self.root / 'tool.py'
+        dl.TOKENIZER_TOOL = str(self.tool)
+        dl._TOK_TRIED.clear()
+        dl._TOK_RUNNING.clear()
+        (Path(dl.WORK_DIR) / 'strata-template.json').write_text(json.dumps({
+            'args': ['--model', 'old.gguf', '--expert-profile', '/data/old-profile.txt'],
+            'tokenizer': '/old/tokenizer', 'custom': 42}))
+
+    def wait(self):
+        for _ in range(200):
+            with dl.CONFIG_LOCK:
+                if not dl._TOK_RUNNING:
+                    return
+            time.sleep(.01)
+        self.fail('tokenizer thread did not finish')
+
+    def fake_tool(self):
+        self.tool.write_text('''import argparse, pathlib, time
+p=argparse.ArgumentParser(); p.add_argument('--gguf'); p.add_argument('--out'); a=p.parse_args()
+time.sleep(.05)
+d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]'); (d/'vocab.json').write_text('{}')
+''')
+
+    def test_new_config_and_no_duplicate_jobs(self):
+        self.fake_tool()
+        dl._ensure_model_config(str(self.model))
+        dl._ensure_model_config(str(self.model))
+        self.wait()
+        cfg = json.loads(self.cfg.read_text())
+        out = Path(cfg['tokenizer'])
+        self.assertTrue((out / 'vocab.json').is_file())
+        self.assertTrue((out / 'merges.json').is_file())
+        self.assertFalse((out / 'tokenizer' / 'vocab.json').exists())
+        self.assertEqual(cfg['args'][1], str(self.model))
+        self.assertEqual(cfg['args'][3], str(Path(dl.PACKS_DIR) / self.slug / 'expert-profile.txt'))
+
+    def test_existing_config_missing_tokenizer_retries_without_overwriting(self):
+        target = self.root / 'custom-tok'
+        cfg = {'tokenizer': str(target), 'custom': 123, 'args': ['--model', str(self.model)]}
+        self.cfg.write_text(json.dumps(cfg))
+        dl._ensure_model_config(str(self.model))
+        self.wait()
+        self.assertFalse((target / 'vocab.json').exists())
+        self.fake_tool()
+        dl._ensure_model_config(str(self.model))  # throttled
+        self.assertFalse((target / 'vocab.json').exists())
+        dl._TOK_TRIED[str(target)] -= 61
+        dl._ensure_model_config(str(self.model))
+        self.wait()
+        self.assertTrue((target / 'vocab.json').is_file())
+        self.assertEqual(json.loads(self.cfg.read_text()), cfg)
+
+
+if __name__ == '__main__':
+    unittest.main()
