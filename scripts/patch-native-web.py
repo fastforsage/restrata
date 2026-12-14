@@ -276,6 +276,19 @@ BENCH_SECTION = (
     '  </section>\n'
 )
 
+# Отдельная диагностика качества: вставляется и в уже созданный web-native.
+BENCH_QUALITY = (
+    '        <div class="st-card" id="bench-quality-card">\n'
+    '          <h3 id="bench-quality-title">Model diagnostic</h3>\n'
+    '          <p class="muted small" id="bench-quality-hint"></p>\n'
+    '          <button class="st-btn" id="bench-quality" type="button">Run diagnostic</button> '
+    '          <button class="st-btn" id="bench-quality-copy" type="button" disabled>Copy report</button>\n'
+    '          <p class="muted small" id="bench-quality-status" aria-live="polite"></p>\n'
+    '          <textarea id="bench-quality-report" readonly rows="14" style="width:100%;box-sizing:border-box" '
+    'aria-label="Diagnostic report"></textarea>\n'
+    '        </div>\n'
+)
+
 # restrata-i18n.js — overlay для родного веба: перевод help-строк GET /config до рендера формы.
 # доливаем статические надписи (cards/facts/settings) поверх базовых ключей
 for _lang, _d in STATIC_OVERLAY.items():
@@ -476,6 +489,14 @@ def patch_index(html: str, done: list[str]) -> str:
             _step(done, "index.html: секция вкладки Benchmark")
         else:
             _skip(done, "вкладка Benchmark (секция: не найден якорь About)")
+    # Обновляем также ранее извлечённый web-native, не только новую секцию.
+    if 'id="view-benchmark"' in html and 'id="bench-quality-card"' not in html:
+        anchor = '        <p class="muted small" id="bench-status" hidden></p>'
+        if anchor in html:
+            html = html.replace(anchor, BENCH_QUALITY + anchor, 1)
+            _step(done, "index.html: диагностика модели в Benchmark")
+        else:
+            _skip(done, "диагностика модели (не найден bench-status)")
     # установки после PR #38: карточка скачивания была скрыта до успешного
     # опроса — показываем её всегда (сообщение о недоступности — в dl-msg)
     if 'id="dl-card" hidden' in html:

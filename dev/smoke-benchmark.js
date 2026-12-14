@@ -76,9 +76,18 @@ global.sessionStorage = { getItem(){ return null; }, setItem(){} };
 Object.defineProperty(global, "navigator", {
   value: { clipboard: { async writeText(t){ copied = t; } } }, configurable: true,
 });
-global.fetch = async (path) => {
+let diagnostic = false, qualityBodies = [];
+global.fetch = async (path, opts) => {
   const u = String(path);
+  if (u.indexOf("/api/models") >= 0) return { ok: true, json: async () => ({ models: [{ id:"inkling-test", current:true }] }) };
   if (u.indexOf("/v1/chat/completions") >= 0) {
+    if (diagnostic) {
+      const body = JSON.parse(opts.body); qualityBodies.push(body);
+      if (qualityBodies.length === 2) return { ok:false, status:500, text:async () => "synthetic failure" };
+      const msg = body.tools ? { content:null, tool_calls:[{type:"function",function:{name:"lookup_weather",arguments:'{"city":"Казань","days":2}'}}] }
+        : { content: body.messages[0].content.includes("ТИХАЯ-ЛИСА-7429") ? "ТИХАЯ-ЛИСА-7429" : "Ответ по-русски" };
+      return { ok:true, text:async () => JSON.stringify({ choices:[{message:msg,finish_reason:"stop"}], usage:{prompt_tokens:42,completion_tokens:12} }) };
+    }
     return { ok: true, status: 200, json: async () => ({ usage: { completion_tokens: 1500 } }) };
   }
   throw new Error("unexpected fetch: " + u);
@@ -115,6 +124,18 @@ global.fetch = async (path) => {
       typeof copied === "string" && copied.split("\n").length === 2 &&
       copied.indexOf("длинный") >= 0 && copied.indexOf("engine 77.6") >= 0 &&
       copied.indexOf("evict +1") >= 0);
+
+  diagnostic = true;
+  chk("diagnostic: обработчики кнопок привязаны", typeof byId["bench-quality"].onclick === "function" && typeof byId["bench-quality-copy"].onclick === "function");
+  await byId["bench-quality"].onclick();
+  const report = byId["bench-quality-report"].value;
+  chk("diagnostic: 4 последовательных запроса и текущая модель", qualityBodies.length === 4 && qualityBodies.every(b => b.model === "inkling-test") && report.includes("Model: inkling-test"));
+  chk("diagnostic: tool schema, без выполнения", qualityBodies[2].tools[0].function.name === "lookup_weather" && report.includes("lookup_weather") && report.includes("Казань"));
+  chk("diagnostic: тест контекста и реальное число токенов", qualityBodies[3].messages[0].content.length > 20000 && report.includes("prompt_tokens") && report.includes("ТИХАЯ-ЛИСА-7429"));
+  chk("diagnostic: ошибка отдельного запроса не прерывает остальные", report.includes("ERROR: HTTP 500") && report.includes("Context retrieval"));
+  chk("diagnostic: отчёт не сохранён в localStorage", !Object.keys(store).some(k => k.includes("quality")));
+  await byId["bench-quality-copy"].onclick();
+  chk("diagnostic: копирование отчёта", copied === report);
 
   byId["bench-clear"].onclick();
   chk("очистка: история удалена, пустое состояние",

@@ -976,7 +976,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recursive's coder-agent model; no draft (repeats)",
   "dl.preset.kolibri": "Aleph Alpha: German + English; the heaviest preset",
   "dl.preset.qwopus": "APEX I-Balanced + MTP head in the file",
-  "dl.preset.inkling": "looped-MoE from Thinking Machines; needs llama.cpp b12600+",
+  "dl.preset.inkling": "looped-MoE from Thinking Machines; gfx906 support not yet verified",
  },
  "ru": {
   "tab.models": "Модели",
@@ -1077,7 +1077,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "модель Recursive для кодер-агентов; без черновика (повторы)",
   "dl.preset.kolibri": "Aleph Alpha: немецкий + английский; самый тяжёлый пресет",
   "dl.preset.qwopus": "APEX I-Balanced + MTP-голова в файле",
-  "dl.preset.inkling": "looped-MoE Thinking Machines; нужен llama.cpp b12600+",
+  "dl.preset.inkling": "looped-MoE Thinking Machines; запуск на gfx906 не проверен",
  },
  "de": {
   "tab.models": "Modelle",
@@ -1178,7 +1178,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recurses Modell für Code-Agenten; kein Entwurf (Wiederholungen)",
   "dl.preset.kolibri": "Aleph Alpha: Deutsch + Englisch; das schwerste Preset",
   "dl.preset.qwopus": "APEX I-Balanced + MTP-Head in der Datei",
-  "dl.preset.inkling": "looped-MoE von Thinking Machines; braucht llama.cpp b12600+",
+  "dl.preset.inkling": "looped-MoE von Thinking Machines; gfx906 nicht geprüft",
  },
  "fr": {
   "tab.models": "Modèles",
@@ -1279,7 +1279,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "modèle de Recursive pour agents codeurs; sans brouillon (répétitions)",
   "dl.preset.kolibri": "Aleph Alpha: allemand + anglais; le preset le plus lourd",
   "dl.preset.qwopus": "APEX I-Balanced + tête MTP dans le fichier",
-  "dl.preset.inkling": "looped-MoE de Thinking Machines; nécessite llama.cpp b12600+",
+  "dl.preset.inkling": "looped-MoE de Thinking Machines ; gfx906 non vérifié",
  },
  "es": {
   "tab.models": "Modelos",
@@ -1380,7 +1380,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "modelo de Recursive para agentes de código; sin borrador (repeticiones)",
   "dl.preset.kolibri": "Aleph Alpha: alemán + inglés; el preset más pesado",
   "dl.preset.qwopus": "APEX I-Balanced + cabeza MTP en el archivo",
-  "dl.preset.inkling": "looped-MoE de Thinking Machines; requiere llama.cpp b12600+",
+  "dl.preset.inkling": "looped-MoE de Thinking Machines; gfx906 sin verificar",
  },
  "pt": {
   "tab.models": "Modelos",
@@ -1481,7 +1481,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "modelo da Recursive para agentes de código; sem rascunho (repetições)",
   "dl.preset.kolibri": "Aleph Alpha: alemão + inglês; o preset mais pesado",
   "dl.preset.qwopus": "APEX I-Balanced + cabeça MTP no arquivo",
-  "dl.preset.inkling": "looped-MoE da Thinking Machines; requer llama.cpp b12600+",
+  "dl.preset.inkling": "looped-MoE da Thinking Machines; gfx906 não verificado",
  },
  "ja": {
   "tab.models": "モデル",
@@ -1582,7 +1582,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recursiveのコーディングエージェント向け;ドラフトなし(リピート)",
   "dl.preset.kolibri": "Aleph Alpha:ドイツ語+英語;最重量級プリセット",
   "dl.preset.qwopus": "APEX I-Balanced + ファイル内MTPヘッド",
-  "dl.preset.inkling": "Thinking Machinesのlooped-MoE; llama.cpp b12600+が必要",
+  "dl.preset.inkling": "Thinking Machinesのlooped-MoE; gfx906は未検証",
  },
  "ko": {
   "tab.models": "모델",
@@ -1683,7 +1683,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recursive의 코딩 에이전트용; 드래프트 없음(반복)",
   "dl.preset.kolibri": "Aleph Alpha: 독일어 + 영어; 가장 무거운 프리셋",
   "dl.preset.qwopus": "APEX I-Balanced + 파일 내 MTP 헤드",
-  "dl.preset.inkling": "Thinking Machines의 looped-MoE; llama.cpp b12600+ 필요",
+  "dl.preset.inkling": "Thinking Machines의 looped-MoE; gfx906 미검증",
  },
  "zh": {
   "tab.models": "模型",
@@ -1784,7 +1784,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "Recursive 的编码代理模型；无草稿（重复）",
   "dl.preset.kolibri": "Aleph Alpha：德语 + 英语；最重的预设",
   "dl.preset.qwopus": "APEX I-Balanced + 文件内 MTP 头",
-  "dl.preset.inkling": "Thinking Machines 的 looped-MoE；需要 llama.cpp b12600+",
+  "dl.preset.inkling": "Thinking Machines 的 looped-MoE；gfx906 尚未验证",
  },
  "he": {
   "tab.models": "מודלים",
@@ -1885,7 +1885,7 @@ MODELS_OVERLAY = {
   "dl.preset.flint": "מודל של Recursive לסוכני קוד; בלי משיכה (חזרות)",
   "dl.preset.kolibri": "Aleph Alpha: גרמנית + אנגלית; הפריט הכבד ביותר",
   "dl.preset.qwopus": "APEX I-Balanced + ראש MTP בקובץ",
-  "dl.preset.inkling": "looped-MoE מ-Thinking Machines; נדרש llama.cpp b12600+",
+  "dl.preset.inkling": "looped-MoE של Thinking Machines; תמיכה ב-gfx906 לא נבדקה",
  }
 }
 

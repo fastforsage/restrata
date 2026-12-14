@@ -195,6 +195,27 @@ Promise.resolve().then(async () => {
     ["stack: легенда GiB", expHTML.includes("GiB")],
     ["stack: метки VRAM/RAM/SSD", expHTML.includes("VRAM") && expHTML.includes("RAM") && expHTML.includes("SSD")],
   ]) { console.log((ok ? "✓" : "✗"), name); if (!ok) bad++; }
+  // Live-скорость во время генерации/чтения не должна перекрываться старым done.
+  METRICS.live = { state: "generating", tok_s: 51.3, prefill_tok_s_mean: 150.2 };
+  timers[0]();
+  await new Promise(r => realSetTimeout(r, 30));
+  let liveHTML = byId["rp-speed"].innerHTML;
+  let liveOK = liveHTML.includes("51,3") && !liveHTML.includes("77,9");
+  console.log(liveOK ? "✓" : "✗", "live decode не заменяется предыдущим запросом");
+  if (!liveOK) bad++;
+  METRICS.live = { state: "reading", prefill_tok_s_mean: 234.5 };
+  timers[0]();
+  await new Promise(r => realSetTimeout(r, 30));
+  liveHTML = byId["rp-speed"].innerHTML;
+  liveOK = liveHTML.includes("235") && !liveHTML.includes("77,9");
+  console.log(liveOK ? "✓" : "✗", "live prefill не заменяется предыдущим запросом");
+  if (!liveOK) bad++;
+  METRICS.live = { state: "idle" };
+  timers[0]();
+  await new Promise(r => realSetTimeout(r, 30));
+  liveOK = byId["rp-speed"].innerHTML.includes("77,9");
+  console.log(liveOK ? "✓" : "✗", "после завершения показывается последний запрос");
+  if (!liveOK) bad++;
   if (errors.length) { console.log("timer errors:", errors); bad += errors.length; }
   // --- менеджер моделей ---
   const modelsHTML = collectHTML(byId["rp-models"], 0);

@@ -342,6 +342,14 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
         print("✓ fix-up: повторный патч снимает hidden со старой установки")
     else:
         print("✗ fix-up: hidden не снят"); bad += 1
+    # Обновление существующей вкладки замеров, без дублирования при повторе.
+    legacy = html3.replace(P.BENCH_QUALITY, "", 1)
+    fixed = P.patch_index(legacy, [])
+    fixed_again = P.patch_index(fixed, [])
+    if fixed.count('id="bench-quality-card"') == 1 and fixed_again.count('id="bench-quality-card"') == 1:
+        print("✓ fix-up: диагностика добавлена в существующую вкладку без дублей")
+    else:
+        print("✗ fix-up: диагностика не добавлена или дублируется"); bad += 1
     if "dl.unavailable" not in json.dumps(json.loads(
             (web / "locales" / "ru.json").read_text(encoding="utf-8"))):
         print("✗ ru.json: нет dl.unavailable"); bad += 1
@@ -371,7 +379,8 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
     # 18) вкладка Benchmark: кнопка, секция, benchmark.js, локали на 10 языках
     html4 = (web / "index.html").read_text(encoding="utf-8")
     for needle in ('id="tab-btn-benchmark"', 'data-tab="benchmark"', 'id="view-benchmark"',
-                   'src="web/benchmark.js"', 'id="bench-long"', 'id="bench-rows"'):
+                   'src="web/benchmark.js"', 'id="bench-long"', 'id="bench-rows"',
+                   'id="bench-quality"', 'id="bench-quality-report"'):
         if needle not in html4:
             print(f"✗ benchmark: в index.html нет {needle}"); bad += 1
     if not (web / "benchmark.js").is_file():

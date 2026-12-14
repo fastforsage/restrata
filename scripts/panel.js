@@ -551,7 +551,10 @@
     /* Hero Throughput (в духе майа-дашборда): decode последнего запроса из
        done-строки (#62), prefill — из сводки движка; без данных — live-вид
        из renderMetrics остаётся. */
-    if (s.decode_tps != null || s.prefill_tps != null) {
+    var liveSpeed = M && M.live || {};
+    var liveActive = (liveSpeed.state === "generating" && liveSpeed.tok_s > 0)
+      || (liveSpeed.state === "reading" && liveSpeed.prefill_tok_s_mean > 0);
+    if (!liveActive && (s.decode_tps != null || s.prefill_tps != null)) {
       var dec2 = s.decode_tps;
       set("rp-speed",
         '<div class="rp-hero">'
@@ -810,6 +813,8 @@
       .then(function (x) { clearTimeout(tmr); mPolling = false; M = x; mstate(""); render(); })
       .catch(function (e) {
         clearTimeout(tmr); mPolling = false;
+        // Не выдаём последнее live-значение за актуальное после обрыва опроса.
+        M = null; render();
         var m = (e && e.name === "AbortError") ? t("server did not respond within 8 s (under load?)") : ((e && e.message) || String(e));
         mstate(t("live metrics unavailable: {0}", m) + (String(m).indexOf("401") >= 0
           ? " " + t("server uses a non-default API key (1234): save yours in the Settings tab — the panel picks it up without reload") : ""));

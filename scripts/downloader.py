@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -183,7 +184,7 @@ PRESETS = {
                 "bytes": None,
                 "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
                 "min_disk_gb": 19, "size": "17.6 GB",
-                "note": "looped-MoE Thinking Machines; нужен llama.cpp b12600+",
+                "note": "looped-MoE Thinking Machines; запуск на gfx906 требует проверки",
                 "base": "Inkling-2-Mini",
                 "title": "Inkling 2 Mini", "quant": "IQ4_NL", "ctx": 1048576,
                 "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
@@ -194,7 +195,8 @@ CONFIG_LOCK = threading.Lock()   # ensure-конфигов (GET poll может 
 JOB = None            # текущая загрузка (dict) или None
 HISTORY = []          # последние завершённые
 CANCEL = threading.Event()
-_TOK_TRIED: dict = {}  # slug → время последней попытки извлечения токенизатора
+_TOK_TRIED: dict = {}  # путь токенизатора → время последней попытки
+_TOK_RUNNING: set = set()
 
 
 def _slug_of(fname: str) -> str:
@@ -204,65 +206,90 @@ def _slug_of(fname: str) -> str:
     return re.sub(r"[^a-z0-9._-]+", "-", slug).strip("-") or "model"
 
 
+def _extract_tokenizer(dest: str, out_dir: str) -> None:
+    """Extract in a private pack, then publish vocab last (the completeness marker)."""
+    try:
+        if not os.path.isfile(TOKENIZER_TOOL):
+            raise FileNotFoundError(f"инструмент токенизатора не найден: {TOKENIZER_TOOL}")
+        parent = os.path.dirname(os.path.abspath(out_dir))
+        os.makedirs(parent, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".tokenizer-", dir=parent) as tmp:
+            result = subprocess.run(
+                [sys.executable, TOKENIZER_TOOL, "--gguf", dest, "--out", tmp],
+                check=False, capture_output=True, text=True, timeout=300)
+            if result.returncode:
+                detail = (result.stderr or result.stdout or "нет вывода")[-1500:].strip()
+                raise RuntimeError(f"код {result.returncode}: {detail}")
+            generated = os.path.join(tmp, "tokenizer")
+            if not os.path.isfile(os.path.join(generated, "vocab.json")):
+                raise RuntimeError("инструмент завершился без tokenizer/vocab.json")
+            os.makedirs(out_dir, exist_ok=True)
+            names = os.listdir(generated)
+            for name in sorted(names, key=lambda n: n == "vocab.json"):
+                src, target = os.path.join(generated, name), os.path.join(out_dir, name)
+                if os.path.isfile(src):
+                    os.replace(src, target)
+            print(f"[downloader] токенизатор извлечён: {out_dir}", flush=True)
+    except Exception as e:  # noqa: BLE001 — ошибка видна в docker logs, повтор позже
+        print(f"[downloader] токенизатор не извлечён ({os.path.basename(dest)}): {e}", flush=True)
+    finally:
+        with CONFIG_LOCK:
+            _TOK_RUNNING.discard(out_dir)
+
+
 def _ensure_model_config(dest: str, display: str | None = None) -> None:
-    """Скачанный .gguf невидим для GET /api/models: discover() сканирует только
-    strata-*.json («модель = конфиг»). Пишем конфиг из шаблона и извлекаем
-    токенизатор — как entrypoint при switch — чтобы модель появилась в списке
-    и была доступна к загрузке (иначе «tokenizer is missing»)."""
+    """Register GGUF once; retry missing tokenizer even for an existing config."""
     slug = _slug_of(dest)
     cfg_path = os.path.join(WORK_DIR, f"strata-{slug}.json")
-    if os.path.isfile(cfg_path):
-        return
     with CONFIG_LOCK:
-        if os.path.isfile(cfg_path):
-            return
         try:
-            cands = [p for p in glob.glob(os.path.join(WORK_DIR, "strata-*.json"))
-                     if p != cfg_path]
-            if not cands:
-                print(f"[downloader] шаблон конфига не найден в {WORK_DIR} — "
-                      f"{os.path.basename(dest)} не зарегистрирована", flush=True)
-                return
-            cands.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-            with open(cands[0], encoding="utf-8-sig") as f:
-                cfg = json.load(f)
-            args = [str(a) for a in cfg.get("args", [])]
-            for i, a in enumerate(args):
-                if a == "--model" and i + 1 < len(args):
-                    args[i + 1] = dest
-                    break
+            if os.path.isfile(cfg_path):
+                with open(cfg_path, encoding="utf-8-sig") as f:
+                    cfg = json.load(f)
             else:
-                args = ["--model", dest, *args]
-            cfg["args"] = args
-            cfg["model_name"] = slug
-            cfg["display_name"] = display or os.path.splitext(os.path.basename(dest))[0]
-            cfg["tokenizer"] = os.path.join(PACKS_DIR, slug, "tokenizer")
-            cfg["log"] = f"/data/{slug}.log"
-            tmp = cfg_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, cfg_path)
-            print(f"[downloader] зарегистрирована модель: {cfg_path}", flush=True)
+                cands = [p for p in glob.glob(os.path.join(WORK_DIR, "strata-*.json"))
+                         if p != cfg_path]
+                if not cands:
+                    print(f"[downloader] шаблон конфига не найден в {WORK_DIR} — "
+                          f"{os.path.basename(dest)} не зарегистрирована", flush=True)
+                    return
+                cands.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+                with open(cands[0], encoding="utf-8-sig") as f:
+                    cfg = json.load(f)
+                args = [str(a) for a in cfg.get("args", [])]
+                for i, a in enumerate(args):
+                    if a == "--model" and i + 1 < len(args):
+                        args[i + 1] = dest
+                        break
+                else:
+                    args = ["--model", dest, *args]
+                for i, a in enumerate(args):
+                    if a == "--expert-profile" and i + 1 < len(args):
+                        args[i + 1] = os.path.join(PACKS_DIR, slug, "expert-profile.txt")
+                cfg["args"] = args
+                cfg["model_name"] = slug
+                cfg["display_name"] = display or os.path.splitext(os.path.basename(dest))[0]
+                cfg["tokenizer"] = os.path.join(PACKS_DIR, slug, "tokenizer")
+                cfg["log"] = f"/data/{slug}.log"
+                tmp = cfg_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f, ensure_ascii=False, indent=2)
+                os.replace(tmp, cfg_path)
+                print(f"[downloader] зарегистрирована модель: {cfg_path}", flush=True)
+            out_dir = cfg.get("tokenizer")
+            if not isinstance(out_dir, str) or not out_dir:
+                print(f"[downloader] не задан tokenizer в {cfg_path}", flush=True)
+                return
+            if os.path.isfile(os.path.join(out_dir, "vocab.json")):
+                return
+            now = time.monotonic()
+            if out_dir in _TOK_RUNNING or now - _TOK_TRIED.get(out_dir, float("-inf")) < 60:
+                return
+            _TOK_TRIED[out_dir] = now
+            _TOK_RUNNING.add(out_dir)
+            threading.Thread(target=_extract_tokenizer, args=(dest, out_dir), daemon=True).start()
         except Exception as e:  # noqa: BLE001 — сервис не должен умирать
-            print(f"[downloader] конфиг не создан для {dest}: {e}", flush=True)
-            return
-        # токенизатор — однократно; при ошибке повтор не чаще раза в минуту
-        out_dir = cfg["tokenizer"]
-        if not os.path.isfile(os.path.join(out_dir, "vocab.json")):
-            now = time.time()
-            if now - _TOK_TRIED.get(slug, 0) < 60:
-                return
-            _TOK_TRIED[slug] = now
-            if not os.path.isfile(TOKENIZER_TOOL):
-                print(f"[downloader] инструмент токенизатора не найден: {TOKENIZER_TOOL}", flush=True)
-                return
-            try:
-                subprocess.run(
-                    [sys.executable, TOKENIZER_TOOL, "--gguf", dest, "--out", out_dir],
-                    check=True, capture_output=True, timeout=300)
-                print(f"[downloader] токенизатор извлечён: {out_dir}", flush=True)
-            except Exception as e:  # noqa: BLE001
-                print(f"[downloader] токенизатор не извлечён ({slug}): {e}", flush=True)
+            print(f"[downloader] конфиг не обработан для {dest}: {e}", flush=True)
 
 
 def _ensure_present_configs() -> None:

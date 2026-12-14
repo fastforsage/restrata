@@ -231,6 +231,8 @@ class DiskRates:
 # «expert cache N -> M ... for the VRAM free now». Фронт делает дельту «до/после
 # замера»; чтение инкрементальное (от сохранённой позиции), при обрезке лога — пересчёт.
 _LOG_POS = 0
+_LOG_ID = None
+_LOG_PENDING = b""  # незавершённая строка между опросами
 _LOG_DONE = 0
 _LOG_EVICT = 0
 _LOG_TPS = None   # последний done-строкой tok/s/hit по ВСЕМУ файлу (окно в200 строк
@@ -240,41 +242,50 @@ _LOG_GIB_PER = None  # GiB на одного эксперта (из строки
 
 
 def log_counters() -> tuple[int, int]:
-    global _LOG_POS, _LOG_DONE, _LOG_EVICT, _LOG_TPS, _LOG_HIT, _LOG_REQ, _LOG_GIB_PER
+    global _LOG_POS, _LOG_ID, _LOG_PENDING, _LOG_DONE, _LOG_EVICT
+    global _LOG_TPS, _LOG_HIT, _LOG_REQ, _LOG_GIB_PER
     try:
-        size = os.path.getsize(LOG)
+        with open(LOG, "rb") as f:
+            st = os.fstat(f.fileno())
+            identity = (st.st_dev, st.st_ino)
+            if identity != _LOG_ID or st.st_size < _LOG_POS:
+                _LOG_ID, _LOG_POS, _LOG_PENDING = identity, 0, b""
+                _LOG_DONE, _LOG_EVICT = 0, 0
+                _LOG_TPS, _LOG_HIT, _LOG_REQ, _LOG_GIB_PER = None, None, None, None
+            f.seek(_LOG_POS)
+            chunk = f.read()
+            # Используем фактическую позицию, а не размер из stat: файл может
+            # пополняться между stat и read.
+            _LOG_POS = f.tell()
     except OSError:
         return _LOG_DONE, _LOG_EVICT
-    if size < _LOG_POS:  # лог обрезан/пересоздан — полный пересчёт
-        _LOG_POS, _LOG_DONE, _LOG_EVICT = 0, 0, 0
-        _LOG_TPS, _LOG_HIT, _LOG_REQ, _LOG_GIB_PER = None, None, None, None
-    if size > _LOG_POS:
-        try:
-            with open(LOG, "rb") as f:
-                f.seek(_LOG_POS)
-                chunk = f.read()
-            _LOG_DONE += chunk.count(b"done:")
-            _LOG_EVICT += chunk.count(b" for the VRAM free now")
-            _LOG_POS = size
-            txt = chunk.decode("utf-8", "replace")
-            for m in RE_TPS.finditer(txt):
-                _LOG_TPS = float(m.group(1))
-            for m in RE_HIT.finditer(txt):
-                _LOG_HIT = float(m.group(1))
-            for m in RE_ENG_REQ.finditer(txt):
-                _LOG_REQ = {"pp": float(m.group(2)), "tg": float(m.group(5)),
-                            "prompt": int(m.group(1)), "gen": int(m.group(3)),
-                            "gen_s": float(m.group(4)) / 1000.0}
-            for m in RE_GIB.finditer(txt):
-                c, g = int(m.group(1)), float(m.group(2))
-                if c > 0:
-                    _LOG_GIB_PER = g / c
-        except OSError:
-            pass
+    lines = (_LOG_PENDING + chunk).split(b"\n")
+    _LOG_PENDING = lines.pop()
+    for raw in lines:
+        txt = raw.decode("utf-8", "replace")
+        _LOG_DONE += txt.count("done:")
+        _LOG_EVICT += txt.count(" for the VRAM free now")
+        m = RE_TPS.search(txt)
+        if m:
+            _LOG_TPS = float(m.group(1))
+        m = RE_HIT.search(txt)
+        if m:
+            _LOG_HIT = float(m.group(1))
+        m = RE_ENG_REQ.search(txt)
+        if m:
+            _LOG_REQ = {"pp": float(m.group(2)), "tg": float(m.group(5)),
+                        "prompt": int(m.group(1)), "gen": int(m.group(3)),
+                        "gen_s": float(m.group(4)) / 1000.0}
+        m = RE_GIB.search(txt)
+        if m:
+            c, g = int(m.group(1)), float(m.group(2))
+            if c > 0:
+                _LOG_GIB_PER = g / c
     return _LOG_DONE, _LOG_EVICT
 
 
 def engine_snapshot() -> dict:
+    done_count, evict_count = log_counters()
     d: dict = {"loaded": False, "load_s": None, "experts": None, "decode_tps": None,
                "expert_hit_pct": None, "engine_nice": None,
                "vmlck_gib": None, "vmrss_gib": None, "vmswap_gib": None,
@@ -346,7 +357,7 @@ def engine_snapshot() -> dict:
         except (OSError, ValueError):
             pass
         break
-    d["done_count"], d["evict_count"] = log_counters()
+    d["done_count"], d["evict_count"] = done_count, evict_count
     return d
 
 

@@ -106,10 +106,10 @@ docker compose --env-file .env -f docker-compose.run.yml up -d
 
 | Пресет | Модель | Файл | Размер | Русский | Сильная сторона |
 |---|---|---|---|---|---|
-| `ornith` ⭐ | Ornith-1.5-35B-A3B-APEX-MTP | `APEX-MTP-I-Quality` | 23.7 ГБ | 8.5–9/10 | эталон движка, ровный баланс, SWE-bench Multilingual 71.4 |
+| `ornith` ⭐ | Ornith-1.5-35B-A3B-APEX-MTP | `APEX-MTP-I-Quality` | 23.7 ГБ | 8.5–9/10 | эталон движка, ровный баланс |
 | `nail` | Nail-Qwen3.6-35B-A3B-MTP | `UD-Q4_K_XL` | 22.9 ГБ | **10/10** | родные 201-язычные веса Qwen3.6 |
-| `kat` | KAT-Coder-V2.5-Dev-APEX-MTP | `I-Balanced` | 26.2 ГБ | 9/10 | RL-агент, брак tool-calls 0.28% |
-| `tiel` | Tiel-Coder-35B-A3B-MTP | `UD-Q4_K_XL` | 22.7 ГБ | 7.5–8/10 | лидер SWE-bench Live (48%), максимум скорости |
+| `kat` | KAT-Coder-V2.5-Dev-APEX-MTP | `I-Balanced` | 26.2 ГБ | 9/10 | RL-агент для задач программирования |
+| `tiel` | Tiel-Coder-35B-A3B-MTP | `UD-Q4_K_XL` | 22.7 ГБ | 7.5–8/10 | модель для задач программирования |
 
 Переключение: `./manage.sh switch nail` (докачает при необходимости и перезапустит). Хотите сравнить с **основным** движком Strata (образ `xxdoman/strata-mi50`, другой prefill-стек) — готов A/B-стенд: [`INSTALL.md §10`](./INSTALL.md#10-ab-тест-основной-движок-strata-образ-xxdomanstrata-mi50) + `docker-compose.ab-xxdoman.yml`.
 
@@ -155,6 +155,8 @@ API Key `none` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `1310
 - ✅ **Каталог**: 16 пресетов в шелле и в вебе, включая `qwopus` (Qwopus3.6 APEX-MTP) и `inkling` (Inkling 2 Mini).
 
 ## Планы
+
+План поддержки Qwen3.5 и Qwen4 для стенда MI50 **16 ГБ VRAM + 32 ГБ системной RAM**: [docs/ROADMAP.md](./docs/ROADMAP.md). Запуск и размещение новых моделей требуют проверки.
 
 - 📋 **§9.7 rocBLAS** — хвост профиля + статус `--expert-swaps` в документации (INSTALL:301/401);
 - 📋 **maya-роадмап** (P1–P3): MTP/n-gram, PREFILL/EVICT-оптимизации, NVMe-вытеснение, GSQ-RCO/multi-GPU, vision/mmproj;
