@@ -33,6 +33,8 @@ global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
     "dl.done": "готово", "dl.checking": "проверяю sha256…", "dl.cancelled": "отменено", "dl.failed": "не удалось",
     "dl.needrepo": "Выберите пресет или укажите репозиторий org/repo и имя .gguf файла.",
     "dl.unavailable": "Сервис скачивания недоступен — выполните ./manage.sh restart.",
+    "dl.pollerror": "Не удалось получить статус скачивания; повторяю. Загрузка может продолжаться.",
+    "dl.displayerror": "Статус скачивания получен, но не удалось его отобразить.",
     "dl.disk": "Свободно {free} GB из {total} GB",
     "dl.left": "осталось {v}",
     "dl.desc.repo": "Репозиторий", "dl.desc.need": "Нужно места", "dl.desc.note": "Описание",
@@ -57,7 +59,8 @@ global.document = { getElementById: (id) => byId[id] || null, hidden: false,
   addEventListener(type, fn) { (global.document._h = global.document._h || {})[type] = fn; } };
 global.sessionStorage = { getItem(){ return null; } };
 global.localStorage = { getItem(){ return null; } };
-global.setInterval = () => 1;
+const intervals = [];
+global.setInterval = (fn, ms) => { intervals.push({fn, ms}); return intervals.length; };
 const posts = [];
 let PAYLOAD = { current: "m1", models: [
   { id: "m1", display_name: "Ornith 35B", status: "loaded", current: true, params_total: 35e9, params_active: 3e9, quantization: "4bit", context: 32768, size_label: "23 GiB", vram_gb: { least: 12, all: 20 }, ram_gb: 24,
@@ -298,17 +301,41 @@ global.fetch = async (u, opts) => {
     console.log(delOk ? "✓" : "✗", "Удалить: confirm → POST delete {model:m2} → «удалена»");
     if (!delOk) bad++;
   }
-  // сервис недоступен: карточка НЕ прячется, сообщение локализовано
-  FAIL_DL = true;
-  const docClick = document._h && document._h.click;
-  if (docClick) {
-    await docClick({ target: { closest: (sel) => (String(sel).indexOf("models") >= 0 ? {} : null) } });
-    await new Promise(r => realSetTimeout(r, 40));
-    const visOk = byId["dl-card"].hidden === false
-      && byId["dl-msg"].textContent.includes("недоступен");
-    console.log(visOk ? "✓" : "✗", "downloader недоступен: карточка видна + dl.unavailable (RU)");
-    if (!visOk) bad++;
-  } else console.log("✗ нет document click-обработчика"), bad++;
+  // A transient poll failure does not claim the download service stopped;
+  // repeated failures remain visible, and the fixed timer recovers automatically.
+  const timer = intervals.find(x => x.ms === 2000);
+  if (timer) {
+    FAIL_DL = true;
+    timer.fn(); await new Promise(r => realSetTimeout(r, 20));
+    const transient = !byId["dl-msg"].textContent.includes("Не удалось получить статус");
+    timer.fn(); await new Promise(r => realSetTimeout(r, 20));
+    timer.fn(); await new Promise(r => realSetTimeout(r, 20));
+    const repeated = byId["dl-card"].hidden === false
+      && byId["dl-msg"].textContent.includes("Загрузка может продолжаться")
+      && !byId["dl-msg"].textContent.includes("restart");
+    FAIL_DL = false;
+    DL.job.bytes_done = 6e9;
+    DL.job.pct = 6;
+    timer.fn(); await new Promise(r => realSetTimeout(r, 20));
+    const recovered = !byId["dl-msg"].textContent && byId["dl-status"].textContent.includes("6%");
+    console.log(transient && repeated && recovered ? "✓" : "✗", "poll: временный сбой, предупреждение и восстановление");
+    if (!(transient && repeated && recovered)) bad++;
+
+    // An exception in UI rendering is not reported as a network failure.
+    const statusEl = byId["dl-status"];
+    const oldText = statusEl.textContent;
+    Object.defineProperty(statusEl, "textContent", {configurable: true, set() { throw new Error("test render"); }});
+    const savedError = console.error;
+    console.error = () => {};
+    timer.fn(); await new Promise(r => realSetTimeout(r, 20));
+    console.error = savedError;
+    const displayError = byId["dl-msg"].textContent.includes("не удалось его отобразить")
+      && !byId["dl-msg"].textContent.includes("недоступен");
+    Object.defineProperty(statusEl, "textContent", {configurable: true, writable: true, value: oldText});
+    timer.fn(); await new Promise(r => realSetTimeout(r, 20));
+    console.log(displayError && !byId["dl-msg"].textContent ? "✓" : "✗", "ошибка отрисовки и последующее восстановление");
+    if (!displayError || byId["dl-msg"].textContent) bad++;
+  } else console.log("✗ нет таймера повторного опроса"), bad++;
   console.log(bad === 0 ? "SMOKE OK" : "SMOKE FAIL (" + bad + ")");
   process.exit(bad ? 1 : 0);
 })().catch(e => { console.error("ASYNC FAIL:", e); process.exit(1); });

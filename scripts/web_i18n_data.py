@@ -1904,6 +1904,10 @@ MODELS_OVERLAY = {
 # Вкладка «Замеры» (Benchmark, scripts/benchmark.js): кнопки прогона и подсказка.
 # Granite GGUF can be downloaded, but this build has no matching backend.
 for _lang, _values in MODELS_OVERLAY.items():
+    _values["dl.pollerror"] = ("Не удалось получить статус скачивания; повторяю. Загрузка может продолжаться."
+                               if _lang == "ru" else "Download status unavailable; retrying. The download may still be running.")
+    _values["dl.displayerror"] = ("Статус скачивания получен, но не удалось его отобразить."
+                                  if _lang == "ru" else "Download status received, but could not be displayed.")
     _values["dl.preset.flint"] = ("Flint v1.1: кодинг; запуск Q4_K_M на MI50 и русский не проверены"
                                    if _lang == "ru" else
                                    "Flint v1.1 coding model; Q4_K_M on MI50 and Russian are untested")
