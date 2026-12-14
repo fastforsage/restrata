@@ -337,3 +337,25 @@ index fb201e4..9fb9e24 100644
      if (!mtp_head_sub_) {
          q4_draft_head_indexed_gemv(output_.p, output_.type, mtp_dvocab_, xn_, xq_, logits, n_embd_,
                                     mtp_head_rows_, rows, st_);
+--- a/engine/cmake/strata_poly.cmake
++++ b/engine/cmake/strata_poly.cmake
+@@ -850,7 +850,7 @@
+   if(TARGET poly_dflash2_test)
+     target_sources(poly_dflash2_test PRIVATE src/poly/draft_head_screen.cu)
+   endif()
+-  if(STRATA_ENABLE_CUDA)
++  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
+     set_source_files_properties(src/poly/draft_head_screen.cu PROPERTIES COMPILE_OPTIONS --use_fast_math)
+   endif()
+   if(STRATA_BUILD_TESTS)
+--- a/engine/src/poly/engine.cpp
++++ b/engine/src/poly/engine.cpp
+@@ -8493,7 +8493,7 @@
+     // allocation each (kv_alloc()) and the expert cache still gives VRAM to other programs and takes it back
+     // (mind_vram()): refilled in one allocation instead, it only ever got smaller.
+     ck(cudaGetDevice(&device_), "cudaGetDevice");
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_SYCL)
++#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_SYCL)
+     // Apply GPU stack trimming BEFORE any kernel launches or CUDA graph captures (e.g. load_block_drafter() /
+     // DFlash2 prepare_graphs()): on CUDA 12.x, changing cudaLimitStackSize after a cudaGraphExec_t is instantiated
+     // invalidates the graph's stack backing store and causes unspecified launch failure on cudaGraphLaunch.
