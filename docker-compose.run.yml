@@ -50,6 +50,8 @@ services:
 
       # --- Параметры сервера и модели (все опциональны, есть автоопределение) ---
       STRATA_PORT: "${STRATA_PORT:-8085}"
+      # Локальное отображение времени в контейнере (часы синхронизируются хостом):
+      TZ: "${STRATA_TZ:-UTC}"
       # Путь к .gguf внутри /models (например /models/Tiel-Coder-35B-A3B-MTP-UD-IQ3_XXS.gguf).
       # Если пусто — автоматически выбирается первый найденный .gguf в /models (кроме mmproj/draft):
       STRATA_MODEL: "${STRATA_MODEL:-}"
