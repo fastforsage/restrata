@@ -153,15 +153,13 @@ PRESETS = {
               "base": "LFM2.5-24B-A2B",
               "title": "LFM2.5-24B-A2B", "quant": "UD-Q4_K_XL", "ctx": 131072,
               "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
-    "flint": {"repo": "unsloth/flint-GGUF",
-              "file": "flint-UD-Q3_K_XL.gguf",
-              "bytes": 18494977472,
-              "sha256": "91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c",
-              "min_disk_gb": 21, "size": "18.5 GB",
-              "note": "модель Recursive для кодер-агентов; без черновика (повторы)",
-              "base": "Flint40B-A2.5B",
-              "title": "Flint40B-A2.5B", "quant": "UD-Q3_K_XL", "ctx": 131072,
-              "speed": None, "ru": None, "mtp": False, "purpose": "coder-agent"},
+    "flint": {"repo": "Xylolabs/flint-v1.1-GGUF",
+              "file": "flint-v1.1-Q4_K_M.gguf", "bytes": 24166841600,
+              "sha256": "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe",
+              "min_disk_gb": 27, "size": "24.2 GB",
+              "note": "Flint v1.1 для кодинга; запуск Q4_K_M на MI50 и русский не проверены",
+              "base": "Flint 1.1 40B-A2.5B", "title": "Flint v1.1", "quant": "Q4_K_M",
+              "ctx": None, "speed": None, "ru": None, "mtp": None, "purpose": "coder-agent"},
     "kolibri": {"repo": "Hob-forge/Kolibri-1-GGUF",
                 "file": "Kolibri-1-Q2_K.gguf",
                 "bytes": 28634017760,
@@ -267,16 +265,17 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                 with open(cfg_path, encoding="utf-8-sig") as f:
                     cfg = json.load(f)
             else:
-                # LeanQwen is experimental: never inherit unrelated model tuning,
-                # 128K contexts or expert-skipping settings from the newest config.
-                lean_file = PRESETS["leanqwen"]["file"]
-                if os.path.basename(dest) == lean_file:
+                # Each experimental architecture gets conservative independent
+                # settings instead of inheriting another model's 128K/tuning flags.
+                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4")}
+                safe_model = safe_files.get(os.path.basename(dest))
+                if safe_model:
                     cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
                            "cwd": "/workspace/terminal", "lib_dirs": ["/opt/rocm/lib"],
                            "host": "0.0.0.0", "port": int(os.environ.get("STRATA_PORT", "8085")),
                            "args": ["--model", dest, "--max-context", "8192",
                                     "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
-                                    "--kv", "q8_0"],
+                                    "--kv", "fp16" if safe_model == "gemma4" else "q8_0"],
                            "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}
                 else:
                     cands = [p for p in glob.glob(os.path.join(WORK_DIR, "strata-*.json"))

@@ -67,6 +67,20 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         dl._ensure_model_config(str(granite))
         self.assertFalse((Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(granite))}.json").exists())
 
+    def test_flint_and_gemma_receive_separate_safe_configs(self):
+        for preset, kv in [('flint', 'q8_0'), ('gemma4', 'fp16')]:
+            model = self.root / dl.PRESETS[preset]['file']
+            model.write_bytes(b'GGUF')
+            dl._ensure_model_config(str(model))
+            self.wait()
+            cfg = json.loads((Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json").read_text())
+            args = cfg['args']
+            self.assertEqual(args[args.index('--max-context') + 1], '8192')
+            self.assertEqual(args[args.index('--kv') + 1], kv)
+            self.assertEqual(args[args.index('--conversation-cache-mib') + 1], '0')
+            self.assertEqual(cfg['env']['STRATA_ROUTE_TAIL_SKIP'], '0')
+            self.assertNotIn('custom', cfg)
+
     def test_leanqwen_config_does_not_inherit_other_model(self):
         lean = self.root / dl.PRESETS['leanqwen']['file']
         lean.write_bytes(b'GGUF')
