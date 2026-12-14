@@ -123,7 +123,10 @@ def main():
               and pres.get("gemma4", {}).get("base") == "Gemma426B-A4B"
               and pres.get("lfm25", {}).get("bytes") == 14876901632
               and pres.get("flint", {}).get("purpose") == "coder-agent"
-              and pres.get("flint", {}).get("quant") == "UD-Q3_K_XL"
+              and pres.get("flint", {}).get("quant") == "Q4_K_M"
+              and pres.get("flint", {}).get("repo") == "Xylolabs/flint-v1.1-GGUF"
+              and pres.get("flint", {}).get("bytes") == 24166841600
+              and pres.get("flint", {}).get("sha256") == "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe"
               and pres.get("kolibri", {}).get("purpose") == "multilingual"
               and pres.get("kolibri", {}).get("sha256", "").startswith("de2fac52")
               and pres.get("inkling", {}).get("file") == "Inkling-2-Mini-IQ4_NL.gguf"
