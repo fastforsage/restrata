@@ -274,7 +274,7 @@
      здесь — штатный POST /api/models/load, как в карточке выше */
   function dlLoad(name) {
     var p = DL_PRESETS && DL_PRESETS[name];
-    if (!p || !p.exists) return;
+    if (!p || !p.exists || p.download_only) return;
     dlMsg("", "");
     dlApi("POST", "/api/models/load", { model: modelSlug(p.file || name) })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
@@ -336,7 +336,9 @@
     DL_PRESETS = presets || null;
     var box = document.getElementById("dl-presets");
     if (!box) return;
-    var names = Object.keys(presets || {});
+    // Curated download table only; existing installed models remain untouched.
+    var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "granite4"];
+    var names = Object.keys(presets || {}).filter(function (name) { return allowed.indexOf(name) >= 0; });
     if (DL_SORT.col) {
       var col = null;
       for (var i = 0; i < DL_COLS.length; i++) if (DL_COLS[i].key === DL_SORT.col) col = DL_COLS[i];
@@ -353,9 +355,10 @@
     var rows = names.map(function (name) {
       var p = presets[name];
       var nameCell = '<td class="dl-t-name"><strong>' + esc(p.title || name) + "</strong>"
+        + (p.download_only ? '<span class="m-chip">' + esc(tr("dl.downloadonly", "Download only")) + '</span>' : "")
         + (p.exists ? '<span class="m-chip dl-exists">' + esc(tr("dl.downloaded", "downloaded")) + "</span>"
-             + '<button type="button" class="st-btn dl-load" data-dl-load="' + esc(name) + '">'
-             + esc(tr("models.load", "Load")) + "</button>" : "")
+             + (p.download_only ? "" : '<button type="button" class="st-btn dl-load" data-dl-load="' + esc(name) + '">'
+             + esc(tr("models.load", "Load")) + "</button>") : "")
         + '<div class="dl-t-sub">' + esc(p.file || name) + "</div></td>";
       var cells = DL_COLS.filter(function (c) { return c.key !== "name"; })
         .map(function (c) { return "<td>" + presetCell(c, p) + "</td>"; }).join("");

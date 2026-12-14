@@ -40,7 +40,7 @@ global.window = { StrataI18n: { lang: "ru", tr: (k, en, vars) => {
     "dl.th.speed": "Скорость, ток/с", "dl.th.mtp": "MTP", "dl.th.ru": "Русский", "dl.th.purpose": "Назначение",
     "dl.purpose.universal": "универсал", "dl.purpose.multilingual": "мультиязык", "dl.purpose.coder-agent": "кодер-агент",
     "dl.purpose.coder": "кодер", "dl.downloaded": "скачана", "dl.already": "Модель уже скачана",
-    "dl.preset.ornith": "4–6 bit + MTP, по умолчанию", "dl.preset.kat": "RL-агент + MTP",
+    "dl.preset.ornith": "4–6 bit + MTP, по умолчанию", "dl.preset.gemma4": "RL-агент + MTP",
     "dl.switching": "Переключаю…",
     "models.desc.title": "Описание модели", "models.desc.id": "Идентификатор",
     "models.desc.file": "Файл", "models.desc.path": "Путь", "models.desc.status": "Статус",
@@ -71,11 +71,13 @@ let PAYLOAD = { current: "m1", models: [
 let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, presets: {
   leanqwen: { repo: "headroomlabs/LeanQwen-35B-A3B-GGUF", file: "LeanQwen-35B-A3B-Q4_K_M.gguf", size:"36.1 GB", min_disk_gb:39, bytes:36107027744,
     note:"Экспериментально: русский язык и работа на MI50 не проверены", title:"LeanQwen 35B A3B", base:"Qwen4-35B-A3B", quant:"Q4_K_M", ctx:null, speed:null, ru:null, mtp:null, purpose:"coder-agent", exists:false },
+  unused: { title: "Unused", file: "unused.gguf", exists: false },
+  granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Только скачивание", exists: true, download_only: true },
   ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
             exists: true, title: "Ornith-1.5 APEX-MTP-I Quality", quant: "4–6 bit", ctx: 131072,
             speed: "59–62", ru: "8.5–9/10", mtp: true, purpose: "universal",
             base: "Qwen3.6-35B-A3B" },
-  kat: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28,
+  gemma4: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28,
          exists: false, title: "KAT-Coder-V2.5-Dev APEX-MTP", quant: null, ctx: 131072,
          speed: null, ru: "9/10", mtp: true, purpose: "coder-agent",
          base: "Qwen3.6-35B-A3B" },
@@ -142,7 +144,9 @@ global.fetch = async (u, opts) => {
   const chipsOk = chips.includes('data-preset="ornith"') && chips.includes("23.7 GB")
     && chips.includes("128k") && chips.includes("59–62") && chips.includes("8.5–9/10")
     && chips.includes("универсал") && chips.includes("скачана")
-    && chips.includes('data-preset="kat"') && chips.includes("26.2 GB")
+    && !chips.includes('data-preset="unused"') && chips.includes('data-preset="granite4"')
+    && !chips.includes('data-dl-load="granite4"')
+    && chips.includes('data-preset="gemma4"') && chips.includes("26.2 GB")
     && chips.includes("9/10") && chips.includes("кодер-агент")
     && chips.includes('data-sort-col="size"') && chips.includes('data-sort-col="base"')
     && chips.includes("Ornith-1.5 APEX-MTP-I Quality") && chips.includes("Qwen3.6-35B-A3B")
@@ -154,15 +158,15 @@ global.fetch = async (u, opts) => {
   const hCard = byId["dl-card"]._h.click;
   if (hCard) {
     const dlPosts = () => posts.filter(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0).length;
-    // сортировка по шапке: «Размер» asc → ▲, повторно → desc (kat раньше ornith)
+    // сортировка по шапке: «Размер» asc → ▲, повторно → desc (gemma4 раньше ornith)
     await hCard({ target: { getAttribute: (a) => (a === "data-sort-col" ? "size" : null), closest: () => null } });
     const ascHtml = byId["dl-presets"].innerHTML;
     const ascOk = /<th class="sorted" data-sort-col="size">[^<]*▲/.test(ascHtml)
-      && ascHtml.indexOf('data-preset="ornith"') < ascHtml.indexOf('data-preset="kat"');
+      && ascHtml.indexOf('data-preset="ornith"') < ascHtml.indexOf('data-preset="gemma4"');
     await hCard({ target: { getAttribute: (a) => (a === "data-sort-col" ? "size" : null), closest: () => null } });
     const descHtml = byId["dl-presets"].innerHTML;
     const descSOk = /<th class="sorted" data-sort-col="size">[^<]*▼/.test(descHtml)
-      && descHtml.indexOf('data-preset="kat"') < descHtml.indexOf('data-preset="ornith"');
+      && descHtml.indexOf('data-preset="gemma4"') < descHtml.indexOf('data-preset="ornith"');
     console.log(ascOk && descSOk ? "✓" : "✗", "сортировка по «Размер»: asc ▲ / desc ▼, порядок строк");
     if (!(ascOk && descSOk)) bad++;
     // LeanQwen: explicit download choice, source links and untested-Russian warning.
@@ -186,10 +190,10 @@ global.fetch = async (u, opts) => {
       if (!alOk) bad++;
     } else console.log("✗ нет обработчика кнопки dl-custom-start"), bad++;
     const before = dlPosts();
-    await hCard({ target: { getAttribute: (a) => (a === "data-preset" ? "kat" : null), closest: () => null } });
+    await hCard({ target: { getAttribute: (a) => (a === "data-preset" ? "gemma4" : null), closest: () => null } });
     await new Promise(r => realSetTimeout(r, 10));
     const chipsHtml = byId["dl-presets"].innerHTML;
-    const selOk = /data-preset="kat"[^>]*class="sel"/.test(chipsHtml);
+    const selOk = /data-preset="gemma4"[^>]*class="sel"/.test(chipsHtml);
     const dsc = byId["dl-desc"];
     const descOk = dsc.hidden === false && dsc.innerHTML.includes("k/r")
       && dsc.innerHTML.includes("RL-агент") && dsc.innerHTML.includes("Репозиторий")
@@ -205,16 +209,16 @@ global.fetch = async (u, opts) => {
       await hStart2({});
       await new Promise(r => realSetTimeout(r, 30));
       const p = posts.find(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0);
-      const okP = !!p && p.body && p.body.preset === "kat";
+      const okP = !!p && p.body && p.body.preset === "gemma4";
       const cleared = !byId["dl-presets"].innerHTML.includes('class="sel"') && dsc.hidden === true;
-      console.log(okP && cleared ? "✓" : "✗", "кнопка Скачать → POST {preset:kat}, выбор сброшен"
+      console.log(okP && cleared ? "✓" : "✗", "кнопка Скачать → POST {preset:gemma4}, выбор сброшен"
         + (okP ? "" : " [post]") + (cleared ? "" : " [sel]"));
       if (!(okP && cleared)) bad++;
     } else console.log("✗ нет обработчика кнопки Скачать"), bad++;
     // кнопка «Загрузить» — только у скачанной строки; клик → POST /api/models/load
     const chipsLd = byId["dl-presets"].innerHTML;
-    const btnOk = chipsLd.includes('data-dl-load="ornith"') && !chipsLd.includes('data-dl-load="kat"');
-    console.log(btnOk ? "✓" : "✗", "кнопка Загрузить только у скачанной (ornith есть, kat нет)");
+    const btnOk = chipsLd.includes('data-dl-load="ornith"') && !chipsLd.includes('data-dl-load="gemma4"');
+    console.log(btnOk ? "✓" : "✗", "кнопка Загрузить только у скачанной (ornith есть, gemma4 нет)");
     if (!btnOk) bad++;
     await hCard({ target: { getAttribute: (a) => (a === "data-dl-load" ? "ornith" : null), closest: () => null } });
     await new Promise(r => realSetTimeout(r, 15));
@@ -228,7 +232,7 @@ global.fetch = async (u, opts) => {
   } else console.log("✗ нет click-обработчика dl-card"), bad++;
   // прогресс: имя + проценты
   const progOk = byId["dl-progress"].hidden === false && byId["dl-status"].textContent.includes("5%")
-    && byId["dl-name"].textContent.includes("kat");
+    && byId["dl-name"].textContent.includes("gemma4");
   console.log(progOk ? "✓" : "✗", "прогресс-бар: имя + %");
   if (!progOk) bad++;
   // прогресс: скачано/осталось/скорость

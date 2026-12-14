@@ -342,6 +342,14 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
         print("✓ fix-up: повторный патч снимает hidden со старой установки")
     else:
         print("✗ fix-up: hidden не снят"); bad += 1
+    # TTRACE remains in the DOM for upstream JS but is hidden, including on upgrades.
+    old = html3.replace('<style id="restrata-hide-ttrace">.st-tab[data-tab="ttrace"]{display:none!important}</style>', '')
+    upgraded = P.patch_index(old, [])
+    upgraded_again = P.patch_index(upgraded, [])
+    if upgraded_again.count('id="restrata-hide-ttrace"') != 1 or '.st-tab[data-tab="ttrace"]{display:none!important}' not in upgraded_again:
+        print("✗ TTRACE hide migration"); bad += 1
+    else:
+        print("✓ TTRACE hidden after upgrade without duplicate CSS")
     # Обновление существующей вкладки замеров, без дублирования при повторе.
     legacy = html3.replace(P.BENCH_QUALITY, "", 1)
     fixed = P.patch_index(legacy, [])
