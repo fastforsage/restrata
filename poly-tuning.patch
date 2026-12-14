@@ -1,6 +1,8 @@
+diff --git a/engine/cmake/strata_poly.cmake b/engine/cmake/strata_poly.cmake
+index 1720740..d6ec595 100644
 --- a/engine/cmake/strata_poly.cmake
 +++ b/engine/cmake/strata_poly.cmake
-@@ -227,6 +227,12 @@
+@@ -418,6 +418,12 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
    target_link_libraries(poly_expert_parity PRIVATE strata_poly_mmq strata_kernels strata_quant
                                                    ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target}
                                                    Threads::Threads)
@@ -12,4 +14,4 @@
 +  target_link_libraries(tune_rocblas_poly PRIVATE hip::host roc::rocblas)
    # a read with the draft block repeats bit for bit; needs the model file, so it is run by hand:
    # poly_draft_race_test MODEL.gguf [RUNS] [LAYER_SPLIT]
-   add_executable(poly_draft_race_test src/poly/draft_race_test.cpp src/poly/engine.cpp src/poly/expert_card.cpp src/poly/glm5next.cpp
+   add_executable(poly_draft_race_test src/poly/draft_race_test.cpp src/poly/engine.cpp src/poly/basinkv.cpp src/poly/expert_card.cpp src/poly/glm5next.cpp

@@ -37,7 +37,7 @@ WORKDIR /workspace
 COPY . /workspace/
 
 ARG POLYSTRATA_REPO=https://github.com/simplexai-labs/PolyStrata.git
-ARG POLYSTRATA_COMMIT=42e489d145aaf4430b54f2c58679be27d45faf17
+ARG POLYSTRATA_COMMIT=88dcc0ab182b7d8c4f74eea74d8712d57bbb4d9d
 ARG BUILD_JOBS=
 
 # Если контекст сборки содержит только обёртку restrata (как в GitHub Actions),
@@ -63,6 +63,10 @@ RUN set -eux; \
     if ! git apply --reverse --check /workspace/poly-rocblas-gemm.patch >/dev/null 2>&1; then \
       git apply --check /workspace/poly-rocblas-gemm.patch; \
       git apply /workspace/poly-rocblas-gemm.patch; \
+    fi; \
+    if ! git apply --reverse --check /workspace/poly-hipfix.patch >/dev/null 2>&1; then \
+      git apply --check /workspace/poly-hipfix.patch; \
+      git apply /workspace/poly-hipfix.patch; \
     fi
 
 # Сборка strata-poly под gfx906 (wave64 compat layer: STRATA_HIP_GFX906=ON, STRATA_ENABLE_HIP=OFF).

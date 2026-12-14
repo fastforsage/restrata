@@ -1,0 +1,339 @@
+diff --git a/engine/src/poly/qwen4_kv_nvfp4.hpp b/engine/src/poly/qwen4_kv_nvfp4.hpp
+index fb201e4..9fb9e24 100644
+--- a/engine/src/poly/qwen4_kv_nvfp4.hpp
++++ b/engine/src/poly/qwen4_kv_nvfp4.hpp
+@@ -13,6 +13,17 @@
+ // exact (0.0 rounding error) in IEEE FP16.
+ #pragma once
+ 
++// restrata: fattn.cu reaches this header (fattn.cu:8) before any HIP runtime include; clang defines __HIPCC__
++// from the first line, so STRATA_POLY_NVFP4_HD below expands to __host__ __device__ __forceinline__ with neither
++// the macros nor <cstdint> names known yet. Pull the runtime in here and define the spelling HIP lacks.
++#if defined(__HIPCC__) && !defined(STRATA_POLY_NVFP4_HIP_FIX)
++#define STRATA_POLY_NVFP4_HIP_FIX 1
++#include <hip/hip_runtime.h>
++#ifndef __forceinline__
++#define __forceinline__ __attribute__((always_inline)) inline
++#endif
++#endif
++
+ #include <cmath>
+ #include <cstddef>
+ #include <cstdint>
+--- a/engine/cmake/strata_poly.cmake
++++ b/engine/cmake/strata_poly.cmake
+@@ -263,7 +263,7 @@
+   endif()
+   target_link_libraries(strata_poly_mmq PUBLIC strata_poly_cpu_iq8)
+ 
+-  if(STRATA_ENABLE_CUDA)
++  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
+     # Opt-in Qwen4 CUDA SM80+ kernels (QSA v3 TC attention, GDN prompt, QSA select v2).
+     # qwen4_qsa_tc.cu is built as an OBJECT library with 12x -> 12xa so Blackwell sm_120a uses native
+     # cvt.rn.f16x2.e2m1x2 PTX while sm_80/sm_89 use the branchless __byte_perm path.
+@@ -296,7 +296,7 @@
+                                          src/poly/qwen4_lm_head_sm120.cu src/poly/dense_tc.cu src/poly/inkling2.cu
+                                          src/poly/dflash2_poly.cu src/poly/kernels.cu src/poly/kernels_dsv4.cu
+                                          src/poly/wide_mmvq.cu)
+-  if(STRATA_ENABLE_CUDA)
++  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
+     target_sources(strata_poly_kernels PRIVATE $<TARGET_OBJECTS:strata_poly_fp8_mxfp8_obj>)
+   else()
+     target_sources(strata_poly_kernels PRIVATE src/poly/hc_fp8.cu src/poly/moe_mxfp8.cu)
+@@ -313,7 +313,7 @@
+   set(_strata_poly_stack_header "${_strata_poly_stack_dir}/poly_stack_limit.hpp")
+   set(_strata_poly_stack_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake/poly_kernel_stack.cmake")
+   set(_strata_poly_stack_enabled OFF)
+-  if(STRATA_ENABLE_CUDA)
++  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
+     find_program(_strata_poly_cuobjdump NAMES cuobjdump HINTS "${CUDAToolkit_BIN_DIR}")
+     set(_strata_poly_stack_libs strata_poly_kernels strata_poly_mmq strata_poly_moe_grouped strata_poly_qwen4_opt)
+     if(TARGET strata_gdn_mma)
+--- a/engine/src/poly/qwen4.cpp
++++ b/engine/src/poly/qwen4.cpp
+@@ -273,7 +273,7 @@
+         lm_head_sm120_ = nullptr;
+     }
+ #endif
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     if (prev_b6_rows_ >= 0) kernels::native_mmvq_set_b6_rows(prev_b6_rows_);
+ #endif
+     if (df2_ && df2_->rounds > 0) {
+@@ -361,7 +361,7 @@
+     if (nvfp4_kv()) {
+ #if defined(STRATA_GPU_METAL)
+         throw std::runtime_error("--kv nvfp4 requires an NVIDIA CUDA SM80+ GPU; it is not supported on Metal");
+-#elif defined(STRATA_USE_HIP)
++#elif (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+         throw std::runtime_error("--kv nvfp4 requires an NVIDIA CUDA SM80+ GPU; it is not supported on AMD HIP");
+ #elif defined(STRATA_GPU_SYCL)
+         throw std::runtime_error("--kv nvfp4 requires an NVIDIA CUDA SM80+ GPU; it is not supported on Intel SYCL");
+@@ -726,7 +726,7 @@
+ #if !defined(STRATA_GPU_METAL)
+     {
+         const char* v = std::getenv("STRATA_QWEN4_BELL");
+-#if !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_SYCL)
++#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(STRATA_GPU_SYCL)
+         bells_on_ = !(v && v[0] == '0');
+ #else
+         bells_on_ = v && v[0] == '1';
+@@ -752,7 +752,7 @@
+ #else
+         ro_verify_en_ = !(rv && rv[0] == '0');
+ #endif
+-#if !defined(STRATA_USE_HIP)
++#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+         const char* tv = std::getenv("STRATA_POLY_TREE");
+         tree_force_ = (tv && tv[0] == '1');
+         tree_en_ = !(tv && tv[0] == '0');
+@@ -766,7 +766,7 @@
+         if (const char* e = std::getenv("STRATA_POLY_TREE_WIDTH"); e && *e) tree_width_ = std::atoi(e);
+     }
+ #endif
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     // In a prompt's read of several calls, a call's row tables go to the card by a kernel, not behind the experts'
+     // copies, as Inkling 2's (kernel_tables_): the same tables reach the same buffers.  STRATA_QWEN4_KERNEL_TABLES=0
+     // turns it off.
+@@ -775,7 +775,7 @@
+         kernel_tables_ = !(v && v[0] == '0');
+     }
+ #endif
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     // Enable B6=2 (bitwise-exact 2-row-per-block multi-column MMVQ for Q4_K/Q5_K/Q6_K/IQ4_XS) on CUDA unless the user
+     // explicitly set STRATA_B6_MMVQ_ROWS; measured +4-5% on Qwen4 DFlash2 with 0 extra VRAM.
+     const char* b6_env = std::getenv("STRATA_B6_MMVQ_ROWS");
+@@ -1003,7 +1003,7 @@
+                          "target output.weight untouched)\n",
+                          mtp_head_rows_, n_vocab_, mtp_dvocab_ ? ", curated vocab" : "",
+                          (double) q4_bytes / 1048576.0, (double) ((size_t) n_rows * orig_row_bytes) / 1048576.0);
+-#if !defined(STRATA_USE_HIP)
++#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+         } else if (q4_draft_head_indexed_supported(output_.type)) {
+             mtp_head_rows_ = (int)n_rows;
+             std::fprintf(stderr, "strata-poly: qwen4: MTP curated draft vocab (%d/%d rows, zero-copy indexed, "
+@@ -1229,7 +1229,7 @@
+ 
+ 
+ void Qwen4::repack_q8_planes() {
+-#if !defined(STRATA_GPU_SYCL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_SYCL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     if (!prefill_q8::q8_planes_enabled()) return;
+     auto ok_mat = [](const Dev& d) {
+         return d.p != nullptr && d.type == 8u /* Q8_0 */ && d.n_in >= 256 && (d.n_in % 256) == 0 && d.n_out >= 32 &&
+@@ -1462,7 +1462,7 @@
+     dmtp_early_commit_ = false;
+     {
+         const char* ec = std::getenv("STRATA_POLY_DMTP_EARLY_COMMIT");
+-#if !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_SYCL)
++#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(STRATA_GPU_SYCL)
+         const bool want_ec = !(ec && ec[0] == '0');
+ #else
+         const bool want_ec = ec && ec[0] == '1';
+@@ -1663,7 +1663,7 @@
+     df2_early_commit_ = false;
+     {
+         const char* ec = std::getenv("STRATA_POLY_DF2_EARLY_COMMIT");
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_SYCL)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(STRATA_GPU_SYCL)
+         const bool want_ec = !(ec && ec[0] == '0');
+ #else
+         const bool want_ec = ec && ec[0] == '1';
+@@ -1869,7 +1869,7 @@
+ 
+     int8_t* codes = nullptr;
+     uint16_t* scales = nullptr;
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     if (opt_.kv_format == KvFmt::kQ8_0 && ring == 0) {
+         int attn_n = 0;
+         for (const CacheSlot& S : slots_) attn_n += runs(S.il) && !blocks_[(size_t) S.il].gdn;
+@@ -1921,7 +1921,7 @@
+             }
+         } else {
+             S.seg_idx = seg_attn_idx++;
+-#if defined(STRATA_USE_HIP)
++#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+             // the block cache's kernel reads the pinned rows over PCIe: mapped and coherent, as the doorbell (a plain
+             // hipHostMalloc's rows may be read from a cache that the host's DMA writes do not reach)
+             const bool hk_live = hk_cache() > 0;
+@@ -2133,7 +2133,7 @@
+     const size_t qsa_part_sf = qsa_chunks > 0 ? size_t(16) * (size_t) n_head_ * qsa_chunks * (size_t) (head_dim_ + 2) : 0;
+     const size_t qsa_score_min = (qsa_sel_cap_ > 0 && !basinkv_on()) ? (size_t) std::max(8, opt_.window) * (size_t) ((opt_.max_context + 3) / 4) : 0;
+     score_floats_ = std::max({dense_sf, qsa_part_sf, qsa_score_min});
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     score_ = (float*) dmalloc(score_floats_ * sizeof(float), "the attention's scores");
+ #endif
+ 
+@@ -2227,7 +2227,7 @@
+             }
+             slots_[(size_t) order[idx]].next_attn_slot = next_s;
+         }
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_SYCL)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(STRATA_GPU_SYCL)
+         if (qsa_sel_cap_ > 0 && qsa_gather_on() && !hostkv_on()) {
+             qsa_slot_ = std::clamp(opt_.window, 1, 8);
+             const size_t cells = (size_t) qsa_slot_ * (size_t) qsa_sel_cap_;
+@@ -2521,7 +2521,7 @@
+         loop_cat_ = loop_delta_ = loop_lo_ = loop_stats_ = nullptr;
+     }
+ 
+-#if defined(STRATA_GPU_METAL) || defined(STRATA_USE_HIP)
++#if defined(STRATA_GPU_METAL) || (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+     score_ = score_floats_ > 0 ? fbuf(score_floats_) : nullptr;
+ #endif
+ #if !defined(STRATA_GPU_METAL)
+@@ -3337,7 +3337,7 @@
+ bool Qwen4::qsa_gather_on() const {
+ #if defined(STRATA_GPU_METAL) || defined(STRATA_GPU_SYCL)
+     return false;
+-#elif defined(STRATA_USE_HIP)
++#elif (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+     if (!hostkv_on() || qsa_sel_cap_ <= 0) return false;
+     // the gather kernel is a warp a cell with 32-lane shuffles: a wave64 card keeps the per-token gather
+     if (qsa_warp_ == 0) {
+@@ -3560,7 +3560,7 @@
+     fdec_xor_warmup(device_);
+ #if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL)
+     q4_seg_attn_warmup(device_);
+-#if !defined(STRATA_USE_HIP)
++#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     q4_qsa_v3_warmup(device_);
+ #endif
+     if (!basinkv_on() && kv_ring() == 0 && n_attn_slots_ > 0 && sequences() > 0 && sequences() <= 255) {
+@@ -3599,7 +3599,7 @@
+         seg_slot_stride_ = n_seq;
+     }
+ #endif
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     if (mega_graph_ && all_cached() && !split_ && opt_.batch == 0 && (df2_ || dmtp_) && tok_embd_ && tok_row_ > 0) {
+         const size_t emb_bytes = (size_t) n_vocab_ * tok_row_;
+         bool type_ok = false;
+@@ -4071,7 +4071,7 @@
+         }
+     }
+ 
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
++#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(__HIPCC__)
+     // Opt-in NInfer-style fused chunk-16 GDN prompt recurrence (STRATA_POLY_GDN_PROMPT=1): reads qkv_gate_ and
+     // beta_alpha_ directly (skipping both q4_split_2d launches) and reuses dead qkv_ as scratch (0 extra VRAM).
+     if (!rows_of_ && !recording_ && !snap_bits_ && n >= 16 && q4_gdn_prompt_enabled()) {
+@@ -4490,7 +4490,7 @@
+             const float* vf = vs + (size_t) s0 * kv_stride;
+ #if !defined(STRATA_GPU_METAL)
+             if (q4_batch_kv_f16_enabled()) {
+-#if !defined(STRATA_USE_HIP)
++#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+                 q4_kv_append_f16_steps(B.keys, B.vals, kf, vf, kv_stride, r0, step, ring, st_, nullptr,
+                                        B.h_keys, B.h_vals);
+ #else
+@@ -4865,7 +4865,7 @@
+         if (!mapped) cudaGetLastError();
+         ring_lo = std::max<int64_t>(0, pos + n - ring);
+         gather = mapped && in_read_ && qsa_gather_fits(pos + n);
+-#if !defined(STRATA_USE_HIP)
++#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+         slots = mapped && !gather && !hostkv_on() && qsa_slot_ids_;
+ #else
+         (void) slots;
+@@ -4942,7 +4942,7 @@
+             continue;
+         }
+ #endif
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_SYCL)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(STRATA_GPU_SYCL)
+         if (slots) {
+             const KvRows d{{qsa_slot_buf_[0], qsa_slot_buf_[1], qsa_slot_buf_[2], qsa_slot_buf_[3]}};
+             QsaMissCache mc;
+@@ -5153,7 +5153,7 @@
+     fdec_xor_warmup(device_);
+ #if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL)
+     q4_seg_attn_warmup(device_);
+-#if !defined(STRATA_USE_HIP)
++#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     q4_qsa_v3_warmup(device_);
+ #endif
+ #endif
+@@ -5180,7 +5180,7 @@
+ 
+ void Qwen4::on_whole_window_graph_launch() {
+     on_graph_launch();
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     if (!halves_ && df2_ && df2_tap_block_input_ && df2_early_commit_ && !tree_verify_ && !in_read_ &&
+         !df2_in_replay_ && !df2_ring_dirty_ && !split_ && df2_row_off_ == 0 && !rows_of_ && !in_step_) {
+         df2_l36_ev_ready_ = true;
+@@ -5627,7 +5627,7 @@
+             const int tree_cap = std::min(qsa_sel_cap_, at ? room(n) : (int) (pos + n));
+             q4_tree_build_dense_sel(d_tree_, qsa_sel_ids_, tree_cap, qsa_sel_count_, pos, n, st_, at);
+             bool ok_v3 = false;
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(__HIPCC__)
+             if (q4_qsa_v3_enabled()) {
+                 void* q8_dst = q_wo ? q8_ : nullptr;
+                 float* out_dst = q_wo ? nullptr : att_;
+@@ -5668,7 +5668,7 @@
+         int q_chunk = at ? n : std::max(1, std::min(n, (int) (score_floats_ / std::max(1, max_blocks))));
+         const bool hk_rec = kv_ring() > 0 && hk_recordable(B, n);
+         if (hk_rec) q_chunk = std::min(q_chunk, hk_rows_per_call());
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
++#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(__HIPCC__)
+         bool try_v3_fused = q4_qsa_v3_enabled() && !hk_rec;
+         bool all_v3_fused = try_v3_fused;
+ #endif
+@@ -5691,7 +5691,7 @@
+                 hk_attend(S, q_ + (size_t) off * hq, att_ + (size_t) off * hq, m, pos, n, at);
+                 continue;
+             }
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
++#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(__HIPCC__)
+             if (try_v3_fused) {
+                 const float* qg_sub = qg_ + (size_t) off * (2 * hq);
+                 void* q8_sub = q_wo ? (static_cast<uint8_t*>(q8_) + (size_t) off * (hq >> 5) * 36) : nullptr;
+@@ -5740,13 +5740,13 @@
+                               attn_scale_, 0, st_);
+             }
+         }
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
++#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(__HIPCC__)
+         attn_gated_done = all_v3_fused;
+ #endif
+ #if !defined(STRATA_GPU_METAL)
+     } else if (nvfp4_kv()) {
+         if (n >= kStageRows) {
+-#if !defined(STRATA_GPU_SYCL) && !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
++#if !defined(STRATA_GPU_SYCL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)) && !defined(__HIPCC__)
+             if (q4_qsa_v3_enabled() &&
+                 q4_fattn_nvfp4_v3(q_, S.k_nvfp4, S.v_nvfp4, pos, n, q_wo ? nullptr : att_, head_dim_, n_head_, n_kv_,
+                                   attn_scale_, st_, qg_, q_wo ? q8_ : nullptr)) {
+@@ -6360,7 +6360,7 @@
+             if (!in_read_ && df2_row_off_ + n <= DFlash2Drafter::kMaxRows) {
+                 float* dst = df2_->landing() + ((size_t) df2_row_off_ * (size_t) nt + (size_t) slot) * (size_t) n_embd_;
+                 DFlash2Drafter::tap_copy_rows(xn_, n_embd_, dst, (int64_t) nt * n_embd_, n_embd_, n, st_);
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+                 // Pillar 4A: all 5 block-input taps [20,24,28,32,36] are complete at Layer 36.
+                 // Signal ev_df2_tap_ here (as an external graph event node when capturing) so Stream 2
+                 // early_commit overlaps completely with Layer 36-39 + LM head (~1.6 ms window).
+@@ -8146,7 +8146,7 @@
+ }
+ 
+ void Qwen4::on_zero_draft_gap(int64_t from, int64_t to) {
+-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
++#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     if (!kv_rs_ || !draft_) return;
+     const size_t width = (size_t) n_kv_ * head_dim_;
+     const size_t c_bytes = 2 * width;
+@@ -8191,7 +8191,7 @@
+ 
+ #if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL)
+ void Qwen4::curated_head(float* logits, int rows) {
+-#if !defined(STRATA_USE_HIP)
++#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+     if (!mtp_head_sub_) {
+         q4_draft_head_indexed_gemv(output_.p, output_.type, mtp_dvocab_, xn_, xq_, logits, n_embd_,
+                                    mtp_head_rows_, rows, st_);
