@@ -99,7 +99,10 @@ RUN set -eux; \
       -DSTRATA_BUILD_TESTS=OFF; \
     cmake --build /workspace/build-poly --target strata-poly tune_rocblas_poly --parallel "${JOBS}" -- -k 0; \
     test -x /workspace/build-poly/strata-poly; \
-    test -x /workspace/build-poly/tune_rocblas_poly
+    test -x /workspace/build-poly/tune_rocblas_poly; \
+    /opt/rocm/bin/hipcc -O2 -std=c++17 --offload-arch=gfx906 \
+      /workspace/dev/test-mamba2-hip.cpp -o /workspace/build-poly/restrata-mamba2-hip-test; \
+    test -x /workspace/build-poly/restrata-mamba2-hip-test
 
 # Подготавливаем runtime-дерево terminal/ без исходников C++ и объектных файлов сборки.
 RUN set -eux; \
@@ -159,6 +162,7 @@ WORKDIR /workspace
 COPY --from=builder /stage/workspace/ /workspace/
 COPY --from=builder /workspace/build-poly/strata-poly /usr/local/bin/restrata
 COPY --from=builder /workspace/build-poly/tune_rocblas_poly /usr/local/bin/tune_rocblas_poly
+COPY --from=builder /workspace/build-poly/restrata-mamba2-hip-test /usr/local/bin/restrata-mamba2-hip-test
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
 # Живые данные панели родного веба (встраивается manage.sh web-patch):
 COPY scripts/metrics-writer.py /workspace/metrics-writer.py
