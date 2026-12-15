@@ -67,7 +67,10 @@ RUN set -eux; \
     if ! git apply --reverse --check /workspace/poly-hipfix.patch >/dev/null 2>&1; then \
       git apply --check /workspace/poly-hipfix.patch; \
       git apply /workspace/poly-hipfix.patch; \
-    fi
+    fi; \
+    cp /workspace/poly-granite/granite* /workspace/engine/src/poly/; \
+    git apply --check /workspace/poly-granite.patch; \
+    git apply /workspace/poly-granite.patch
 
 # Сборка strata-poly под gfx906 (wave64 compat layer: STRATA_HIP_GFX906=ON, STRATA_ENABLE_HIP=OFF).
 # STRATA_PORTABLE=ON исключает -march=native хоста сборки, чтобы бинарь работал на любом x86-64 AVX2 CPU.
