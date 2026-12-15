@@ -20,6 +20,8 @@ assert 'architecture->s == "granitehybrid"' in engine
 assert 'granite_ff_fallback ? "feed_forward_length" : "expert_feed_forward_length"' in engine
 src = (root/'poly-granite/granite.cpp').read_text()
 for required in ('granite_mamba_step(', 'attention_scale_', 'residual_scale_',
-                 'embed_scale_', 'logits_divisor_', 'route_rows_card(n,0,1.f'):
+                 'embed_scale_', 'logits_divisor_', 'route_rows_card(n,0,1.f',
+                 'only the inspected Granite 4.0 H Small geometry is supported',
+                 'unexpected attention layer pattern'):
     assert required in src, required
 print('Granite prototype patch applies and remains explicitly opt-in (not numerical validation)')

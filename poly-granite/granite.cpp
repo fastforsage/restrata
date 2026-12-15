@@ -54,6 +54,14 @@ void Granite::load_geometry() {
         kv_heads_[i]=k;
     }
     need(n_kv_>0, "no attention layers");
+    // The only GGUF whose complete header was inspected. Do not silently
+    // generalize this experimental path to other Granite variants.
+    need(n_layer_==40 && n_embd_==4096 && n_vocab_==100352 && n_head_==32 && n_kv_==8 &&
+         n_expert_==72 && n_used_==10 && n_ff_exp_==768 && n_ff_shexp_==1536,
+         "only the inspected Granite 4.0 H Small geometry is supported");
+    for (int i=0;i<n_layer_;i++)
+        need(kv_heads_[size_t(i)] == ((i==5 || i==15 || i==25 || i==35) ? 8 : 0),
+             "unexpected attention layer pattern");
     auto rope=find("rope.scaling.finetuned");
     need(rope && rope->is_num() && !rope->u, "only explicitly disabled RoPE is supported");
     ssm_heads_=shape_i("ssm.time_step_rank"); ssm_inner_=shape_i("ssm.inner_size");
@@ -61,6 +69,8 @@ void Granite::load_geometry() {
     need(ssm_heads_>0 && ssm_inner_>0 && ssm_state_>0 && ssm_groups_>0 && ssm_width_>0 &&
          ssm_inner_%ssm_heads_==0 && ssm_heads_%ssm_groups_==0 && ssm_inner_%ssm_groups_==0,
          "invalid Mamba2 geometry");
+    need(ssm_heads_==128 && ssm_inner_==8192 && ssm_state_==128 && ssm_groups_==1 && ssm_width_==4,
+         "only the inspected Granite Mamba2 geometry is supported");
     auto read_scale=[&](const char* k, float fallback) {
         auto* v=find(k); float out=v ? float(v->num()) : fallback;
         need(std::isfinite(out) && out>0.f, k); return out;
