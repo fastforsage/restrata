@@ -166,6 +166,8 @@ COPY --from=builder /workspace/build-poly/restrata-mamba2-hip-test /usr/local/bi
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
 # Живые данные панели родного веба (встраивается manage.sh web-patch):
 COPY scripts/metrics-writer.py /workspace/metrics-writer.py
+# Header-only architecture inspection; this does not enable Granite inference.
+COPY engine-reference/granite_layout.py /workspace/granite-layout.py
 # Наблюдатель старта: печатает в docker logs итоговое время до готовности /health
 # (бутстрап уходит в os.execv и напечатать сам уже не может):
 COPY scripts/startup-watcher.py /workspace/startup-watcher.py
