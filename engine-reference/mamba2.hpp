@@ -1,4 +1,4 @@
-// Scalar CPU reference for Mamba-2 convolution and selective scan only.
+// Scalar CPU reference for the Granite-style Mamba-2 mixer layer.
 // This is NOT a model backend; no production request may dispatch here.
 // Layout and equations follow the pinned PolyStrata strata-llama mamba-base.cpp
 // and ggml-cpu ops.cpp (ggml_compute_forward_ssm_scan_f32).
@@ -106,6 +106,42 @@ public:
             }
         }
         return out;
+    }
+};
+
+// Dense F32 reference for the full mixer (no pre-norm, residual, MoE or attention).
+// Matrix layout is GGML: each output row stores its input elements contiguously.
+class Mamba2MixerReference {
+    Mamba2Shape shape_;
+    std::size_t embedding_;
+    float epsilon_;
+    Mamba2Reference scan_;
+    std::vector<float> in_, out_, norm_;
+    static std::vector<float> matvec(const std::vector<float>& matrix, const std::vector<float>& x, std::size_t rows) {
+        std::vector<float> result(rows,0.f);
+        for (std::size_t i=0; i<rows; ++i)
+            for (std::size_t j=0; j<x.size(); ++j) result[i]+=matrix[i*x.size()+j]*x[j];
+        return result;
+    }
+public:
+    Mamba2MixerReference(Mamba2Shape shape, std::size_t embedding, float epsilon, Mamba2Weights weights,
+                         std::vector<float> in, std::vector<float> out, std::vector<float> norm)
+        : shape_(shape), embedding_(embedding), epsilon_(epsilon), scan_(shape,std::move(weights)),
+          in_(std::move(in)), out_(std::move(out)), norm_(std::move(norm)) {
+        const auto proj=shape_.inner()+shape_.channels()+shape_.heads;
+        if (!embedding_ || embedding_ > 4096 || !std::isfinite(epsilon_) || epsilon_<=0 ||
+            in_.size()!=embedding_*proj || out_.size()!=embedding_*shape_.inner() || norm_.size()!=shape_.inner())
+            throw std::invalid_argument("invalid Mamba2 mixer weights");
+    }
+    void reset() { scan_.reset(); }
+    const Mamba2Reference& scan() const { return scan_; }
+    std::vector<float> step(const std::vector<float>& input) {
+        if (input.size()!=embedding_) throw std::invalid_argument("invalid Mamba2 mixer input");
+        auto proj=matvec(in_,input,shape_.inner()+shape_.channels()+shape_.heads);
+        auto z_end=proj.begin()+shape_.inner(), xbc_end=z_end+shape_.channels();
+        std::vector<float> z(proj.begin(),z_end), xbc(z_end,xbc_end), dt(xbc_end,proj.end());
+        auto y=scan_.step(xbc,dt);
+        return matvec(out_,gated_rms(y,z,norm_,shape_.groups,epsilon_),embedding_);
     }
 };
 } // namespace restrata::reference
