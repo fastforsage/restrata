@@ -74,6 +74,14 @@ jobs:
           node dev/smoke-models.js
           python3 dev/test-web-patch.py
 
+      - name: Test experimental Mamba-2 scalar primitives
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-mamba2-reference.cpp -o /tmp/mamba2-reference-test
+          /tmp/mamba2-reference-test
+          mkdir -p /tmp/poly-mamba2
+          curl -fsSL https://codeload.github.com/simplexai-labs/PolyStrata/tar.gz/88dcc0ab182b7d8c4f74eea74d8712d57bbb4d9d | tar xz -C /tmp/poly-mamba2 --strip-components=1
+          dev/test-mamba2-ggml.sh /tmp/poly-mamba2
+
       - name: Determine publish mode
         id: meta
         env:
