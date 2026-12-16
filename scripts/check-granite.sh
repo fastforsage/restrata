@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Isolated, diagnostic-only comparison; never changes the production image or model files.
+set -Eeuo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+SERVICE="${GRANITE_SERVICE:-restrata}"
+GPU_IMAGE="${GRANITE_GPU_IMAGE:-restrata-granite-test:94b32e7}"
+CPU_IMAGE="${GRANITE_CPU_IMAGE:-restrata-granite-reference:local}"
+MODEL="${GRANITE_MODEL:-/models/granite-4.0-h-small-Q4_K_M.gguf}"
+command -v docker >/dev/null || { echo 'Docker не найден' >&2; exit 1; }
+docker image inspect "$GPU_IMAGE" >/dev/null || { echo "Нет тестового GPU-образа: $GPU_IMAGE" >&2; exit 1; }
+RUNNING="$(docker inspect -f '{{.State.Running}}' "$SERVICE")"
+case "$RUNNING" in true|false) ;; *) echo 'Не удалось определить состояние сервиса' >&2; exit 1 ;; esac
+LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/restrata-granite-check.XXXXXXXX")"
+NAME="restrata-granite-check-${LOGDIR##*.}"
+echo "Логи: $LOGDIR"
+echo 'Сборка CPU-эталона; сервис пока не останавливается...'
+docker build -f "$ROOT/dev/Dockerfile.granite-reference" -t "$CPU_IMAGE" "$ROOT" >"$LOGDIR/build.log" 2>&1 || {
+    echo 'Сборка эталона не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/build.log" >&2; exit 1;
+}
+restore=0
+cleanup() {
+    local rc=$?
+    trap - EXIT INT TERM
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    if (( restore )); then
+        echo 'Восстанавливаю сервис...'
+        if ! docker start "$SERVICE"; then
+            echo "ОШИБКА: не удалось запустить $SERVICE. Выполни: docker start $SERVICE" >&2
+            rc=1
+        fi
+    fi
+    echo "Полные логи: $LOGDIR"
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [[ "$RUNNING" == true ]]; then
+    # Arm restoration first: even an interrupted stop may have stopped the service.
+    restore=1
+    echo 'Временно останавливаю сервис...'
+    docker stop "$SERVICE" >/dev/null
+fi
+
+echo 'CPU: загрузка и проверка модели (может занять несколько минут)...'
+if docker run --name "$NAME" --rm --volumes-from "$SERVICE:ro" \
+    "$CPU_IMAGE" "$MODEL" >"$LOGDIR/cpu.log" 2>&1; then
+    grep '^after .* top ' "$LOGDIR/cpu.log" || { echo 'CPU не вывел распределения' >&2; exit 1; }
+else
+    rc=$?; echo "CPU завершился с кодом $rc:" >&2; tail -n 60 "$LOGDIR/cpu.log" >&2; exit "$rc"
+fi
+
+echo 'GPU: проверка тех же токенов...'
+if docker run --name "$NAME" --rm --device=/dev/kfd --device=/dev/dri \
+    --volumes-from "$SERVICE:ro" -e RESTRATA_EXPERIMENTAL_GRANITE=1 \
+    --entrypoint /usr/local/bin/strata-poly "$GPU_IMAGE" \
+    --model "$MODEL" --tokens 1,2 --follow 345,286 --top-probs 10 \
+    --max-new 2 --max-context 128 --window 1 --no-draft >"$LOGDIR/gpu.log" 2>&1; then
+    grep -E '^(top |prompt |strata-poly: loaded|345,286$)' "$LOGDIR/gpu.log" || {
+        echo 'GPU не вывел результаты' >&2; exit 1;
+    }
+else
+    rc=$?; echo "GPU завершился с кодом $rc:" >&2; tail -n 60 "$LOGDIR/gpu.log" >&2; exit "$rc"
+fi
+echo 'Диагностика завершена. Пришли этот вывод; совпадение пока не проверено автоматически.'

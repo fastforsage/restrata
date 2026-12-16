@@ -67,6 +67,7 @@ jobs:
         run: |
           python3 dev/test-metrics-writer.py
           python3 dev/test-granite-layout.py
+          python3 dev/test-check-granite.py
           python3 dev/test-tokenizer-registration.py
           python3 dev/test-downloader.py
           python3 dev/test-patch-server.py

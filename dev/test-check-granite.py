@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Exercise service restoration and failure paths with a fake Docker CLI."""
+import os
+import pathlib
+import subprocess
+import tempfile
+
+root = pathlib.Path(__file__).resolve().parent.parent
+with tempfile.TemporaryDirectory() as d:
+    tmp = pathlib.Path(d)
+    docker = tmp / 'docker'
+    docker.write_text('''#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$FAKE_CALLS"
+case "$1" in
+  image) exit 0 ;;
+  inspect) echo "${FAKE_RUNNING:-true}" ;;
+  build) [[ "${FAKE_FAIL:-}" != build ]] ;;
+  stop|start|rm) exit 0 ;;
+  run)
+    if [[ "$*" == *"--entrypoint"* ]]; then
+      [[ "${FAKE_FAIL:-}" != gpu ]] || exit 8
+      echo 'top 1:0.9'
+    else
+      [[ "${FAKE_FAIL:-}" != cpu ]] || exit 7
+      echo 'after 1 top 1:0.9'
+    fi ;;
+esac
+''')
+    docker.chmod(0o755)
+    def check(running='true', fail=''):
+        calls = tmp / 'calls'
+        calls.write_text('')
+        env = dict(os.environ, PATH=str(tmp) + ':' + os.environ['PATH'], TMPDIR=d,
+                   FAKE_CALLS=str(calls), FAKE_RUNNING=running, FAKE_FAIL=fail)
+        p = subprocess.run([str(root / 'scripts/check-granite.sh')], env=env,
+                           capture_output=True, text=True)
+        return p, calls.read_text().splitlines()
+    for running, fail in [('true', ''), ('false', ''), ('true', 'cpu'), ('true', 'gpu'), ('true', 'build')]:
+        p, calls = check(running, fail)
+        assert (p.returncode == 0) == (not fail), (running, fail, p.stdout, p.stderr)
+        assert any(c.startswith('stop ') for c in calls) == (running == 'true' and fail != 'build'), calls
+        assert any(c.startswith('start ') for c in calls) == (running == 'true' and fail != 'build'), calls
+        assert not any('rm -f' in c and 'restrata-granite-check-' not in c for c in calls), calls
+print('Granite diagnostic service restoration tests passed')
