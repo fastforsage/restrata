@@ -21,6 +21,28 @@ def find_vector(path, pos, stage, length):
     raise ValueError(f'missing {stage} position {pos} in {path}')
 
 
+def quantize_q8_k(x):
+    """Emulate ggml Q8_K activations: signed max, one F32 scale per 256."""
+    blocks = np.asarray(x, dtype=np.float32).reshape(-1, 256)
+    max_idx = np.abs(blocks).argmax(axis=1)
+    signed_max = blocks[np.arange(blocks.shape[0]), max_idx]
+    scale_inv = np.divide(np.float32(-127), signed_max, out=np.zeros_like(signed_max), where=signed_max != 0)
+    scale = np.divide(np.float32(1), scale_inv, out=np.zeros_like(scale_inv), where=scale_inv != 0)
+    q = np.clip(np.rint(blocks * scale_inv[:, None]), -127, 127)
+    return (q * scale[:, None]).astype(np.float32).reshape(-1)
+
+
+def quantize_q8_1(x):
+    """Emulate finite Q8_1 activation codes and F16 scale per 32."""
+    blocks = np.asarray(x, dtype=np.float32).reshape(-1, 32)
+    d = np.min(np.stack((np.abs(blocks).max(axis=1) / np.float32(127),
+                         np.full(blocks.shape[0], np.float32(65504)))), axis=0)
+    q = np.divide(blocks, d[:, None], out=np.zeros_like(blocks), where=d[:, None] != 0)
+    q = np.clip(np.copysign(np.floor(np.abs(q) + .5), q), -127, 127)
+    stored_d = d.astype(np.float16).astype(np.float32)
+    return (q * stored_d[:, None]).astype(np.float32).reshape(-1)
+
+
 def products(data, vectors, dequantize, chunk=32):
     """Weight rows x input columns, processing a few rows at a time."""
     if len(data.shape) != 2 or vectors.ndim != 2:
@@ -63,12 +85,19 @@ def main():
     if list(t.shape) != [8192, 4096] or t.tensor_type != gguf.GGMLQuantizationType.Q4_K:
         raise ValueError(f'unexpected tensor shape/type: {t.shape}, {t.tensor_type}')
     print(f'Position {args.position}, {t.name}, {t.tensor_type.name}: dequantize to F32 and multiply on CPU')
-    exact = products(t.data, inputs, lambda x: dequantize(x, t.tensor_type))
-    report('CPU output vs F32 reference on CPU input', cpu_out, exact[:, 0])
-    report('GPU output vs F32 reference on GPU input', gpu_out, exact[:, 1])
-    report('Effect of differing Mamba inputs (F32 products)', exact[:, 1], exact[:, 0])
+    # CPU ggml uses Q8_K blocks of 256, GPU native MMVQ uses Q8_1 blocks of
+    # 32 with F16 scales. These emulate activation quantization, not summation
+    # order of either backend. Large errors against F32 can be expected.
+    vectors = np.column_stack((inputs, quantize_q8_k(inputs[:, 0]),
+                               quantize_q8_1(inputs[:, 1])))
+    result = products(t.data, vectors, lambda x: dequantize(x, t.tensor_type))
+    report('CPU output vs F32 product on CPU input', cpu_out, result[:, 0])
+    report('GPU output vs F32 product on GPU input', gpu_out, result[:, 1])
+    report('CPU output vs emulated Q8_K product', cpu_out, result[:, 2])
+    report('GPU output vs emulated Q8_1 product', gpu_out, result[:, 3])
+    report('Effect of differing Mamba inputs (F32 products)', result[:, 1], result[:, 0])
     report('GPU output vs CPU output', gpu_out, cpu_out)
-    print('Diagnostic only: quantized activation arithmetic may differ from F32; this does not by itself locate a bug.')
+    print('Diagnostic only: emulations do not reproduce backend summation order or prove model correctness.')
 
 
 if __name__ == '__main__':
