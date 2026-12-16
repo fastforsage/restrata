@@ -40,7 +40,16 @@ static bool trace_node(ggml_tensor * t, bool ask, void * data) {
 }
 
 int main(int argc, char ** argv) {
-    if (argc != 2) { std::fprintf(stderr, "usage: %s MODEL.gguf\n", argv[0]); return 2; }
+    if (argc != 2 && argc != 4) { std::fprintf(stderr, "usage: %s MODEL.gguf [--greedy COUNT]\n", argv[0]); return 2; }
+    int greedy_count = 0;
+    if (argc == 4) {
+        char * end = nullptr;
+        long value = std::strtol(argv[3], &end, 10);
+        if (std::strcmp(argv[2], "--greedy") || end == argv[3] || *end || value < 1 || value > 64) {
+            std::fprintf(stderr, "invalid --greedy count (1..64)\n"); return 2;
+        }
+        greedy_count = int(value);
+    }
     llama_backend_init();
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
@@ -57,9 +66,12 @@ int main(int argc, char ** argv) {
     int n = llama_vocab_n_tokens(llama_model_get_vocab(model));
     // The third token was chosen by the prototype following 1,2. The same
     // forced sequence lets us compare successive distributions even on mismatch.
-    llama_token tokens[] = {1, 2, 345};
+    std::vector<llama_token> tokens = greedy_count ? std::vector<llama_token>{1, 2}
+                                                    : std::vector<llama_token>{1, 2, 345};
+    std::vector<llama_token> generated;
     int rc = 0;
-    for (llama_token & token : tokens) {
+    for (size_t pos = 0; pos < tokens.size(); ++pos) {
+        llama_token token = tokens[pos];
         if (token < 0 || token >= n || llama_decode(ctx, llama_batch_get_one(&token, 1)) != 0) {
             std::fprintf(stderr, "decode failed for token %d\n", int(token)); rc = 1; break;
         }
@@ -81,6 +93,17 @@ int main(int argc, char ** argv) {
         for (int i = 0; i < 10; ++i)
             std::printf(" %d:%.6g", order[i], std::exp(double(logits[order[i]] - top)) / sum);
         std::printf("\n"); std::fflush(stdout); ++trace_pos;
+        if (greedy_count && pos >= 1) {
+            llama_token next = order[0];
+            generated.push_back(next);
+            if ((int) generated.size() < greedy_count &&
+                !llama_vocab_is_eog(llama_model_get_vocab(model), next)) tokens.push_back(next);
+        }
+    }
+    if (!rc && greedy_count) {
+        std::printf("greedy");
+        for (auto token : generated) std::printf(" %d", int(token));
+        std::printf("\n");
     }
     llama_free(ctx); llama_model_free(model); llama_backend_free(); return rc;
 }

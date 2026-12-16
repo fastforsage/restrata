@@ -21,7 +21,10 @@ if [[ "${1:-}" == "--analyze" ]]; then
         --entrypoint /workspace/.venv/bin/python "$GPU_IMAGE" \
         /analyze.py "$MODEL" /trace/cpu.log /trace/gpu.log
 fi
-[[ $# == 0 ]] || { echo "Неизвестные аргументы" >&2; exit 2; }
+MODE=trace
+if [[ $# == 1 && "$1" == "--long" ]]; then MODE=long
+elif [[ $# != 0 ]]; then echo "Неизвестные аргументы" >&2; exit 2
+fi
 RUNNING="$(docker inspect -f '{{.State.Running}}' "$SERVICE")"
 case "$RUNNING" in true|false) ;; *) echo 'Не удалось определить состояние сервиса' >&2; exit 1 ;; esac
 LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/restrata-granite-check.XXXXXXXX")"
@@ -57,6 +60,26 @@ if [[ "$RUNNING" == true ]]; then
     restore=1
     echo 'Временно останавливаю сервис...'
     docker stop "$SERVICE" >/dev/null
+fi
+
+if [[ "$MODE" == long ]]; then
+    echo 'CPU: greedy-продолжение до 16 токенов (может занять значительное время)...'
+    if ! docker run --name "$NAME" --rm --volumes-from "$SERVICE:ro" \
+        "$CPU_IMAGE" "$MODEL" --greedy 16 >"$LOGDIR/cpu.log" 2>&1; then
+        echo 'Ошибка CPU, последние строки:' >&2; tail -n 60 "$LOGDIR/cpu.log" >&2; exit 1
+    fi
+    FOLLOW="$(python3 "$ROOT/scripts/compare-granite-long.py" --sequence "$LOGDIR/cpu.log")"
+    COUNT="$(awk -F, '{print NF}' <<<"$FOLLOW")"
+    echo "GPU: те же $COUNT токенов; последовательность CPU: $FOLLOW"
+    if ! docker run --name "$NAME" --rm --device=/dev/kfd --device=/dev/dri \
+        --volumes-from "$SERVICE:ro" -e RESTRATA_EXPERIMENTAL_GRANITE=1 \
+        --entrypoint /usr/local/bin/strata-poly "$GPU_IMAGE" \
+        --model "$MODEL" --tokens 1,2 --follow "$FOLLOW" --top-probs 10 \
+        --max-new "$COUNT" --max-context 128 --window 1 --no-draft >"$LOGDIR/gpu.log" 2>&1; then
+        echo 'Ошибка GPU, последние строки:' >&2; tail -n 60 "$LOGDIR/gpu.log" >&2; exit 1
+    fi
+    python3 "$ROOT/scripts/compare-granite-long.py" "$LOGDIR/cpu.log" "$LOGDIR/gpu.log"
+    exit 0
 fi
 
 echo 'CPU: загрузка и проверка модели (может занять несколько минут)...'

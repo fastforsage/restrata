@@ -43,6 +43,37 @@ esac
         assert any(c.startswith('stop ') for c in calls) == (running == 'true' and fail != 'build'), calls
         assert any(c.startswith('start ') for c in calls) == (running == 'true' and fail != 'build'), calls
         assert not any('rm -f' in c and 'restrata-granite-check-' not in c for c in calls), calls
+    # Long mode must also restore service after both successful and failed runs.
+    docker.write_text('''#!/usr/bin/env python3
+import os, sys
+args = sys.argv[1:]
+with open(os.environ['FAKE_CALLS'], 'a') as f: print(' '.join(args), file=f)
+cmd = args[0]
+if cmd == 'inspect': print('true')
+if cmd == 'run':
+    gpu = '--entrypoint' in args
+    if os.environ.get('FAKE_FAIL') == ('gpu' if gpu else 'cpu'): sys.exit(8)
+    d = ' '.join(f'{i}:0.05' for i in range(10))
+    if gpu:
+        print('top ' + d); print('0')
+    else:
+        print('after 1 top ' + d); print('after 2 top ' + d); print('greedy 0')
+''')
+    docker.chmod(0o755)
+    for fail in ('', 'cpu', 'gpu'):
+        calls = tmp / 'calls'
+        calls.write_text('')
+        env = dict(os.environ, PATH=str(tmp) + ':' + os.environ['PATH'], TMPDIR=d,
+                   FAKE_CALLS=str(calls), FAKE_FAIL=fail)
+        p = subprocess.run([str(root / 'scripts/check-granite.sh'), '--long'], env=env,
+                           capture_output=True, text=True)
+        assert (p.returncode == 0) == (not fail), (fail, p.stdout, p.stderr)
+        commands = calls.read_text().splitlines()
+        assert any(c.startswith('stop ') for c in commands), commands
+        assert any(c.startswith('start ') for c in commands), commands
+    # Restore the shell fake used by offline analysis below.
+    docker.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$FAKE_CALLS\"\nexit 0\n")
+    docker.chmod(0o755)
     # Offline projection analysis uses the previous logs and never stops service.
     logs = tmp / 'existing-logs'
     logs.mkdir()
