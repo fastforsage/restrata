@@ -85,6 +85,9 @@ jobs:
           python3 dev/test-granite-layout-cli.py /tmp/poly-mamba2
           python3 dev/test-granite-prototype.py /tmp/poly-mamba2
 
+      - name: Build CPU Granite comparison tool
+        run: docker build -f dev/Dockerfile.granite-reference -t granite-reference:ci .
+
       - name: Determine publish mode
         id: meta
         env:

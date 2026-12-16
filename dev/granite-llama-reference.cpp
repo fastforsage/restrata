@@ -1,0 +1,52 @@
+// CPU-only comparison driver for the exact llama.cpp revision vendored by PolyStrata.
+// Evaluates a fixed sequence one token at a time and prints next-token probabilities.
+#include "llama.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <numeric>
+#include <vector>
+
+int main(int argc, char ** argv) {
+    if (argc != 2) { std::fprintf(stderr, "usage: %s MODEL.gguf\n", argv[0]); return 2; }
+    llama_backend_init();
+    auto mp = llama_model_default_params();
+    mp.n_gpu_layers = 0;
+    auto * model = llama_model_load_from_file(argv[1], mp);
+    if (!model) { std::fprintf(stderr, "model load failed\n"); return 1; }
+    auto cp = llama_context_default_params();
+    cp.n_ctx = 128; cp.n_batch = 1; cp.n_ubatch = 1; cp.n_seq_max = 1;
+    cp.n_threads = 8; cp.n_threads_batch = 8;
+    auto * ctx = llama_init_from_model(model, cp);
+    if (!ctx) { std::fprintf(stderr, "context creation failed\n"); llama_model_free(model); return 1; }
+    int n = llama_vocab_n_tokens(llama_model_get_vocab(model));
+    // The third token was chosen by the prototype following 1,2. The same
+    // forced sequence lets us compare successive distributions even on mismatch.
+    llama_token tokens[] = {1, 2, 345};
+    int rc = 0;
+    for (llama_token & token : tokens) {
+        if (token < 0 || token >= n || llama_decode(ctx, llama_batch_get_one(&token, 1)) != 0) {
+            std::fprintf(stderr, "decode failed for token %d\n", int(token)); rc = 1; break;
+        }
+        const float * logits = llama_get_logits_ith(ctx, -1);
+        if (!logits || n < 10) { std::fprintf(stderr, "logits unavailable\n"); rc = 1; break; }
+        std::vector<int> order(size_t(n), 0);
+        std::iota(order.begin(), order.end(), 0);
+        std::partial_sort(order.begin(), order.begin() + 10, order.end(),
+                          [logits](int a, int b) { return logits[a] > logits[b]; });
+        float top = logits[order[0]];
+        if (!std::isfinite(top)) { std::fprintf(stderr, "non-finite logits\n"); rc = 1; break; }
+        double sum = 0;
+        for (int i = 0; i < n; ++i) {
+            if (!std::isfinite(logits[i])) { rc = 1; break; }
+            sum += std::exp(double(logits[i] - top));
+        }
+        if (rc) { std::fprintf(stderr, "non-finite logits\n"); break; }
+        std::printf("after %d top", int(token));
+        for (int i = 0; i < 10; ++i)
+            std::printf(" %d:%.6g", order[i], std::exp(double(logits[order[i]] - top)) / sum);
+        std::printf("\n"); std::fflush(stdout);
+    }
+    llama_free(ctx); llama_model_free(model); llama_backend_free(); return rc;
+}
