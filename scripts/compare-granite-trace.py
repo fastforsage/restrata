@@ -3,7 +3,8 @@
 import math
 import sys
 
-STAGES = ('attn_norm', 'mamba_out', 'attn_out', 'ffn_inp', 'ffn_norm', 'l_out')
+STAGES = ('attn_norm', 'mamba_proj', 'mamba_conv', 'mamba2_y_add_d', 'mamba_norm',
+          'mamba_out', 'attn_out', 'ffn_inp', 'ffn_norm', 'l_out')
 
 
 def read(path):
@@ -49,11 +50,22 @@ def main(cpu_path, gpu_path):
     metrics.sort(key=lambda m: (m[0][0], m[0][1], STAGES.index(m[0][2])))
     for pos in sorted({m[0][0] for m in metrics}):
         rows = [m for m in metrics if m[0][0] == pos]
-        print(f'Position {pos}: first 12 snapshots (relative L2, max absolute error):')
-        for (p, layer, stage), rel, maximum in rows[:12]:
+        print(f'Position {pos}: first 16 snapshots (relative L2, max absolute error):')
+        for (p, layer, stage), rel, maximum in rows[:16]:
             print(f'  layer={layer:02d} {stage:10s} rel_l2={rel:.6g} max_abs={maximum:.6g}')
         key, rel, maximum = max(rows, key=lambda m: m[1])
         print(f'  worst: layer={key[1]:02d} {key[2]} rel_l2={rel:.6g} max_abs={maximum:.6g}')
+    # ffn_inp = embedding + residual_scale*mamba_out on layer zero. The
+    # inferred inputs reveal a scale/residual mismatch despite RMS norm hiding it.
+    for pos in sorted({k[0] for k in common}):
+        kf, km = (pos, 0, 'ffn_inp'), (pos, 0, 'mamba_out')
+        if kf in common and km in common and len(cpu[kf]) == len(cpu[km]) == len(gpu[kf]) == len(gpu[km]):
+            a = [f - .22*m for f, m in zip(cpu[kf], cpu[km])]
+            b = [f - .22*m for f, m in zip(gpu[kf], gpu[km])]
+            den = math.sqrt(sum(x*x for x in a))
+            rel = math.sqrt(sum((x-y)**2 for x, y in zip(a,b))) / max(den, 1e-30)
+            ratio = sum(x*y for x, y in zip(a,b)) / max(sum(x*x for x in a), 1e-30)
+            print(f'Position {pos}: inferred input layer 0 rel_l2={rel:.6g} gpu/cpu fit={ratio:.6g}')
     print('Diagnostic only: a tolerance and model-level acceptance tests are still required.')
 
 

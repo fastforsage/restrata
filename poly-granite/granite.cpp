@@ -250,12 +250,17 @@ void Granite::conv(Block& B,int n) {
     const size_t projected=size_t(ssm_inner_)+channels+ssm_heads_;
     lin(B.in_proj,xn_,proj_,n,xq_);
     for(int i=0;i<n;i++) {
+        trace_granite("mamba_proj",int(&B-blocks_.data()),pos_+i,proj_+size_t(i)*projected,int(projected),st_);
         const float* z=proj_+size_t(i)*projected;
         int rc=granite_mamba_step(ssm_heads_,ssm_inner_/ssm_heads_,ssm_groups_,ssm_state_,ssm_width_,
             z+ssm_inner_,z,z+ssm_inner_+channels,fp(B.conv),B.conv_bias.p ? fp(B.conv_bias) : nullptr,
             fp(B.dt_bias),fp(B.ssm_a),fp(B.ssm_d),fp(B.ssm_norm),rms_eps_,B.past,B.scan,
             ssm_xbc_,ssm_y_,ssm_result_+size_t(i)*ssm_inner_,st_);
         if(rc) throw std::runtime_error("Granite: Mamba kernel launch failed: "+std::to_string(rc));
+        const int layer=int(&B-blocks_.data());
+        trace_granite("mamba_conv",layer,pos_+i,ssm_xbc_,int(channels),st_);
+        trace_granite("mamba2_y_add_d",layer,pos_+i,ssm_y_,ssm_inner_,st_);
+        trace_granite("mamba_norm",layer,pos_+i,ssm_result_+size_t(i)*ssm_inner_,ssm_inner_,st_);
     }
     lin(B.wo,ssm_result_,ao_,n);
 }

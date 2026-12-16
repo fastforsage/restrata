@@ -11,7 +11,8 @@
 #include <vector>
 
 static bool trace_node(ggml_tensor * t, bool ask, void * data) {
-    const char * names[] = {"attn_norm-", "mamba_out-", "attn_out-", "ffn_inp-", "ffn_norm-", "l_out-"};
+    const char * names[] = {"attn_norm-", "mamba_proj-", "mamba_conv-", "mamba2_y_add_d-",
+                            "mamba_norm-", "mamba_out-", "attn_out-", "ffn_inp-", "ffn_norm-", "l_out-"};
     const char * stage = nullptr;
     int layer = -1;
     for (const char * name : names) {
@@ -25,9 +26,11 @@ static bool trace_node(ggml_tensor * t, bool ask, void * data) {
             break;
         }
     }
-    if (!stage || t->type != GGML_TYPE_F32 || ggml_nelements(t) != 4096 || !ggml_is_contiguous(t)) return !ask;
+    if (!stage || t->type != GGML_TYPE_F32 || !ggml_is_contiguous(t)) return !ask;
+    const auto count = ggml_nelements(t);
+    if (count != 4096 && count != 8192 && count != 8448 && count != 16768) return !ask;
     if (ask) return true;
-    std::vector<float> v(4096);
+    std::vector<float> v(size_t(count), 0.f);
     ggml_backend_tensor_get(t, v.data(), 0, v.size() * sizeof(float));
     std::fprintf(stderr, "GRANITE_TRACE %d %d %.*s", *static_cast<int *>(data), layer,
                  int(std::strlen(stage) - 1), stage);

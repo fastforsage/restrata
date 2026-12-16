@@ -1,11 +1,13 @@
 # Diagnostic-only CPU oracle, pinned to PolyStrata's vendored llama.cpp revision.
 FROM ubuntu:24.04 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential ca-certificates cmake git && rm -rf /var/lib/apt/lists/*
+    build-essential ca-certificates cmake git python3 && rm -rf /var/lib/apt/lists/*
 ARG LLAMA_COMMIT=3cf03257f219afbe7334045ff7c6a06ac68c627d
 RUN git init /src && git -C /src remote add origin https://github.com/ggml-org/llama.cpp.git && \
     git -C /src fetch --depth 1 origin "$LLAMA_COMMIT" && git -C /src checkout --detach FETCH_HEAD
 COPY dev/granite-llama-reference.cpp /src/granite-llama-reference.cpp
+COPY dev/patch-granite-reference.py /tmp/patch-granite-reference.py
+RUN python3 /tmp/patch-granite-reference.py /src
 RUN printf '\nadd_executable(granite-llama-reference granite-llama-reference.cpp)\ntarget_link_libraries(granite-llama-reference PRIVATE llama)\n' >> /src/CMakeLists.txt && \
     cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
     -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
