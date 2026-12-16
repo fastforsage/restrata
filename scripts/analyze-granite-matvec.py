@@ -89,12 +89,16 @@ def main():
     # 32 with F16 scales. These emulate activation quantization, not summation
     # order of either backend. Large errors against F32 can be expected.
     vectors = np.column_stack((inputs, quantize_q8_k(inputs[:, 0]),
-                               quantize_q8_1(inputs[:, 1])))
+                               quantize_q8_1(inputs[:, 1]),
+                               quantize_q8_1(inputs[:, 0]),
+                               quantize_q8_k(inputs[:, 1])))
     result = products(t.data, vectors, lambda x: dequantize(x, t.tensor_type))
     report('CPU output vs F32 product on CPU input', cpu_out, result[:, 0])
     report('GPU output vs F32 product on GPU input', gpu_out, result[:, 1])
     report('CPU output vs emulated Q8_K product', cpu_out, result[:, 2])
     report('GPU output vs emulated Q8_1 product', gpu_out, result[:, 3])
+    report('Q8_1 vs Q8_K on identical CPU input', result[:, 4], result[:, 2])
+    report('Q8_1 vs Q8_K on identical GPU input', result[:, 3], result[:, 5])
     report('Effect of differing Mamba inputs (F32 products)', result[:, 1], result[:, 0])
     report('GPU output vs CPU output', gpu_out, cpu_out)
     print('Diagnostic only: emulations do not reproduce backend summation order or prove model correctness.')
