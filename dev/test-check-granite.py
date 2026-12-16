@@ -20,9 +20,11 @@ case "$1" in
     if [[ "$*" == *"--entrypoint"* ]]; then
       [[ "${FAKE_FAIL:-}" != gpu ]] || exit 8
       echo 'top 1:0.9'
+      echo 'GRANITE_TRACE 0 0 attn_norm 1 2'
     else
       [[ "${FAKE_FAIL:-}" != cpu ]] || exit 7
       echo 'after 1 top 1:0.9'
+      echo 'GRANITE_TRACE 0 0 attn_norm 1 2'
     fi ;;
 esac
 ''')

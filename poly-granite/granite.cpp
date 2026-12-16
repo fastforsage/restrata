@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#include <vector>
 #include <stdexcept>
 
 namespace strata::poly {
@@ -25,6 +27,19 @@ constexpr size_t kQ8WorkRows = 2048;               // the K or V blocks a q8 pro
 const Names kAlias[] = {
     {"output_norm.weight", {"token_embd_norm.weight", nullptr}},
 };
+
+// Optional diagnostic snapshots: disabled normally and do not enable --dump-layers,
+// which changes the engine's routing path. Only single-token calls are supported.
+void trace_granite(const char* stage, int layer, int64_t pos, const float* dev, int count, void* stream) {
+    const char* enabled = std::getenv("RESTRATA_GRANITE_TRACE");
+    if (!enabled || std::strcmp(enabled, "1") != 0) return;
+    std::vector<float> v(size_t(count), 0.f);
+    ck(cudaStreamSynchronize(cs(stream)), "Granite trace sync");
+    ck(cudaMemcpy(v.data(), dev, size_t(count)*sizeof(float), cudaMemcpyDeviceToHost), "Granite trace copy");
+    std::fprintf(stderr, "GRANITE_TRACE %lld %d %s", (long long)pos, layer, stage);
+    for (float x : v) std::fprintf(stderr, " %.9g", x);
+    std::fprintf(stderr, "\n");
+}
 
 }  // namespace
 
@@ -277,14 +292,21 @@ void Granite::dense_ffn(Block&,int,int) { throw std::logic_error("Granite: dense
 void Granite::layer_head(Layer& L,int il,int n) {
     Block& B=blocks_[size_t(il)]; int threads=sum_threads(n_embd_);
     kernels::native_add_rms_norm_q8_1(r_,nullptr,fp(L.attn_norm),xn_,xq_,n_embd_,n,rms_eps_,threads,st_);
+    trace_granite("attn_norm",il,pos_,xn_,n_embd_,st_);
     if(B.attn) attn(B,pos_,n); else conv(B,n);
+    trace_granite(B.attn ? "attn_out" : "mamba_out",il,pos_,ao_,n_embd_,st_);
     axpy(ao_,residual_scale_,r_,n*n_embd_,true,st_);
+    trace_granite("ffn_inp",il,pos_,r_,n_embd_,st_);
     kernels::native_add_rms_norm_q8_1(r_,nullptr,fp(L.ffn_norm),xn_,xq_,n_embd_,n,rms_eps_,threads,st_);
+    trace_granite("ffn_norm",il,pos_,xn_,n_embd_,st_);
     if(!batched(L,n)) moe_router(L,n);
 }
 
 
-void Granite::layer_tail(Layer&,int,int n) { axpy(fo_,residual_scale_,r_,n*n_embd_,true,st_); }
+void Granite::layer_tail(Layer&,int il,int n) {
+    axpy(fo_,residual_scale_,r_,n*n_embd_,true,st_);
+    trace_granite("l_out",il,pos_,r_,n_embd_,st_);
+}
 
 
 void Granite::output_rows(int first, int rows, float* h) {

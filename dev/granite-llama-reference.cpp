@@ -1,12 +1,40 @@
 // CPU-only comparison driver for the exact llama.cpp revision vendored by PolyStrata.
 // Evaluates a fixed sequence one token at a time and prints next-token probabilities.
 #include "llama.h"
+#include "ggml-backend.h"
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <numeric>
 #include <vector>
+
+static bool trace_node(ggml_tensor * t, bool ask, void * data) {
+    const char * names[] = {"attn_norm-", "mamba_out-", "attn_out-", "ffn_inp-", "ffn_norm-", "l_out-"};
+    const char * stage = nullptr;
+    int layer = -1;
+    for (const char * name : names) {
+        size_t len = std::strlen(name);
+        if (std::strncmp(t->name, name, len) == 0) {
+            char * end = nullptr;
+            long value = std::strtol(t->name + len, &end, 10);
+            if (end != t->name + len && *end == '\0' && value >= 0 && value < 40) {
+                stage = name; layer = int(value);
+            }
+            break;
+        }
+    }
+    if (!stage || t->type != GGML_TYPE_F32 || ggml_nelements(t) != 4096 || !ggml_is_contiguous(t)) return !ask;
+    if (ask) return true;
+    std::vector<float> v(4096);
+    ggml_backend_tensor_get(t, v.data(), 0, v.size() * sizeof(float));
+    std::fprintf(stderr, "GRANITE_TRACE %d %d %.*s", *static_cast<int *>(data), layer,
+                 int(std::strlen(stage) - 1), stage);
+    for (float x : v) std::fprintf(stderr, " %.9g", x);
+    std::fprintf(stderr, "\n");
+    return true;
+}
 
 int main(int argc, char ** argv) {
     if (argc != 2) { std::fprintf(stderr, "usage: %s MODEL.gguf\n", argv[0]); return 2; }
@@ -15,7 +43,10 @@ int main(int argc, char ** argv) {
     mp.n_gpu_layers = 0;
     auto * model = llama_model_load_from_file(argv[1], mp);
     if (!model) { std::fprintf(stderr, "model load failed\n"); return 1; }
+    int trace_pos = 0;
     auto cp = llama_context_default_params();
+    const char * trace = std::getenv("RESTRATA_GRANITE_TRACE");
+    if (trace && std::strcmp(trace, "1") == 0) { cp.cb_eval = trace_node; cp.cb_eval_user_data = &trace_pos; }
     cp.n_ctx = 128; cp.n_batch = 1; cp.n_ubatch = 1; cp.n_seq_max = 1;
     cp.n_threads = 8; cp.n_threads_batch = 8;
     auto * ctx = llama_init_from_model(model, cp);
@@ -46,7 +77,7 @@ int main(int argc, char ** argv) {
         std::printf("after %d top", int(token));
         for (int i = 0; i < 10; ++i)
             std::printf(" %d:%.6g", order[i], std::exp(double(logits[order[i]] - top)) / sum);
-        std::printf("\n"); std::fflush(stdout);
+        std::printf("\n"); std::fflush(stdout); ++trace_pos;
     }
     llama_free(ctx); llama_model_free(model); llama_backend_free(); return rc;
 }

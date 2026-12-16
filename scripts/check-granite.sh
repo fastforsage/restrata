@@ -3,19 +3,22 @@
 set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 SERVICE="${GRANITE_SERVICE:-restrata}"
-GPU_IMAGE="${GRANITE_GPU_IMAGE:-restrata-granite-test:94b32e7}"
+GPU_IMAGE="${GRANITE_GPU_IMAGE:-restrata-granite-trace:local}"
 CPU_IMAGE="${GRANITE_CPU_IMAGE:-restrata-granite-reference:local}"
 MODEL="${GRANITE_MODEL:-/models/granite-4.0-h-small-Q4_K_M.gguf}"
 command -v docker >/dev/null || { echo 'Docker не найден' >&2; exit 1; }
-docker image inspect "$GPU_IMAGE" >/dev/null || { echo "Нет тестового GPU-образа: $GPU_IMAGE" >&2; exit 1; }
+command -v python3 >/dev/null || { echo 'Python 3 не найден' >&2; exit 1; }
 RUNNING="$(docker inspect -f '{{.State.Running}}' "$SERVICE")"
 case "$RUNNING" in true|false) ;; *) echo 'Не удалось определить состояние сервиса' >&2; exit 1 ;; esac
 LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/restrata-granite-check.XXXXXXXX")"
 NAME="restrata-granite-check-${LOGDIR##*.}"
 echo "Логи: $LOGDIR"
-echo 'Сборка CPU-эталона; сервис пока не останавливается...'
+echo 'Сборка CPU-эталона и GPU-образа; сервис пока не останавливается...'
 docker build -f "$ROOT/dev/Dockerfile.granite-reference" -t "$CPU_IMAGE" "$ROOT" >"$LOGDIR/build.log" 2>&1 || {
     echo 'Сборка эталона не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/build.log" >&2; exit 1;
+}
+docker build -f "$ROOT/Dockerfile" -t "$GPU_IMAGE" "$ROOT" >"$LOGDIR/gpu-build.log" 2>&1 || {
+    echo 'Сборка GPU-образа не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/gpu-build.log" >&2; exit 1;
 }
 restore=0
 cleanup() {
@@ -43,7 +46,7 @@ if [[ "$RUNNING" == true ]]; then
 fi
 
 echo 'CPU: загрузка и проверка модели (может занять несколько минут)...'
-if docker run --name "$NAME" --rm --volumes-from "$SERVICE:ro" \
+if docker run --name "$NAME" --rm --volumes-from "$SERVICE:ro" -e RESTRATA_GRANITE_TRACE=1 \
     "$CPU_IMAGE" "$MODEL" >"$LOGDIR/cpu.log" 2>&1; then
     grep '^after .* top ' "$LOGDIR/cpu.log" || { echo 'CPU не вывел распределения' >&2; exit 1; }
 else
@@ -52,7 +55,7 @@ fi
 
 echo 'GPU: проверка тех же токенов...'
 if docker run --name "$NAME" --rm --device=/dev/kfd --device=/dev/dri \
-    --volumes-from "$SERVICE:ro" -e RESTRATA_EXPERIMENTAL_GRANITE=1 \
+    --volumes-from "$SERVICE:ro" -e RESTRATA_EXPERIMENTAL_GRANITE=1 -e RESTRATA_GRANITE_TRACE=1 \
     --entrypoint /usr/local/bin/strata-poly "$GPU_IMAGE" \
     --model "$MODEL" --tokens 1,2 --follow 345,286 --top-probs 10 \
     --max-new 2 --max-context 128 --window 1 --no-draft >"$LOGDIR/gpu.log" 2>&1; then
@@ -62,4 +65,6 @@ if docker run --name "$NAME" --rm --device=/dev/kfd --device=/dev/dri \
 else
     rc=$?; echo "GPU завершился с кодом $rc:" >&2; tail -n 60 "$LOGDIR/gpu.log" >&2; exit "$rc"
 fi
-echo 'Диагностика завершена. Пришли этот вывод; совпадение пока не проверено автоматически.'
+echo 'Сравнение послойных снимков:'
+python3 "$ROOT/scripts/compare-granite-trace.py" "$LOGDIR/cpu.log" "$LOGDIR/gpu.log"
+echo 'Диагностика завершена. Пришли этот вывод; это не проверка качества модели.'
