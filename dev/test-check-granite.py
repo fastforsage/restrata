@@ -43,4 +43,19 @@ esac
         assert any(c.startswith('stop ') for c in calls) == (running == 'true' and fail != 'build'), calls
         assert any(c.startswith('start ') for c in calls) == (running == 'true' and fail != 'build'), calls
         assert not any('rm -f' in c and 'restrata-granite-check-' not in c for c in calls), calls
+    # Offline projection analysis uses the previous logs and never stops service.
+    logs = tmp / 'existing-logs'
+    logs.mkdir()
+    (logs / 'cpu.log').write_text('')
+    (logs / 'gpu.log').write_text('')
+    calls = tmp / 'calls'
+    calls.write_text('')
+    env = dict(os.environ, PATH=str(tmp) + ':' + os.environ['PATH'], TMPDIR=d,
+               FAKE_CALLS=str(calls), FAKE_RUNNING='true', FAKE_FAIL='')
+    p = subprocess.run([str(root / 'scripts/check-granite.sh'), '--analyze', str(logs)],
+                       env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    commands = calls.read_text().splitlines()
+    assert len(commands) == 1 and commands[0].startswith('run '), commands
+    assert not any(c.startswith(('stop ', 'start ', 'build ')) for c in commands), commands
 print('Granite diagnostic service restoration tests passed')

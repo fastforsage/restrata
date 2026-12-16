@@ -8,6 +8,20 @@ CPU_IMAGE="${GRANITE_CPU_IMAGE:-restrata-granite-reference:local}"
 MODEL="${GRANITE_MODEL:-/models/granite-4.0-h-small-Q4_K_M.gguf}"
 command -v docker >/dev/null || { echo 'Docker не найден' >&2; exit 1; }
 command -v python3 >/dev/null || { echo 'Python 3 не найден' >&2; exit 1; }
+if [[ "${1:-}" == "--analyze" ]]; then
+    [[ $# == 2 && -f "$2/cpu.log" && -f "$2/gpu.log" ]] || {
+        echo "Использование: $0 --analyze /путь/к/логам" >&2; exit 2;
+    }
+    LOGS="$(cd -- "$2" && pwd)"
+    # Uses the already-built GPU image only for its Python and GGUF reader.
+    # Model and logs are mounted read-only; no GPU or production restart.
+    exec docker run --rm --volumes-from "$SERVICE:ro" \
+        -v "$LOGS:/trace:ro" -v "$ROOT/scripts/analyze-granite-matvec.py:/analyze.py:ro" \
+        -e PYTHONPATH=/workspace/engine/third_party/strata-gguf-py -e OPENBLAS_NUM_THREADS=1 \
+        --entrypoint /workspace/.venv/bin/python "$GPU_IMAGE" \
+        /analyze.py "$MODEL" /trace/cpu.log /trace/gpu.log
+fi
+[[ $# == 0 ]] || { echo "Неизвестные аргументы" >&2; exit 2; }
 RUNNING="$(docker inspect -f '{{.State.Running}}' "$SERVICE")"
 case "$RUNNING" in true|false) ;; *) echo 'Не удалось определить состояние сервиса' >&2; exit 1 ;; esac
 LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/restrata-granite-check.XXXXXXXX")"
