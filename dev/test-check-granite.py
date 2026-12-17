@@ -71,6 +71,33 @@ if cmd == 'run':
         commands = calls.read_text().splitlines()
         assert any(c.startswith('stop ') for c in commands), commands
         assert any(c.startswith('start ') for c in commands), commands
+    # Lifecycle: exercise the same service recovery with a single persistent GPU process.
+    docker.write_text('''#!/usr/bin/env python3
+import os, sys
+args = sys.argv[1:]
+with open(os.environ['FAKE_CALLS'], 'a') as f: print(' '.join(args), file=f)
+if args[0] == 'inspect': print('true')
+if args[0] == 'run':
+    assert '--serve' in args and '-i' in args
+    data = sys.stdin.read()
+    assert data.count('GEN 8') == 3 and data.endswith('QUIT\\n')
+    if os.environ.get('FAKE_FAIL'): sys.exit(8)
+    for token in (5, 6, 5):
+        print('RESUME 0'); print('T', token); print('DONE 1 2 1 1 length 0 0 0')
+''')
+    docker.chmod(0o755)
+    for fail in ('', 'gpu'):
+        calls = tmp / 'calls'
+        calls.write_text('')
+        env = dict(os.environ, PATH=str(tmp) + ':' + os.environ['PATH'], TMPDIR=d,
+                   FAKE_CALLS=str(calls), FAKE_FAIL=fail)
+        p = subprocess.run([str(root / 'scripts/check-granite.sh'), '--lifecycle'], env=env,
+                           capture_output=True, text=True)
+        assert (p.returncode == 0) == (not fail), (fail, p.stdout, p.stderr)
+        commands = calls.read_text().splitlines()
+        assert any(c.startswith('stop ') for c in commands), commands
+        assert any(c.startswith('start ') for c in commands), commands
+        assert sum(c.startswith('build ') for c in commands) == 1, commands
     # Restore the shell fake used by offline analysis below.
     docker.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$FAKE_CALLS\"\nexit 0\n")
     docker.chmod(0o755)

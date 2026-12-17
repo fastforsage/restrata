@@ -23,6 +23,7 @@ if [[ "${1:-}" == "--analyze" ]]; then
 fi
 MODE=trace
 if [[ $# == 1 && "$1" == "--long" ]]; then MODE=long
+elif [[ $# == 1 && "$1" == "--lifecycle" ]]; then MODE=lifecycle
 elif [[ $# != 0 ]]; then echo "Неизвестные аргументы" >&2; exit 2
 fi
 RUNNING="$(docker inspect -f '{{.State.Running}}' "$SERVICE")"
@@ -30,10 +31,12 @@ case "$RUNNING" in true|false) ;; *) echo 'Не удалось определи�
 LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/restrata-granite-check.XXXXXXXX")"
 NAME="restrata-granite-check-${LOGDIR##*.}"
 echo "Логи: $LOGDIR"
-echo 'Сборка CPU-эталона и GPU-образа; сервис пока не останавливается...'
+echo 'Сборка диагностических образов; сервис пока не останавливается...'
+if [[ "$MODE" != lifecycle ]]; then
 docker build -f "$ROOT/dev/Dockerfile.granite-reference" -t "$CPU_IMAGE" "$ROOT" >"$LOGDIR/build.log" 2>&1 || {
     echo 'Сборка эталона не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/build.log" >&2; exit 1;
 }
+fi
 docker build -f "$ROOT/Dockerfile" -t "$GPU_IMAGE" "$ROOT" >"$LOGDIR/gpu-build.log" 2>&1 || {
     echo 'Сборка GPU-образа не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/gpu-build.log" >&2; exit 1;
 }
@@ -60,6 +63,21 @@ if [[ "$RUNNING" == true ]]; then
     restore=1
     echo 'Временно останавливаю сервис...'
     docker stop "$SERVICE" >/dev/null
+fi
+
+if [[ "$MODE" == lifecycle ]]; then
+    echo 'GPU: последовательные запросы A, B, A в одном процессе (greedy)...'
+    if ! printf '%s\n' 'GEN 8 temperature=0 1,2' 'GEN 8 temperature=0 345,286,1763' \
+        'GEN 8 temperature=0 1,2' 'QUIT' | timeout 1800 docker run -i --name "$NAME" --rm \
+        --device=/dev/kfd --device=/dev/dri --volumes-from "$SERVICE:ro" \
+        -e RESTRATA_EXPERIMENTAL_GRANITE=1 --entrypoint /usr/local/bin/strata-poly "$GPU_IMAGE" \
+        --model "$MODEL" --serve --max-context 128 --window 1 --no-draft \
+        >"$LOGDIR/serve.log" 2>"$LOGDIR/serve-stderr.log"; then
+        echo 'Ошибка GPU или тайм-аут; последние строки:' >&2
+        tail -n 30 "$LOGDIR/serve.log" "$LOGDIR/serve-stderr.log" >&2; exit 1
+    fi
+    python3 "$ROOT/scripts/check-granite-lifecycle.py" "$LOGDIR/serve.log"
+    exit 0
 fi
 
 if [[ "$MODE" == long ]]; then
