@@ -5,18 +5,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG LLAMA_COMMIT=3cf03257f219afbe7334045ff7c6a06ac68c627d
 RUN git init /src && git -C /src remote add origin https://github.com/ggml-org/llama.cpp.git && \
     git -C /src fetch --depth 1 origin "$LLAMA_COMMIT" && git -C /src checkout --detach FETCH_HEAD
-COPY dev/granite-llama-reference.cpp /src/granite-llama-reference.cpp
+COPY dev/granite-llama-reference.cpp dev/granite-text.cpp /src/
 COPY dev/patch-granite-reference.py /tmp/patch-granite-reference.py
 RUN python3 /tmp/patch-granite-reference.py /src
-RUN printf '\nadd_executable(granite-llama-reference granite-llama-reference.cpp)\ntarget_link_libraries(granite-llama-reference PRIVATE llama)\n' >> /src/CMakeLists.txt && \
+RUN printf '\nadd_executable(granite-llama-reference granite-llama-reference.cpp)\ntarget_link_libraries(granite-llama-reference PRIVATE llama)\nadd_executable(granite-text granite-text.cpp)\ntarget_link_libraries(granite-text PRIVATE llama)\n' >> /src/CMakeLists.txt && \
     cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
     -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
     -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_APP=OFF \
     -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF && \
-    cmake --build /build --target granite-llama-reference --parallel 4 && \
+    cmake --build /build --target granite-llama-reference granite-text --parallel 4 && \
     set +e; /build/bin/granite-llama-reference >/tmp/usage 2>&1; rc=$?; set -e; \
     test "$rc" -eq 2 && grep -q usage /tmp/usage
 FROM ubuntu:24.04
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 && rm -rf /var/lib/apt/lists/*
-COPY --from=build /build/bin/granite-llama-reference /usr/local/bin/granite-llama-reference
+COPY --from=build /build/bin/granite-llama-reference /build/bin/granite-text /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/granite-llama-reference"]

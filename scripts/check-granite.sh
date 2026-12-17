@@ -24,6 +24,7 @@ fi
 MODE=trace
 if [[ $# == 1 && "$1" == "--long" ]]; then MODE=long
 elif [[ $# == 1 && "$1" == "--lifecycle" ]]; then MODE=lifecycle
+elif [[ $# == 1 && "$1" == "--overnight" ]]; then MODE=overnight
 elif [[ $# != 0 ]]; then echo "Неизвестные аргументы" >&2; exit 2
 fi
 RUNNING="$(docker inspect -f '{{.State.Running}}' "$SERVICE")"
@@ -65,7 +66,7 @@ if [[ "$RUNNING" == true ]]; then
     docker stop "$SERVICE" >/dev/null
 fi
 
-if [[ "$MODE" == lifecycle ]]; then
+if [[ "$MODE" == lifecycle || "$MODE" == overnight ]]; then
     echo 'GPU: последовательные запросы A, B, A в одном процессе (greedy)...'
     if ! printf '%s\n' 'GEN 8 temperature=0 1,2' 'GEN 8 temperature=0 345,286,1763' \
         'GEN 8 temperature=0 1,2' 'QUIT' | timeout 1800 docker run -i --name "$NAME" --rm \
@@ -77,19 +78,19 @@ if [[ "$MODE" == lifecycle ]]; then
         tail -n 30 "$LOGDIR/serve.log" "$LOGDIR/serve-stderr.log" >&2; exit 1
     fi
     python3 "$ROOT/scripts/check-granite-lifecycle.py" "$LOGDIR/serve.log"
-    exit 0
+    [[ "$MODE" == overnight ]] || exit 0
 fi
 
-if [[ "$MODE" == long ]]; then
+if [[ "$MODE" == long || "$MODE" == overnight ]]; then
     echo 'CPU: greedy-продолжение до 16 токенов (может занять значительное время)...'
-    if ! docker run --name "$NAME" --rm --volumes-from "$SERVICE:ro" \
+    if ! timeout 10800 docker run --name "$NAME" --rm --volumes-from "$SERVICE:ro" \
         "$CPU_IMAGE" "$MODEL" --greedy 16 >"$LOGDIR/cpu.log" 2>&1; then
         echo 'Ошибка CPU, последние строки:' >&2; tail -n 60 "$LOGDIR/cpu.log" >&2; exit 1
     fi
     FOLLOW="$(python3 "$ROOT/scripts/compare-granite-long.py" --sequence "$LOGDIR/cpu.log")"
     COUNT="$(awk -F, '{print NF}' <<<"$FOLLOW")"
     echo "GPU: те же $COUNT токенов; последовательность CPU: $FOLLOW"
-    if ! docker run --name "$NAME" --rm --device=/dev/kfd --device=/dev/dri \
+    if ! timeout 3600 docker run --name "$NAME" --rm --device=/dev/kfd --device=/dev/dri \
         --volumes-from "$SERVICE:ro" -e RESTRATA_EXPERIMENTAL_GRANITE=1 \
         --entrypoint /usr/local/bin/strata-poly "$GPU_IMAGE" \
         --model "$MODEL" --tokens 1,2 --follow "$FOLLOW" --top-probs 10 \
@@ -97,6 +98,11 @@ if [[ "$MODE" == long ]]; then
         echo 'Ошибка GPU, последние строки:' >&2; tail -n 60 "$LOGDIR/gpu.log" >&2; exit 1
     fi
     python3 "$ROOT/scripts/compare-granite-long.py" "$LOGDIR/cpu.log" "$LOGDIR/gpu.log"
+    if [[ "$MODE" == overnight ]]; then
+        echo 'GPU: проверки текста, русского, длинной генерации и повторного префикса...'
+        timeout 21600 python3 "$ROOT/scripts/check-granite-overnight.py" \
+            "$SERVICE" "$GPU_IMAGE" "$CPU_IMAGE" "$MODEL" "$NAME" "$LOGDIR"
+    fi
     exit 0
 fi
 
