@@ -8,6 +8,9 @@ CPU_IMAGE="${GRANITE_CPU_IMAGE:-restrata-granite-reference:local}"
 MODEL="${GRANITE_MODEL:-/models/granite-4.0-h-small-Q4_K_M.gguf}"
 command -v docker >/dev/null || { echo 'Docker не найден' >&2; exit 1; }
 command -v python3 >/dev/null || { echo 'Python 3 не найден' >&2; exit 1; }
+if [[ "${1:-}" == "--acceptance" && $# == 1 ]]; then
+    exec python3 "$ROOT/scripts/check-granite-acceptance.py"
+fi
 if [[ "${1:-}" == "--analyze" ]]; then
     [[ $# == 2 && -f "$2/cpu.log" && -f "$2/gpu.log" ]] || {
         echo "Использование: $0 --analyze /путь/к/логам" >&2; exit 2;
@@ -28,6 +31,8 @@ elif [[ $# == 1 && "$1" == "--overnight" ]]; then MODE=overnight
 elif [[ $# == 1 && "$1" == "--prefix" ]]; then MODE=prefix
 elif [[ $# == 1 && "$1" == "--full" ]]; then MODE=full
 elif [[ $# == 1 && "$1" == "--all" ]]; then MODE=all
+elif [[ $# == 1 && "$1" == "--api-isolated" ]]; then MODE=api
+elif [[ $# == 1 && "$1" == "--compare-text" ]]; then MODE=text
 elif [[ $# != 0 ]]; then echo "Неизвестные аргументы" >&2; exit 2
 fi
 RUNNING="$(docker inspect -f '{{.State.Running}}' "$SERVICE")"
@@ -36,7 +41,7 @@ LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/restrata-granite-check.XXXXXXXX")"
 NAME="restrata-granite-check-${LOGDIR##*.}"
 echo "Логи: $LOGDIR"
 echo 'Сборка диагностических образов; сервис пока не останавливается...'
-if [[ "$MODE" != lifecycle ]]; then
+if [[ "$MODE" != lifecycle && "$MODE" != api ]]; then
 docker build -f "$ROOT/dev/Dockerfile.granite-reference" -t "$CPU_IMAGE" "$ROOT" >"$LOGDIR/build.log" 2>&1 || {
     echo 'Сборка эталона не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/build.log" >&2; exit 1;
 }
@@ -67,6 +72,22 @@ if [[ "$RUNNING" == true ]]; then
     restore=1
     echo 'Временно останавливаю сервис...'
     docker stop "$SERVICE" >/dev/null
+fi
+
+if [[ "$MODE" == text ]]; then
+    echo 'CPU/GPU: top-10 для одинаковых русских и английских запросов...'
+    timeout 43200 python3 "$ROOT/scripts/check-granite-text-parity.py" \
+        "$SERVICE" "$GPU_IMAGE" "$CPU_IMAGE" "$MODEL" "$NAME" "$LOGDIR"
+    exit 0
+fi
+
+if [[ "$MODE" == api ]]; then
+    echo 'Изолированный API/UI probe: без опубликованного порта и с read-only пользовательскими томами...'
+    timeout 7200 docker run --name "$NAME" --rm --device=/dev/kfd --device=/dev/dri \
+        --volumes-from "$SERVICE:ro" -e RESTRATA_EXPERIMENTAL_GRANITE=1 \
+        -v "$ROOT/scripts/granite-api-probe.py:/granite-api-probe.py:ro" \
+        --entrypoint /workspace/.venv/bin/python "$GPU_IMAGE" /granite-api-probe.py "$MODEL"
+    exit 0
 fi
 
 if [[ "$MODE" == prefix ]]; then

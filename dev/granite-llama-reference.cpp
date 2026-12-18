@@ -42,7 +42,24 @@ static bool trace_node(ggml_tensor * t, bool ask, void * data) {
 int main(int argc, char ** argv) {
     if (argc != 2 && argc != 4) { std::fprintf(stderr, "usage: %s MODEL.gguf [--greedy COUNT]\n", argv[0]); return 2; }
     int greedy_count = 0;
-    if (argc == 4) {
+    std::vector<llama_token> prompt_ids;
+    if (argc == 4 && std::strcmp(argv[2], "--prompt-ids") == 0) {
+        const char *p = argv[3];
+        while (*p) {
+            char *end = nullptr;
+            long value = std::strtol(p, &end, 10);
+            if (end == p || value < 0 || value > 2147483647L || (*end && *end != ',')) {
+                std::fprintf(stderr, "invalid prompt token list\n"); return 2;
+            }
+            prompt_ids.push_back(llama_token(value));
+            if (!*end) break;
+            p = end + 1;
+            if (!*p) { std::fprintf(stderr, "empty prompt token\n"); return 2; }
+        }
+        if (prompt_ids.empty() || prompt_ids.size() > 120) {
+            std::fprintf(stderr, "prompt must contain 1..120 tokens\n"); return 2;
+        }
+    } else if (argc == 4) {
         char * end = nullptr;
         long value = std::strtol(argv[3], &end, 10);
         if (std::strcmp(argv[2], "--greedy") || end == argv[3] || *end || value < 1 || value > 64) {
@@ -66,8 +83,8 @@ int main(int argc, char ** argv) {
     int n = llama_vocab_n_tokens(llama_model_get_vocab(model));
     // The third token was chosen by the prototype following 1,2. The same
     // forced sequence lets us compare successive distributions even on mismatch.
-    std::vector<llama_token> tokens = greedy_count ? std::vector<llama_token>{1, 2}
-                                                    : std::vector<llama_token>{1, 2, 345};
+    std::vector<llama_token> tokens = !prompt_ids.empty() ? prompt_ids :
+        greedy_count ? std::vector<llama_token>{1, 2} : std::vector<llama_token>{1, 2, 345};
     std::vector<llama_token> generated;
     int rc = 0;
     for (size_t pos = 0; pos < tokens.size(); ++pos) {
@@ -75,6 +92,7 @@ int main(int argc, char ** argv) {
         if (token < 0 || token >= n || llama_decode(ctx, llama_batch_get_one(&token, 1)) != 0) {
             std::fprintf(stderr, "decode failed for token %d\n", int(token)); rc = 1; break;
         }
+        if (!prompt_ids.empty() && pos + 1 != tokens.size()) continue;
         const float * logits = llama_get_logits_ith(ctx, -1);
         if (!logits || n < 10) { std::fprintf(stderr, "logits unavailable\n"); rc = 1; break; }
         std::vector<int> order(size_t(n), 0);

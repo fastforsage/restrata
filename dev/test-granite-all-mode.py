@@ -36,4 +36,14 @@ exit 0
         for file in ('check-granite-lifecycle.py', 'compare-granite-long.py',
                      'check-granite-overnight.py', 'check-granite-deep.py', 'check-granite-stress.py'):
             assert file in log, (file, log)
+    calls = folder / 'calls'
+    calls.write_text('')
+    env = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], TMPDIR=tmp, CALLS=str(calls))
+    p = subprocess.run(['bash', str(root / 'scripts/check-granite.sh'), '--api-isolated'],
+                       env=env, capture_output=True, text=True, timeout=30)
+    assert p.returncode == 0, (p.stdout, p.stderr)
+    log = calls.read_text()
+    assert 'docker stop ' in log and 'docker start ' in log
+    assert '--volumes-from restrata:ro' in log and 'granite-api-probe.py:ro' in log
+    assert ' -p ' not in log and '--publish' not in log
 print('Granite all-mode orchestration and restoration tests passed')
