@@ -1,6 +1,39 @@
+diff --git a/terminal/serve/server.py b/terminal/serve/server.py
+index e5ea608..ed76c9a 100644
+--- a/terminal/serve/server.py
++++ b/terminal/serve/server.py
+@@ -6757,7 +6757,13 @@ class Service:
+         self.parser_cls = parser_for_template(getattr(self.template, "source", None))   # reads the model's output (reasoning, content, tool calls): by the template's tool-call form
+         self.literals = literal_tags(getattr(tokenizer, "control_tokens", ()))
+         im_end = tokenizer.encode(IM_END, parse_special=True)
+-        if len(im_end) == 1:
++        # Granite 4 uses its GGUF-declared end-of-text/eot IDs, even if its
++        # vocabulary happens to contain an unrelated single-token ChatML marker.
++        # Scope this to the DBRX pre-tokenizer *and* Granite's role template.
++        template_source = getattr(self.template, "source", "") or ""
++        self.granite_dbrx = (getattr(tokenizer, "pre", "") == "dbrx" and
++                             "<|start_of_role|>" in template_source and "<|end_of_text|>" in template_source)
++        if len(im_end) == 1 and not self.granite_dbrx:
+             self.stop_ids = set(im_end + tokenizer.encode("<|endoftext|>", parse_special=True))
+         else:   # not a ChatML model (GLM): the ids its GGUF names for the end of the text, the turn and the message
+             special = getattr(tokenizer, "special_ids", None) or {}
+@@ -9034,7 +9040,10 @@ class Service:
+         if self.drop_oldest:
+             messages, ids = self.drop_oldest_turns(messages, tools, kwargs, ids, max_new)
+             encoded_ids = ids
+-        thinking_on = (kwargs.get("enable_thinking", True) is not False
++        # Granite 4's documented role template produces the answer directly, not
++        # an implicit Qwen <think> block. Otherwise the parser labels every
++        # generated answer token as reasoning and Chat Completions content is empty.
++        thinking_on = (not self.granite_dbrx and kwargs.get("enable_thinking", True) is not False
+                        and str(kwargs.get("reasoning_effort") or "").strip().lower() not in ("off", "none"))
+         if force and not thinking_on:
+             # (Inkling 2: the forced call is the reply's block, in place of the text block render_prompt() opened)
+diff --git a/terminal/tools/strata_tokenizer.py b/terminal/tools/strata_tokenizer.py
+index c455fd8..8d47f6f 100644
 --- a/terminal/tools/strata_tokenizer.py
 +++ b/terminal/tools/strata_tokenizer.py
-@@ -194,7 +194,9 @@
+@@ -194,7 +194,9 @@ GPT4O_PATTERN = (
      r"|\s+"
  )
  
@@ -11,7 +44,7 @@
                  "gemma4": GEMMA4_PATTERN, "lfm2": GLM4_PATTERN, "kolibri1": QWEN2_PATTERN,
                  "qwen2": QWEN2_PATTERN, "qwen4": QWEN35_PATTERN, "inkling2": GPT4O_PATTERN}
  PRE_SEQUENCES = {"joyai-llm": DEEPSEEK3_SEQUENCE, "deepseek-v3": DEEPSEEK3_SEQUENCE, "flint": FLINT_SEQUENCE,
-@@ -850,6 +852,8 @@
+@@ -850,6 +852,8 @@ def extract(gguf_path, out_dir) -> dict:
                                if tk.pre_sequence
                                else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_GPT4O), with tokenizer.json's "
                                "ignore_merges" if tk.pre_pattern == GPT4O_PATTERN
@@ -20,7 +53,7 @@
                                else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_QWEN35, ignore_merges)"
                                if tk.pre == "qwen4"
                                else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_CHATGLM4)" if tk.ignore_merges
-@@ -868,7 +872,19 @@
+@@ -868,7 +872,19 @@ def extract(gguf_path, out_dir) -> dict:
      # the model's own chat template: fine-tunes change it (Swift 1.5 differs from Qwen3.8-Flash-Next's)
      sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
      from gguf_reader import GGUFFile
@@ -41,20 +74,3 @@
      if tpl:
          (out / "chat_template.jinja").write_text(tpl, encoding="utf-8", newline="\n")
      # last: setup and iq_pack.py take vocab.json as the sign that the folder is complete, so an extraction that
---- a/terminal/serve/server.py
-+++ b/terminal/serve/server.py
-@@ -6757,7 +6757,13 @@
-         self.parser_cls = parser_for_template(getattr(self.template, "source", None))   # reads the model's output (reasoning, content, tool calls): by the template's tool-call form
-         self.literals = literal_tags(getattr(tokenizer, "control_tokens", ()))
-         im_end = tokenizer.encode(IM_END, parse_special=True)
--        if len(im_end) == 1:
-+        # Granite 4 uses its GGUF-declared end-of-text/eot IDs, even if its
-+        # vocabulary happens to contain an unrelated single-token ChatML marker.
-+        # Scope this to the DBRX pre-tokenizer *and* Granite's role template.
-+        template_source = getattr(self.template, "source", "") or ""
-+        granite_dbrx = (getattr(tokenizer, "pre", "") == "dbrx" and
-+                        "<|start_of_role|>" in template_source and "<|end_of_text|>" in template_source)
-+        if len(im_end) == 1 and not granite_dbrx:
-             self.stop_ids = set(im_end + tokenizer.encode("<|endoftext|>", parse_special=True))
-         else:   # not a ChatML model (GLM): the ids its GGUF names for the end of the text, the turn and the message
-             special = getattr(tokenizer, "special_ids", None) or {}

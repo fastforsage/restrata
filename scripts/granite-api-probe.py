@@ -30,7 +30,10 @@ def chat(prompt):
             'temperature': 0, 'max_tokens': 96, 'stream': False}
     result = json.loads(http('/v1/chat/completions', data))
     content = result['choices'][0]['message'].get('content')
-    if not isinstance(content, str) or not content.strip(): raise RuntimeError('empty API content')
+    if not isinstance(content, str) or not content.strip():
+        # This diagnostic uses only fixed local prompts, and distinguishes an
+        # answer misclassified as reasoning from no generated output at all.
+        raise RuntimeError('empty API content; response=' + json.dumps(result, ensure_ascii=False)[:2000])
     return content
 
 

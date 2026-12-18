@@ -41,6 +41,24 @@ with tempfile.TemporaryDirectory() as tmp:
         obj = types.SimpleNamespace(template=types.SimpleNamespace(source=template))
         exec(code, {'self': obj, 'tokenizer': TokenizerStub(pre), 'im_end': [12]})
         assert obj.stop_ids == expected, (pre, obj.stop_ids)
+    # Run the exact thinking decision from prepare(), then the real output parser.
+    # A normal Granite answer must be content, not silently hidden as reasoning.
+    prepare = next(x for x in cls.body if isinstance(x, ast.FunctionDef) and x.name == 'prepare')
+    decision = next(x for x in prepare.body if isinstance(x, ast.Assign) and
+                    any(isinstance(t, ast.Name) and t.id == 'thinking_on' for t in x.targets))
+    decision_code = compile(ast.fix_missing_locations(ast.Module(body=[decision], type_ignores=[])), str(server), 'exec')
+    sys.path.insert(0, str(source / 'terminal'))
+    from serve.frontend import OutputParser
+    for is_granite, kwargs, expected in [(True, {}, False), (True, {'enable_thinking': True}, False),
+                                         (False, {}, True), (False, {'enable_thinking': False}, False)]:
+        env = {'self': types.SimpleNamespace(granite_dbrx=is_granite), 'kwargs': kwargs}
+        exec(decision_code, env)
+        assert env['thinking_on'] is expected
+        parser = OutputParser(thinking=env['thinking_on'])
+        events = parser.feed('391') + parser.finish('stop')
+        if is_granite:
+            assert ''.join(e.text or '' for e in events if e.kind == 'content') == '391', events
+            assert not any(e.kind == 'reasoning' for e in events), events
     spec = importlib.util.spec_from_file_location('granite_tokenizer', target)
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     byte_tokens = list(module.BYTE_TO_UNICODE.values())
