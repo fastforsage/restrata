@@ -15,6 +15,8 @@ def run(service, gpu, cpu, model):
           '-v', str(ROOT / 'scripts/granite-tokenizer-vectors.py') + ':/vectors.py:ro',
           '--entrypoint', '/workspace/.venv/bin/python', gpu, '/vectors.py', model]
     p = subprocess.run(py, capture_output=True, text=True, timeout=600, check=True)
+    for line in p.stdout.splitlines():
+        if not line.startswith('TOKENIZER_VECTORS '): print(line, flush=True)
     lines = [x[len('TOKENIZER_VECTORS '):] for x in p.stdout.splitlines() if x.startswith('TOKENIZER_VECTORS ')]
     if len(lines) != 1: raise ValueError('tokenizer vectors missing or duplicated')
     rows = json.loads(lines[0])

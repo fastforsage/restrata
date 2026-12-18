@@ -95,6 +95,8 @@ jobs:
           mkdir -p /tmp/poly-mamba2
           curl -fsSL https://codeload.github.com/simplexai-labs/PolyStrata/tar.gz/88dcc0ab182b7d8c4f74eea74d8712d57bbb4d9d | tar xz -C /tmp/poly-mamba2 --strip-components=1
           python3 dev/test-granite-tokenizer.py /tmp/poly-mamba2
+          python3 -c "import regex" || python3 -m pip install --user regex
+          python3 dev/test-granite-dbrx.py /tmp/poly-mamba2
           dev/test-mamba2-ggml.sh /tmp/poly-mamba2
           python3 dev/test-granite-layout-cli.py /tmp/poly-mamba2
           python3 dev/test-granite-prototype.py /tmp/poly-mamba2

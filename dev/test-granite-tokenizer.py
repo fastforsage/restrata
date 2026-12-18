@@ -34,6 +34,9 @@ if len(sys.argv) > 1:
         target = tmp / 'terminal/tools/strata_tokenizer.py'
         target.parent.mkdir(parents=True)
         shutil.copy(source / 'terminal/tools/strata_tokenizer.py', target)
+        server = tmp / 'terminal/serve/server.py'
+        server.parent.mkdir(parents=True)
+        shutil.copy(source / 'terminal/serve/server.py', server)
         subprocess.run(['git', 'apply', '--check', str(root / 'poly-granite-tokenizer.patch')], cwd=tmp, check=True)
         subprocess.run(['git', 'apply', str(root / 'poly-granite-tokenizer.patch')], cwd=tmp, check=True)
         module = ast.parse(target.read_text())

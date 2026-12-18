@@ -42,3 +42,11 @@
 Для Nemotron 3.5 Lightning нужен отдельный адаптер `nemotron_h_moe`: только Mamba-примитивы можно рассматривать как общие, порядок блоков и детали роутера нужно проверять отдельно.
 
 Источники форматов: `https://huggingface.co/RecursiveSI/flint-v1.1/raw/main/config.json`, `https://huggingface.co/ibm-granite/granite-4.0-h-small/raw/main/config.json` и GGUF-карточки соответствующих моделей. Это описания авторов, а не измерения на нашей системе.
+
+### Granite 4: токенизатор и chat template (эксперимент)
+
+В документации IBM Granite 4 указаны управляющие маркеры `<|start_of_role|>`, `<|end_of_role|>` и `<|end_of_text|>` и рекомендуется применять собственный chat template модели. Инструкции IBM по tool calling описывают JSON между `<tool_call>` и `</tool_call>`; полноценные tool calls через наш API не подтверждены. Изучен [репозиторий IBM Granite 4.0](https://github.com/ibm-granite/granite-4.0-language-models), commit `de23701d1627c767cfc91a0ccfa360a5b247dde2`: он содержит руководство и примеры, но не файлы весов или реализацию токенизатора. В примерах вызывается `AutoTokenizer` из модели на Hugging Face; прямого доступа к её файлам в среде разработки не было.
+
+Для GGUF с `tokenizer.ggml.pre=dbrx` `poly-granite-tokenizer.patch` добавляет в PolyStrata правило разбиения из закреплённого llama.cpp `LLAMA_VOCAB_PRE_TYPE_DBRX`, с обычными BPE-слияниями, **не** с `ignore_merges` от GLM4. Для `granitehybrid` с `dbrx` извлечение токенизатора не подменяет отсутствующий chat template шаблоном другой модели и проверяет, что `<|end_of_text|>` указан среди stop ID GGUF. Сервер для такой пары tokenizer/template использует объявленные GGUF stop ID, даже если в словаре есть токен ChatML. Это не включает Granite в веб-каталоге и не подтверждает модели других архитектур.
+
+`dev/test-granite-dbrx.py` проверяет искусственный словарь, разбиение, BPE, извлечение и повторное чтение пакета, ошибки шаблона/stop ID и выбор stop ID сервером. На реальном GGUF перед изолированным API-пробником `scripts/check-granite.sh --api-isolated` сначала сравнивает ID Python-токенизатора с закреплённым llama.cpp, проверяет извлечённый пакет и рендерит GGUF chat template; при несовпадении API не запускается и сервис не останавливается. Это регрессионные проверки, а не доказательство полного совпадения с Hugging Face или готовности API/UI.

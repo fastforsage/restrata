@@ -11,3 +11,50 @@
                  "gemma4": GEMMA4_PATTERN, "lfm2": GLM4_PATTERN, "kolibri1": QWEN2_PATTERN,
                  "qwen2": QWEN2_PATTERN, "qwen4": QWEN35_PATTERN, "inkling2": GPT4O_PATTERN}
  PRE_SEQUENCES = {"joyai-llm": DEEPSEEK3_SEQUENCE, "deepseek-v3": DEEPSEEK3_SEQUENCE, "flint": FLINT_SEQUENCE,
+@@ -850,6 +852,8 @@
+                               if tk.pre_sequence
+                               else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_GPT4O), with tokenizer.json's "
+                               "ignore_merges" if tk.pre_pattern == GPT4O_PATTERN
++                              else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_DBRX)"
++                              if tk.pre == "dbrx"
+                               else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_QWEN35, ignore_merges)"
+                               if tk.pre == "qwen4"
+                               else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_CHATGLM4)" if tk.ignore_merges
+@@ -868,7 +872,19 @@
+     # the model's own chat template: fine-tunes change it (Swift 1.5 differs from Qwen3.8-Flash-Next's)
+     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+     from gguf_reader import GGUFFile
+-    tpl = GGUFFile(pathlib.Path(gguf_path)).metadata.get("tokenizer.chat_template")
++    model_metadata = GGUFFile(pathlib.Path(gguf_path)).metadata
++    tpl = model_metadata.get("tokenizer.chat_template")
++    if model_metadata.get("general.architecture") == "granitehybrid" and tk.pre == "dbrx":
++        # Granite instruct chat needs the model's own template and a real end-of-text
++        # token. Never silently substitute PolyStrata's default Qwen template.
++        markers = ("<|start_of_role|>", "<|end_of_role|>", "<|end_of_text|>")
++        if not isinstance(tpl, str) or not all(marker in tpl for marker in markers):
++            raise ValueError("Granite GGUF is missing its role-tagged chat template")
++        end = tk.encode("<|end_of_text|>", parse_special=True)
++        stops = {tk.special_ids[k] for k in ("tokenizer.ggml.eos_token_id", "tokenizer.ggml.eot_token_id",
++                                             "tokenizer.ggml.eom_token_id") if k in tk.special_ids}
++        if len(end) != 1 or end[0] not in stops:
++            raise ValueError("Granite end-of-text is not a declared single-token stop")
+     if tpl:
+         (out / "chat_template.jinja").write_text(tpl, encoding="utf-8", newline="\n")
+     # last: setup and iq_pack.py take vocab.json as the sign that the folder is complete, so an extraction that
+--- a/terminal/serve/server.py
++++ b/terminal/serve/server.py
+@@ -6757,7 +6757,13 @@
+         self.parser_cls = parser_for_template(getattr(self.template, "source", None))   # reads the model's output (reasoning, content, tool calls): by the template's tool-call form
+         self.literals = literal_tags(getattr(tokenizer, "control_tokens", ()))
+         im_end = tokenizer.encode(IM_END, parse_special=True)
+-        if len(im_end) == 1:
++        # Granite 4 uses its GGUF-declared end-of-text/eot IDs, even if its
++        # vocabulary happens to contain an unrelated single-token ChatML marker.
++        # Scope this to the DBRX pre-tokenizer *and* Granite's role template.
++        template_source = getattr(self.template, "source", "") or ""
++        granite_dbrx = (getattr(tokenizer, "pre", "") == "dbrx" and
++                        "<|start_of_role|>" in template_source and "<|end_of_text|>" in template_source)
++        if len(im_end) == 1 and not granite_dbrx:
+             self.stop_ids = set(im_end + tokenizer.encode("<|endoftext|>", parse_special=True))
+         else:   # not a ChatML model (GLM): the ids its GGUF names for the end of the text, the turn and the message
+             special = getattr(tokenizer, "special_ids", None) or {}
