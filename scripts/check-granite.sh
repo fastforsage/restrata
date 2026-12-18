@@ -25,6 +25,7 @@ MODE=trace
 if [[ $# == 1 && "$1" == "--long" ]]; then MODE=long
 elif [[ $# == 1 && "$1" == "--lifecycle" ]]; then MODE=lifecycle
 elif [[ $# == 1 && "$1" == "--overnight" ]]; then MODE=overnight
+elif [[ $# == 1 && "$1" == "--prefix" ]]; then MODE=prefix
 elif [[ $# != 0 ]]; then echo "Неизвестные аргументы" >&2; exit 2
 fi
 RUNNING="$(docker inspect -f '{{.State.Running}}' "$SERVICE")"
@@ -64,6 +65,13 @@ if [[ "$RUNNING" == true ]]; then
     restore=1
     echo 'Временно останавливаю сервис...'
     docker stop "$SERVICE" >/dev/null
+fi
+
+if [[ "$MODE" == prefix ]]; then
+    echo 'GPU: сравнение повторного префикса со свежим процессом...'
+    timeout 7200 python3 "$ROOT/scripts/check-granite-overnight.py" \
+        "$SERVICE" "$GPU_IMAGE" "$CPU_IMAGE" "$MODEL" "$NAME" "$LOGDIR" --prefix-only
+    exit 0
 fi
 
 if [[ "$MODE" == lifecycle || "$MODE" == overnight ]]; then

@@ -43,7 +43,8 @@ class Engine:
                     self.queue.put(line.strip())
             finally:
                 self.queue.put(None)
-        threading.Thread(target=reader, daemon=True).start()
+        self.reader = threading.Thread(target=reader, daemon=True)
+        self.reader.start()
 
     def request(self, ids, limit):
         self.proc.stdin.write(f'GEN {limit} temperature=0 {ids}\n')
@@ -74,22 +75,28 @@ class Engine:
         try:
             if self.proc.poll() is None:
                 self.proc.stdin.write('QUIT\n'); self.proc.stdin.flush()
-                self.proc.wait(timeout=60)
+                # The engine's input reader waits for EOF even after receiving QUIT.
+                self.proc.stdin.close()
+                self.proc.wait(timeout=120)
+            if self.proc.returncode:
+                raise RuntimeError(f'engine exited with status {self.proc.returncode}; inspect stderr')
         finally:
             if self.proc.poll() is None:
                 self.proc.kill(); self.proc.wait()
+            self.reader.join(timeout=5)
             self.err.close()
-            self.log.close()
+            if not self.reader.is_alive():
+                self.log.close()
 
 
-def main(service, gpu, cpu, model, name, folder):
+def main(service, gpu, cpu, model, name, folder, prefix_only=False):
     folder = Path(folder)
     report = folder / 'answers.txt'
     def say(s):
         print(s, flush=True)
         with report.open('a', encoding='utf-8') as f: print(s, file=f)
     prompts = []
-    for label, text, limit in PROMPTS:
+    for label, text, limit in (PROMPTS[:1] if prefix_only else PROMPTS):
         ids = text_tool(service, cpu, model, 'prompt', text)
         if not re.fullmatch(r'\d+(?:,\d+)*', ids): raise RuntimeError(f'invalid tokenized prompt: {label}')
         if len(ids.split(',')) + limit >= 512: raise RuntimeError(f'prompt too long: {label}')
@@ -103,7 +110,7 @@ def main(service, gpu, cpu, model, name, folder):
         extended = ids + ',' + str(first[0])
         warm, resume, warm_finish = engine.request(extended, 12)
         say(f'prefix warm: resume={resume} finish={warm_finish} ids={warm}')
-        for label, text, limit, ids in prompts:
+        for label, text, limit, ids in ([] if prefix_only else prompts):
             say(f'\n[{label}] prompt: {text}')
             tokens, reused, finish = engine.request(ids, limit)
             answer = text_tool(service, cpu, model, 'decode', ','.join(map(str, tokens)))
@@ -127,7 +134,8 @@ def main(service, gpu, cpu, model, name, folder):
 
 if __name__ == '__main__':
     try:
-        if len(sys.argv) != 7: raise ValueError('usage: check-granite-overnight.py SERVICE GPU_IMAGE CPU_IMAGE MODEL NAME LOGDIR')
-        main(*sys.argv[1:])
+        if len(sys.argv) not in (7, 8) or (len(sys.argv) == 8 and sys.argv[7] != '--prefix-only'):
+            raise ValueError('usage: check-granite-overnight.py SERVICE GPU_IMAGE CPU_IMAGE MODEL NAME LOGDIR [--prefix-only]')
+        main(*sys.argv[1:7], prefix_only=len(sys.argv) == 8)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
         sys.exit(f'overnight check failed: {e}')
