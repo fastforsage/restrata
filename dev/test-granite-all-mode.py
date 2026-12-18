@@ -20,6 +20,7 @@ exit 0
 printf 'python %s\\n' "$*" >> "$CALLS"
 if [[ "$*" == *"--sequence"* ]]; then echo 345,286; fi
 if [[ "$*" == *"check-granite-stress.py"* && "${FAIL_STRESS:-}" == 1 ]]; then exit 7; fi
+if [[ "$*" == *"check-granite-tokenizer.py"* && "${FAIL_TOKENIZER:-}" == 1 ]]; then exit 8; fi
 exit 0
 ''')
     python.chmod(0o755)
@@ -46,4 +47,12 @@ exit 0
     assert 'docker stop ' in log and 'docker start ' in log
     assert '--volumes-from restrata:ro' in log and 'granite-api-probe.py:ro' in log
     assert ' -p ' not in log and '--publish' not in log
+    calls.write_text('')
+    env['FAIL_TOKENIZER'] = '1'
+    p = subprocess.run(['bash', str(root / 'scripts/check-granite.sh'), '--api-isolated'],
+                       env=env, capture_output=True, text=True, timeout=30)
+    assert p.returncode != 0
+    log = calls.read_text()
+    assert 'check-granite-tokenizer.py' in log
+    assert 'docker stop ' not in log and 'docker start ' not in log
 print('Granite all-mode orchestration and restoration tests passed')

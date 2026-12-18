@@ -41,6 +41,7 @@ def main(model):
     root = '/workspace/terminal'
     subprocess.run([py, root + '/tools/strata_tokenizer.py', '--gguf', model, '--out', str(tmp)],
                    check=True, timeout=600)
+    emit('api_setup', 'PASS', 'tokenizer pack extracted in isolated container')
     cfg = {'exe': '/usr/local/bin/strata-poly', 'cwd': root, 'model_name': 'granite-diagnostic',
            'tokenizer': str(tmp / 'tokenizer'), 'log': str(tmp / 'engine.log'),
            'args': ['--model', model, '--max-context', '1024', '--window', '1', '--no-draft'],

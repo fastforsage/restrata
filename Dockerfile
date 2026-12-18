@@ -68,6 +68,8 @@ RUN set -eux; \
       git apply --check /workspace/poly-hipfix.patch; \
       git apply /workspace/poly-hipfix.patch; \
     fi; \
+    git apply --check /workspace/poly-granite-tokenizer.patch; \
+    git apply /workspace/poly-granite-tokenizer.patch; \
     cp /workspace/poly-granite/granite* /workspace/engine/src/poly/; \
     git apply --check /workspace/poly-granite.patch; \
     git apply /workspace/poly-granite.patch

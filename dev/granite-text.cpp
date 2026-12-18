@@ -8,7 +8,8 @@
 #include <vector>
 
 int main(int argc, char **argv) {
-    if (argc != 4 || (std::strcmp(argv[2], "prompt") && std::strcmp(argv[2], "decode"))) {
+    if (argc != 4 || (std::strcmp(argv[2], "prompt") && std::strcmp(argv[2], "decode") &&
+                      std::strcmp(argv[2], "encode") && std::strcmp(argv[2], "encode-special"))) {
         std::fprintf(stderr, "usage: granite-text MODEL prompt TEXT | MODEL decode ID,ID,...\n"); return 2;
     }
     llama_backend_init();
@@ -17,7 +18,14 @@ int main(int argc, char **argv) {
     if (!model) { std::fprintf(stderr, "vocabulary load failed\n"); return 1; }
     const auto *vocab = llama_model_get_vocab(model);
     int rc = 0;
-    if (!std::strcmp(argv[2], "prompt")) {
+    if (!std::strcmp(argv[2], "encode") || !std::strcmp(argv[2], "encode-special")) {
+        const int len = int(std::strlen(argv[3]));
+        std::vector<llama_token> ids(size_t(len) * 2 + 32);
+        int count = llama_tokenize(vocab, argv[3], len, ids.data(), int(ids.size()), false,
+                                   !std::strcmp(argv[2], "encode-special"));
+        if (count < 0) { std::fprintf(stderr, "tokenization failed: %d\n", count); rc = 1; }
+        else { for (int i=0; i<count; ++i) std::printf("%s%d", i ? "," : "", int(ids[size_t(i)])); std::printf("\n"); }
+    } else if (!std::strcmp(argv[2], "prompt")) {
         const char *tmpl = llama_model_chat_template(model, nullptr);
         if (!tmpl || !*tmpl) { std::fprintf(stderr, "model chat template missing\n"); rc = 1; }
         else {
