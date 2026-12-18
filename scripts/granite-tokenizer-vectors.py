@@ -50,6 +50,18 @@ with tempfile.TemporaryDirectory(prefix='granite-tokenizer-') as tmp:
             '<|start_of_role|>assistant<|end_of_role|>' not in rendered or '<|end_of_text|>' not in rendered):
             sys.exit('rendered chat template lacks Granite role or end-of-text markers')
         CASES.append(rendered)
+    # Inspect the real GGUF template without claiming output parity with HF.
+    # Continue to API diagnostics even if a template lacks one optional feature.
+    try:
+        sample_tool = {'type': 'function', 'function': {'name': 'granite_probe_tool',
+                       'description': 'probe', 'parameters': {'type': 'object', 'properties': {}}}}
+        sample_doc = {'doc_id': 1, 'title': 'probe', 'text': 'GRANITE_DOCUMENT_PROBE_8431', 'source': ''}
+        rich = template.render([{'role': 'user', 'content': 'probe'}], tools=[sample_tool],
+                               documents=[sample_doc], add_generation_prompt=True, **special_kwargs)
+        print('TOKENIZER TEMPLATE FEATURES: tool_name=' + str('granite_probe_tool' in rich) +
+              ' documents=' + str('GRANITE_DOCUMENT_PROBE_8431' in rich), flush=True)
+    except Exception as exc:
+        print('TOKENIZER TEMPLATE FEATURES: render error=' + str(exc)[:300], flush=True)
     rows = []
     for text in CASES:
         for flag in (False, True):

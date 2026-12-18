@@ -61,7 +61,7 @@ def evaluate(cli, api, cli_rc, api_rc, service_ok, resource, text="", text_rc=No
             except (ValueError, KeyError, TypeError): pass
     add('isolated API probe completion', 'PASS' if api_rc == 0 else 'FAIL', f'exit={api_rc}',
         'Inspect isolated API log, server startup and tokenizer errors.')
-    for name in ('api_setup', 'api_health', 'ui_page', 'api_registry', 'api_chat', 'api_repeat', 'api_arithmetic', 'api_reload', 'ui_browser', 'model_switch'):
+    for name in ('api_setup', 'api_health', 'ui_page', 'api_registry', 'api_chat', 'api_repeat', 'api_arithmetic', 'api_reload', 'api_tool_auto', 'api_tool_reply', 'api_rag_documents', 'api_late_system', 'api_stream_text', 'api_tool_stream', 'ui_browser', 'model_switch'):
         row = parsed.get(name, {'status': 'SKIP', 'detail': 'not reached'})
         status = 'REVIEW' if row['status'] == 'WARN' else row['status']
         add(name, status, str(row.get('detail', ''))[:500],

@@ -1,5 +1,32 @@
+diff --git a/terminal/serve/frontend.py b/terminal/serve/frontend.py
+index 8473a03..dfac9bf 100644
+--- a/terminal/serve/frontend.py
++++ b/terminal/serve/frontend.py
+@@ -851,7 +851,7 @@ def _order_chat_tool_results(messages: list[dict]) -> None:
+             call.pop("_call_id", None)
+
+
+-def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
++def openai_to_messages(req: dict, granite: bool = False) -> tuple[list[dict], list[dict] | None, dict]:
+     """OpenAI Chat Completions -> (template messages, template tools, template kwargs)."""
+     messages = []
+     for i, m in enumerate(_object_list(req.get("messages"), "messages")):
+@@ -903,7 +903,12 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
+     # #25: earlier turns keep their thinking (Qwen3.6's template), as llama.cpp's --chat-template-kwargs passes it
+     if isinstance(ctk.get("preserve_thinking"), bool):
+         kwargs["preserve_thinking"] = ctk["preserve_thinking"]
+-    return _answers_in_call_order(_env_to_user(_late_system_to_user(messages))), tools, kwargs
++    if granite and "documents" in ctk:
++        if not isinstance(ctk["documents"], list) or not all(isinstance(d, dict) for d in ctk["documents"]):
++            raise ValueError("chat_template_kwargs.documents must be a list of objects")
++        kwargs["documents"] = ctk["documents"]
++    normalized = messages if granite else _late_system_to_user(messages)
++    return _answers_in_call_order(_env_to_user(normalized)), tools, kwargs
+
+
+ BILLING_HEADER = "x-anthropic-billing-header:"
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
-index e5ea608..ed76c9a 100644
+index e5ea608..c365511 100644
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
 @@ -6757,7 +6757,13 @@ class Service:
@@ -17,6 +44,15 @@ index e5ea608..ed76c9a 100644
              self.stop_ids = set(im_end + tokenizer.encode("<|endoftext|>", parse_special=True))
          else:   # not a ChatML model (GLM): the ids its GGUF names for the end of the text, the turn and the message
              special = getattr(tokenizer, "special_ids", None) or {}
+@@ -6796,7 +6802,7 @@ class Service:
+         openers = TURN_OPENERS_OF_PRE.get(pre) or TURN_OPENERS[self.call_format]
+         # templates that read a tool as OpenAI sends it, {"type": "function", "function": {...}}: Gemma's and DeepSeek's
+         # look inside it, and Laguna's prints it whole (vLLM and llama.cpp give it the request's tools as they are)
+-        self.openai_tools = self.call_format in ("gemma", "dsml") or pre == "laguna"
++        self.openai_tools = self.call_format in ("gemma", "dsml") or pre == "laguna" or self.granite_dbrx
+         self.turn_ids = frozenset(t[0] for t in (tokenizer.encode(s, parse_special=True)
+                                                  for s in openers) if len(t) == 1)
+         self.engine.turn_ids = self.turn_ids            # the GEN line's turn_at (StrataEngine.turn_key)
 @@ -9034,7 +9040,10 @@ class Service:
          if self.drop_oldest:
              messages, ids = self.drop_oldest_turns(messages, tools, kwargs, ids, max_new)
@@ -29,6 +65,15 @@ index e5ea608..ed76c9a 100644
                         and str(kwargs.get("reasoning_effort") or "").strip().lower() not in ("off", "none"))
          if force and not thinking_on:
              # (Inkling 2: the forced call is the reply's block, in place of the text block render_prompt() opened)
+@@ -12384,7 +12393,7 @@ def make_handler(svc: Service):
+             req = svc.with_shared(req, "openai")
+             pin_spec = parse_strata_pin(req)
+             bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)
+-            messages, tools, kw = openai_to_messages(req)
++            messages, tools, kw = openai_to_messages(req, granite=getattr(svc, "granite_dbrx", False))
+             require_messages(messages)                # an empty conversation is a 400, as OpenAI answers it, not a reply to nothing
+             self._no_local_images(messages)
+             if tool_choice_of(req.get("tool_choice"))[0] == "none":   # as the Responses route: no tools are offered
 diff --git a/terminal/tools/strata_tokenizer.py b/terminal/tools/strata_tokenizer.py
 index c455fd8..8d47f6f 100644
 --- a/terminal/tools/strata_tokenizer.py
@@ -36,7 +81,7 @@ index c455fd8..8d47f6f 100644
 @@ -194,7 +194,9 @@ GPT4O_PATTERN = (
      r"|\s+"
  )
- 
+
 -PRE_PATTERNS = {"glm4": GLM4_PATTERN, "glm5": GLM4_PATTERN,   # every other name: QWEN35_PATTERN, as before
 +# DBRX uses llama.cpp's LLAMA_VOCAB_PRE_TYPE_DBRX: same split as GLM4,
 +# but unlike GLM4 it uses normal BPE merges (not IGNORE_MERGES).

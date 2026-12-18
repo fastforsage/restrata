@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
     server = tmp / 'terminal/serve/server.py'
     server.parent.mkdir(parents=True)
     shutil.copy(source / 'terminal/serve/server.py', server)
+    shutil.copy(source / 'terminal/serve/frontend.py', tmp / 'terminal/serve/frontend.py')
     subprocess.run(['git', 'apply', '--check', str(root / 'poly-granite-tokenizer.patch')], cwd=tmp, check=True)
     subprocess.run(['git', 'apply', str(root / 'poly-granite-tokenizer.patch')], cwd=tmp, check=True)
     # Execute the stop-ID selection block extracted from the patched server with

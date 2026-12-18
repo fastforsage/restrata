@@ -9,9 +9,19 @@ import ast
 import json
 import pathlib
 import sys
+import shutil
+import subprocess
+import tempfile
 
 source = pathlib.Path(sys.argv[1]).resolve()
-sys.path.insert(0, str(source / 'terminal'))
+root = pathlib.Path(__file__).resolve().parent.parent
+temp = tempfile.TemporaryDirectory()
+work = pathlib.Path(temp.name)
+shutil.copytree(source / 'terminal/serve', work / 'terminal/serve')
+(work / 'terminal/tools').mkdir(parents=True)
+shutil.copy(source / 'terminal/tools/strata_tokenizer.py', work / 'terminal/tools/strata_tokenizer.py')
+subprocess.run(['git', 'apply', str(root / 'poly-granite-tokenizer.patch')], cwd=work, check=True)
+sys.path.insert(0, str(work / 'terminal'))
 from serve.frontend import JsonOutputParser, openai_to_messages
 
 TOOL = {'type': 'function', 'function': {'name': 'find_bbox', 'description': 'Find bounds',
@@ -49,33 +59,29 @@ for text in ('<tool_call>{broken}</tool_call>', '<tool_call>{"name":"find_bbox",
     assert ''.join(e.text or '' for e in events if e.kind == 'content') == text, events
 print('PASS parser: malformed and incomplete calls remain text')
 
-# The following are current pinned implementation behavior, NOT desired parity.
-# These checks make the distinction visible until model-scoped fixes are tested.
+# Granite-only input behavior; other models retain upstream defaults.
 request = {'messages': [{'role': 'user', 'content': 'hello'},
                         {'role': 'system', 'content': 'later instruction'},
                         {'role': 'user', 'content': 'again'}],
            'tools': [TOOL], 'chat_template_kwargs': {'documents': [{'doc_id': 1, 'text': 'reference'}]}}
-messages, tools, kwargs = openai_to_messages(request)
-if messages[1]['role'] != 'system':
-    print('GAP input: a later system role is rewritten as user before rendering')
-else:
-    print('PASS input: later system role retained')
-if 'documents' not in kwargs:
-    print('GAP input: chat_template_kwargs.documents is discarded')
-else:
-    print('PASS input: documents reach template kwargs')
-
-# Service.render_prompt can re-wrap tools only if _read_tokenizer sets openai_tools.
-server = ast.parse((source / 'terminal/serve/server.py').read_text())
+messages, tools, kwargs = openai_to_messages(request, granite=True)
+assert messages[1]['role'] == 'system'
+assert kwargs['documents'] == request['chat_template_kwargs']['documents']
+old_messages, _, old_kwargs = openai_to_messages(request)
+assert old_messages[1]['role'] == 'user' and 'documents' not in old_kwargs
+try:
+    openai_to_messages({'messages': request['messages'], 'chat_template_kwargs': {'documents': 'bad'}}, granite=True)
+except ValueError: pass
+else: raise AssertionError('invalid documents accepted')
+server = ast.parse((work / 'terminal/serve/server.py').read_text())
 cls = next(x for x in server.body if isinstance(x, ast.ClassDef) and x.name == 'Service')
 method = next(x for x in cls.body if isinstance(x, ast.FunctionDef) and x.name == '_read_tokenizer')
 assignment = next(x for x in method.body if isinstance(x, ast.Assign) and
                   any(isinstance(t, ast.Attribute) and t.attr == 'openai_tools' for t in x.targets))
 class Stub: pass
-svc = Stub(); svc.call_format = 'function'; svc.granite_dbrx = True
-scope = {'self': svc, 'pre': 'dbrx'}
-exec(compile(ast.fix_missing_locations(ast.Module(body=[assignment], type_ignores=[])), '<server>', 'exec'), scope)
-if not svc.openai_tools:
-    print('GAP input: Granite tool definitions remain unwrapped (actual GGUF template requirements unverified)')
-else:
-    print('PASS input: Granite OpenAI tool definitions re-wrapped')
+for granite, expected in [(True, True), (False, False)]:
+    svc = Stub(); svc.call_format = 'function'; svc.granite_dbrx = granite
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[assignment], type_ignores=[])), '<server>', 'exec'),
+         {'self': svc, 'pre': 'dbrx'})
+    assert svc.openai_tools is expected
+print('PASS Granite input: system roles, documents, OpenAI tool schemas; other models unchanged')
