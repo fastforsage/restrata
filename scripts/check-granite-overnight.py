@@ -27,14 +27,15 @@ def text_tool(service, image, model, operation, value):
 
 
 class Engine:
-    def __init__(self, service, image, model, name, logdir, tag):
+    def __init__(self, service, image, model, name, logdir, tag, max_context=512, request_timeout=3600):
         self.log = open(logdir / f'{tag}-protocol.log', 'w', buffering=1)
         self.err = open(logdir / f'{tag}-stderr.log', 'w', buffering=1)
         self.queue = queue.Queue()
+        self.request_timeout = request_timeout
         self.proc = subprocess.Popen(['docker', 'run', '-i', '--rm', '--name', name,
              '--device=/dev/kfd', '--device=/dev/dri', '--volumes-from', service + ':ro',
              '-e', 'RESTRATA_EXPERIMENTAL_GRANITE=1', '--entrypoint', '/usr/local/bin/strata-poly',
-             image, '--model', model, '--serve', '--max-context', '512', '--window', '1', '--no-draft'],
+             image, '--model', model, '--serve', '--max-context', str(max_context), '--window', '1', '--no-draft'],
              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, text=True, bufsize=1)
         def reader():
             try:
@@ -49,13 +50,13 @@ class Engine:
     def request(self, ids, limit):
         self.proc.stdin.write(f'GEN {limit} temperature=0 {ids}\n')
         self.proc.stdin.flush()
-        deadline = time.monotonic() + 3600
+        deadline = time.monotonic() + self.request_timeout
         tokens, resume = [], None
         while True:
             remaining = deadline - time.monotonic()
-            if remaining <= 0: raise RuntimeError('request exceeded one hour')
+            if remaining <= 0: raise RuntimeError('request deadline exceeded')
             try: line = self.queue.get(timeout=remaining)
-            except queue.Empty: raise RuntimeError('request exceeded one hour')
+            except queue.Empty: raise RuntimeError('request deadline exceeded')
             if line is None: raise RuntimeError('engine exited before DONE; inspect stderr')
             p = line.split()
             if not p: continue

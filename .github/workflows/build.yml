@@ -72,6 +72,7 @@ jobs:
           python3 dev/test-granite-long.py
           python3 dev/test-granite-lifecycle.py
           python3 dev/test-granite-overnight.py
+          python3 dev/test-granite-deep.py
           python3 dev/test-granite-reference-patch.py
           python3 -c "import numpy" || python3 -m pip install --user numpy
           python3 dev/test-granite-matvec.py

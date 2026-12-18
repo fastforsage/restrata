@@ -26,6 +26,7 @@ if [[ $# == 1 && "$1" == "--long" ]]; then MODE=long
 elif [[ $# == 1 && "$1" == "--lifecycle" ]]; then MODE=lifecycle
 elif [[ $# == 1 && "$1" == "--overnight" ]]; then MODE=overnight
 elif [[ $# == 1 && "$1" == "--prefix" ]]; then MODE=prefix
+elif [[ $# == 1 && "$1" == "--full" ]]; then MODE=full
 elif [[ $# != 0 ]]; then echo "Неизвестные аргументы" >&2; exit 2
 fi
 RUNNING="$(docker inspect -f '{{.State.Running}}' "$SERVICE")"
@@ -74,7 +75,7 @@ if [[ "$MODE" == prefix ]]; then
     exit 0
 fi
 
-if [[ "$MODE" == lifecycle || "$MODE" == overnight ]]; then
+if [[ "$MODE" == lifecycle || "$MODE" == overnight || "$MODE" == full ]]; then
     echo 'GPU: последовательные запросы A, B, A в одном процессе (greedy)...'
     if ! printf '%s\n' 'GEN 8 temperature=0 1,2' 'GEN 8 temperature=0 345,286,1763' \
         'GEN 8 temperature=0 1,2' 'QUIT' | timeout 1800 docker run -i --name "$NAME" --rm \
@@ -86,10 +87,10 @@ if [[ "$MODE" == lifecycle || "$MODE" == overnight ]]; then
         tail -n 30 "$LOGDIR/serve.log" "$LOGDIR/serve-stderr.log" >&2; exit 1
     fi
     python3 "$ROOT/scripts/check-granite-lifecycle.py" "$LOGDIR/serve.log"
-    [[ "$MODE" == overnight ]] || exit 0
+    [[ "$MODE" == overnight || "$MODE" == full ]] || exit 0
 fi
 
-if [[ "$MODE" == long || "$MODE" == overnight ]]; then
+if [[ "$MODE" == long || "$MODE" == overnight || "$MODE" == full ]]; then
     echo 'CPU: greedy-продолжение до 16 токенов (может занять значительное время)...'
     if ! timeout 10800 docker run --name "$NAME" --rm --volumes-from "$SERVICE:ro" \
         "$CPU_IMAGE" "$MODEL" --greedy 16 >"$LOGDIR/cpu.log" 2>&1; then
@@ -106,9 +107,14 @@ if [[ "$MODE" == long || "$MODE" == overnight ]]; then
         echo 'Ошибка GPU, последние строки:' >&2; tail -n 60 "$LOGDIR/gpu.log" >&2; exit 1
     fi
     python3 "$ROOT/scripts/compare-granite-long.py" "$LOGDIR/cpu.log" "$LOGDIR/gpu.log"
-    if [[ "$MODE" == overnight ]]; then
+    if [[ "$MODE" == overnight || "$MODE" == full ]]; then
         echo 'GPU: проверки текста, русского, длинной генерации и повторного префикса...'
         timeout 21600 python3 "$ROOT/scripts/check-granite-overnight.py" \
+            "$SERVICE" "$GPU_IMAGE" "$CPU_IMAGE" "$MODEL" "$NAME" "$LOGDIR"
+    fi
+    if [[ "$MODE" == full ]]; then
+        echo 'GPU: расширенная проверка длинного контекста и состояния...'
+        timeout 64800 python3 "$ROOT/scripts/check-granite-deep.py" \
             "$SERVICE" "$GPU_IMAGE" "$CPU_IMAGE" "$MODEL" "$NAME" "$LOGDIR"
     fi
     exit 0
