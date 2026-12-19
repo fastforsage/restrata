@@ -15,7 +15,8 @@ for patch in ('gfx906-restrata.patch', 'poly-tuning.patch', 'poly-rocblas-gemm.p
     subprocess.run(['git','apply',str(root/patch)], cwd=upstream, check=True)
 engine = (upstream/'engine/src/poly/engine.cpp').read_text()
 assert 'RESTRATA_EXPERIMENTAL_GRANITE' in engine
-assert 'o.graphs = false; o.window = 1; o.draft = false; o.prompt_batch = 1;' in engine
+assert 'o.graphs = false; o.window = 1; o.draft = false; o.prompt_batch = std::min(o.prompt_batch, 32);' in engine
+assert 'for(int i=0;i<n;i++)' in (root/'poly-granite/granite.cpp').read_text()
 assert 'architecture->s == "granitehybrid"' in engine
 assert 'granite_ff_fallback ? "feed_forward_length" : "expert_feed_forward_length"' in engine
 src = (root/'poly-granite/granite.cpp').read_text()

@@ -27,7 +27,7 @@ def text_tool(service, image, model, operation, value):
 
 
 class Engine:
-    def __init__(self, service, image, model, name, logdir, tag, max_context=512, request_timeout=3600):
+    def __init__(self, service, image, model, name, logdir, tag, max_context=512, request_timeout=3600, prompt_batch=None):
         self.log = open(logdir / f'{tag}-protocol.log', 'w', buffering=1)
         self.err = open(logdir / f'{tag}-stderr.log', 'w', buffering=1)
         self.queue = queue.Queue()
@@ -35,7 +35,8 @@ class Engine:
         self.proc = subprocess.Popen(['docker', 'run', '-i', '--rm', '--name', name,
              '--device=/dev/kfd', '--device=/dev/dri', '--volumes-from', service + ':ro',
              '-e', 'RESTRATA_EXPERIMENTAL_GRANITE=1', '--entrypoint', '/usr/local/bin/strata-poly',
-             image, '--model', model, '--serve', '--max-context', str(max_context), '--window', '1', '--no-draft'],
+             image, '--model', model, '--serve', '--max-context', str(max_context), '--window', '1', '--no-draft']
+             + (['--prompt-batch', str(prompt_batch)] if prompt_batch is not None else []),
              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, text=True, bufsize=1)
         def reader():
             try:

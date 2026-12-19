@@ -97,6 +97,7 @@ jobs:
           python3 dev/test-granite-tokenizer.py /tmp/poly-mamba2
           python3 -c "import regex, jinja2" || python3 -m pip install --user regex jinja2
           python3 dev/test-granite-dbrx.py /tmp/poly-mamba2
+          python3 dev/test-granite-prefill.py
           python3 dev/test-granite-registry.py /tmp/poly-mamba2
           python3 dev/test-granite-tool-parity.py /tmp/poly-mamba2
           python3 dev/test-granite-api-probe.py

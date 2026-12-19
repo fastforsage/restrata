@@ -37,8 +37,8 @@
 +            o.defer_rank >= 0 || o.cache_bias != 0 || o.consensus_bias != 0 ||
 +            o.prefill_cache_bias != 0 || !o.draft_model.empty() || o.partial_window != 0)
 +            throw std::runtime_error("Granite prototype requires one sequence, fp16 KV, no expert skipping/bias and no draft");
-+        // One token per call until the recurrent snapshot/prefill lifecycle is verified.
-+        o.graphs = false; o.window = 1; o.draft = false; o.prompt_batch = 1;
++        // Batch prompt rows conservatively; --prompt-batch 1 retains the previous path.
++        o.graphs = false; o.window = 1; o.draft = false; o.prompt_batch = std::min(o.prompt_batch, 32);
 +    }
 +#endif
  #if defined(STRATA_GPU_SYCL)
