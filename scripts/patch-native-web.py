@@ -283,9 +283,22 @@ BENCH_QUALITY = (
     '          <p class="muted small" id="bench-quality-hint"></p>\n'
     '          <button class="st-btn" id="bench-quality" type="button">Run diagnostic</button> '
     '          <button class="st-btn" id="bench-quality-copy" type="button" disabled>Copy report</button>\n'
+    '          <button class="st-btn" id="bench-quality-stop" type="button" disabled>Остановить</button>\n'
     '          <p class="muted small" id="bench-quality-status" aria-live="polite"></p>\n'
     '          <textarea id="bench-quality-report" readonly rows="14" style="width:100%;box-sizing:border-box" '
     'aria-label="Diagnostic report"></textarea>\n'
+    '        </div>\n'
+)
+
+BENCH_INTELLIGENCE = (
+    '        <div class="st-card" id="bench-intelligence-card">\n'
+    '          <h3>Мини-тест рассуждения</h3>\n'
+    '          <p class="muted small">4 короткие задачи. Совпадения — не IQ и не общая оценка модели.</p>\n'
+    '          <button class="st-btn" id="bench-intelligence" type="button">Проверить рассуждение</button> '
+    '          <button class="st-btn" id="bench-intelligence-stop" type="button" disabled>Остановить</button> '
+    '          <button class="st-btn" id="bench-intelligence-copy" type="button" disabled>Копировать отчёт</button>\n'
+    '          <p class="muted small" id="bench-intelligence-status" aria-live="polite"></p>\n'
+    '          <textarea id="bench-intelligence-report" readonly rows="12" style="width:100%;box-sizing:border-box" aria-label="Отчёт теста рассуждения"></textarea>\n'
     '        </div>\n'
 )
 
@@ -575,6 +588,18 @@ def patch_index(html: str, done: list[str]) -> str:
                 _step(done, "index.html: кнопка вкладки Models (перед About)")
             else:
                 _skip(done, "кнопка вкладки Models")
+    # Migrate an existing patched page without duplicating the new card.
+    if 'id="view-benchmark"' in html and 'id="bench-intelligence-card"' not in html:
+        anchor = '        <p class="muted small" id="bench-status" hidden></p>'
+        if anchor in html:
+            html = html.replace(anchor, BENCH_INTELLIGENCE + anchor, 1)
+            _step(done, "index.html: мини-тест рассуждения")
+    # Older pages already have the diagnostic card; add the stop control in place.
+    if 'id="bench-quality-card"' in html and 'id="bench-quality-stop"' not in html:
+        anchor = '          <p class="muted small" id="bench-quality-status" aria-live="polite"></p>'
+        if anchor in html:
+            html = html.replace(anchor, '          <button class="st-btn" id="bench-quality-stop" type="button" disabled>Остановить</button>\n' + anchor, 1)
+
     # --- кнопка вкладки Benchmark: сразу после кнопки Models (запасные якоря ниже) ---
     if 'id="tab-btn-benchmark"' not in html:
         m_btn = html.find('<span data-i18n="tab.models">Models</span></button>')
@@ -733,19 +758,26 @@ def patch(web_dir: pathlib.Path, repo_root: pathlib.Path) -> list[str]:
             done.append("index.html: restrata-i18n.js перед </body>")
     index.write_text(html, encoding="utf-8")
     patch_app_js(web_dir, done)
-    for name in ("panel.js", "apimon.js", "restrata-models.js", "benchmark.js"):
+    for name in ("panel.js", "apimon.js", "restrata-models.js", "model-diagnostics.js", "benchmark.js"):
         src = repo_root / "scripts" / name
         dst = web_dir / name
         if src.is_file() and (not dst.is_file() or dst.read_text(encoding="utf-8") != src.read_text(encoding="utf-8")):
             shutil.copyfile(src, dst)
             done.append(f"{name} обновлён")
-    for name in ("panel.js", "apimon.js", "restrata-models.js", "benchmark.js"):
+    for name in ("panel.js", "apimon.js", "restrata-models.js", "model-diagnostics.js", "benchmark.js"):
         tag = f'<script src="web/{name}"></script>'
         if tag not in html and "</body>" in html:
             html = index.read_text(encoding="utf-8")
             html = html.replace("</body>", f"{tag}</body>")
             index.write_text(html, encoding="utf-8")
             done.append(f"index.html: добавлен тег {name}")
+    # Existing patched pages may already have benchmark.js: insert its dependency before it.
+    html = index.read_text(encoding="utf-8")
+    diag_tag = '<script src="web/model-diagnostics.js"></script>'
+    bench_tag = '<script src="web/benchmark.js"></script>'
+    if diag_tag in html and bench_tag in html and html.index(diag_tag) > html.index(bench_tag):
+        html = html.replace(diag_tag, "", 1).replace(bench_tag, diag_tag + "\n" + bench_tag, 1)
+        index.write_text(html, encoding="utf-8")
     pd = web_dir / "panel-data.js"
     if not pd.is_file():
         pd.write_text("window.PANEL_DATA = null;\n", encoding="utf-8")

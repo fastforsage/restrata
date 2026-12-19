@@ -358,6 +358,15 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
         print("✓ fix-up: диагностика добавлена в существующую вкладку без дублей")
     else:
         print("✗ fix-up: диагностика не добавлена или дублируется"); bad += 1
+    old_diag = html3.replace(P.BENCH_INTELLIGENCE, "", 1).replace(
+        '          <button class="st-btn" id="bench-quality-stop" type="button" disabled>Остановить</button>\n', "", 1)
+    migrated = P.patch_index(old_diag, [])
+    migrated_twice = P.patch_index(migrated, [])
+    if (migrated_twice.count('id="bench-intelligence-card"') != 1 or
+            migrated_twice.count('id="bench-quality-stop"') != 1):
+        print("✗ diagnostic upgrade must add exactly one card and stop button"); bad += 1
+    else:
+        print("✓ diagnostic upgrade adds reasoning card and stop button once")
     if "dl.unavailable" not in json.dumps(json.loads(
             (web / "locales" / "ru.json").read_text(encoding="utf-8"))):
         print("✗ ru.json: нет dl.unavailable"); bad += 1
@@ -388,13 +397,18 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
     html4 = (web / "index.html").read_text(encoding="utf-8")
     for needle in ('id="tab-btn-benchmark"', 'data-tab="benchmark"', 'id="view-benchmark"',
                    'src="web/benchmark.js"', 'id="bench-long"', 'id="bench-rows"',
-                   'id="bench-quality"', 'id="bench-quality-report"'):
+                   'id="bench-quality"', 'id="bench-quality-report"', 'id="bench-intelligence"',
+                   'id="bench-intelligence-report"', 'src="web/model-diagnostics.js"'):
         if needle not in html4:
             print(f"✗ benchmark: в index.html нет {needle}"); bad += 1
     if not (web / "benchmark.js").is_file():
         print("✗ benchmark.js не скопирован в web/"); bad += 1
     else:
         print("✓ вкладка Benchmark: кнопка/секция/тег/benchmark.js")
+    if html4.index('src="web/model-diagnostics.js"') > html4.index('src="web/benchmark.js"'):
+        print("✗ diagnostics module must be loaded before benchmark.js"); bad += 1
+    if not (web / "model-diagnostics.js").is_file():
+        print("✗ diagnostics script missing"); bad += 1
     bench_keys = ("tab.benchmark", "bench.title", "bench.hint", "bench.short",
                   "bench.long", "bench.copy", "bench.clear", "bench.empty")
     bench_bad = 0

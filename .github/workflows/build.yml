@@ -85,6 +85,7 @@ jobs:
           python3 dev/test-downloader.py
           python3 dev/test-patch-server.py
           node dev/smoke-panel.js
+          node dev/test-model-diagnostics.js
           node dev/smoke-benchmark.js
           node dev/smoke-models.js
           python3 dev/test-web-patch.py
