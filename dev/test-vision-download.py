@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Projector isolation, attachment, integrity and reuse without a real network/GPU."""
+import hashlib
+import importlib.util
+import json
+import io
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('downloader_vision', ROOT / 'scripts/downloader.py')
+dl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dl)
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    dl.MODELS_DIR = str(root / 'models'); Path(dl.MODELS_DIR).mkdir()
+    dl.WORK_DIR = str(root / 'work'); Path(dl.WORK_DIR).mkdir()
+    dl.PACKS_DIR = str(root / 'packs')
+    dl.STATE_PATH = str(root / 'state.json')
+    model = Path(dl.MODELS_DIR) / dl.PRESETS['inkling']['file']
+    model.write_bytes(b'fake GGUF')
+    cfgpath = Path(dl.WORK_DIR) / 'strata-original.json'
+    cfg = {'args': ['--model', str(model)], 'exe': '/usr/local/bin/strata-poly', 'custom': 5}
+    cfgpath.write_text(json.dumps(cfg))
+    proj = Path(dl._vision_path('inkling'))
+    content = b'known projector'
+    test_spec = {'projector': 'inkling', 'repo': 'test/repo', 'file': 'mmproj-F16.gguf',
+                 'bytes': len(content), 'sha256': hashlib.sha256(content).hexdigest(), 'min_disk_gb': 0}
+    dl.JOB = {'job_id': 1, 'state': 'downloading'}
+    with patch.object(dl, '_ensure_model_config'), patch.object(dl.threading, 'Timer'):
+        class Response(io.BytesIO):
+            status = 200
+            headers = {'Content-Length': str(len(content))}
+        with patch.object(dl.urllib.request, 'urlopen', return_value=Response(content)):
+            dl.download_job(test_spec)
+        assert proj.read_bytes() == content
+        assert dl.JOB['state'] == 'finished', dl.JOB
+        dl.JOB = {'job_id': 4, 'state': 'downloading'}
+        with patch.object(dl.urllib.request, 'urlopen', side_effect=AssertionError('must reuse')):
+            dl.download_job(test_spec)
+        assert dl.JOB['state'] == 'finished', dl.JOB
+        found = json.loads(cfgpath.read_text())
+        assert found['custom'] == 5
+        assert found['vision']['mmproj'] == str(proj)
+        assert found['vision']['model'] == str(model)
+        assert found['vision']['gpu'] is False
+        # A mismatching projector is rejected and leaves the original model config unchanged.
+        cfgpath.write_text(json.dumps(cfg))
+        proj.write_bytes(b'bad projector')
+        dl.JOB = {'job_id': 2, 'state': 'downloading'}
+        dl.download_job(test_spec)
+        assert dl.JOB['state'] == 'error'
+        assert json.loads(cfgpath.read_text()) == cfg
+        # A custom reader is never overwritten.
+        proj.write_bytes(content)
+        cfg['vision'] = {'exe': '/custom/reader', 'mmproj': '/custom/file'}
+        cfgpath.write_text(json.dumps(cfg))
+        dl.JOB = {'job_id': 3, 'state': 'downloading'}
+        dl.download_job(test_spec)
+        assert dl.JOB['state'] == 'error'
+        assert json.loads(cfgpath.read_text()) == cfg
+    assert dl._vision_path('inkling') != dl._vision_path('gemma4')
+    assert dl._vision_path('ornith') == dl._vision_path('ornith-mini')
+    assert 'granite4' not in dl.VISION_PROJECTORS and 'flint' not in dl.VISION_PROJECTORS
+print('Vision projector isolation, verification and configuration tests passed')

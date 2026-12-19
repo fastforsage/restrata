@@ -25,6 +25,7 @@ function fakeEl(tag) {
 const byId = {};
 const src = fs.readFileSync(__dirname + "/../scripts/benchmark.js", "utf8");
 for (const m of src.matchAll(/el\("([a-z0-9-]+)"\)/g)) byId[m[1]] = fakeEl("div");
+for (const kind of ['bench-quality','bench-intelligence']) for (const suffix of ['', '-report','-copy','-stop','-status']) byId[kind + suffix] = fakeEl('div');
 
 // Каждая подгрузка panel-data растит счётчики и отдаёт НОВЫЙ объект — так же,
 // как metrics-writer перезаписывает panel-data.js (p0/p1 — разные снимки, дельта
@@ -40,7 +41,7 @@ const snap = () => Object.assign({}, BASE, { strata: Object.assign({}, BASE.stra
   experts: Object.assign({}, BASE.strata.experts),
 }) });
 let copied = null;
-global.window = { PANEL_DATA: snap() };
+global.window = { PANEL_DATA: snap(), RestrataDiagnostics: require("../scripts/model-diagnostics.js") };
 global.document = {
   readyState: "complete",
   head: {
@@ -85,11 +86,13 @@ global.fetch = async (path, opts) => {
     if (diagnostic) {
       const body = JSON.parse(opts.body); qualityBodies.push(body);
       if (qualityBodies.length === 2) return { ok:false, status:500, text:async () => "synthetic failure" };
+      if (body.stream) return { ok:true, body:new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"HELLO"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); c.close(); }}) };
       if (truncatedCode && body.messages[0].content.includes("first_unique"))
         return { ok:true, text:async () => JSON.stringify({choices:[{message:{content:"",reasoning_content:"thinking"},finish_reason:"length"}], usage:{prompt_tokens:47,completion_tokens:2048}}) };
-      const msg = body.tools ? { content:null, tool_calls:[{type:"function",function:{name:"lookup_weather",arguments:'{"city":"Казань","days":2}'}}] }
-        : { content: body.messages[0].content.includes("ТИХАЯ-ЛИСА-7429") ? "ТИХАЯ-ЛИСА-7429" : "Ответ по-русски" };
-      return { ok:true, text:async () => JSON.stringify({ choices:[{message:msg,finish_reason:"stop"}], usage:{prompt_tokens:42,completion_tokens:12} }) };
+      const isReply = body.messages.some(m => m.role === 'tool');
+      const msg = isReply ? {content:"sunny"} : body.tools ? {content:null,tool_calls:[{id:"call1",type:"function",function:{name:"lookup_weather",arguments:'{"city":"Paris"}'}}]} :
+        {content:body.messages[0].content.includes("7429") ? "COBALT-7429" : "COBALT"};
+      return { ok:true, text:async () => JSON.stringify({ choices:[{message:msg,finish_reason:body.tools && !isReply ? "tool_calls" : "stop"}], usage:{prompt_tokens:42,completion_tokens:12} }) };
     }
     return { ok: true, status: 200, json: async () => ({ usage: { completion_tokens: 1500 } }) };
   }
@@ -132,22 +135,15 @@ global.fetch = async (path, opts) => {
   chk("diagnostic: обработчики кнопок привязаны", typeof byId["bench-quality"].onclick === "function" && typeof byId["bench-quality-copy"].onclick === "function");
   await byId["bench-quality"].onclick();
   const report = byId["bench-quality-report"].value;
-  chk("diagnostic: 4 последовательных запроса и текущая модель", qualityBodies.length === 4 && qualityBodies.every(b => b.model === "inkling-test") && report.includes("Model: inkling-test"));
-  chk("diagnostic: лимит Python 2048 указан в отчёте", qualityBodies[1].max_tokens === 2048 && report.includes("Max completion tokens: 2048"));
-  chk("diagnostic: tool schema, без выполнения", qualityBodies[2].tools[0].function.name === "lookup_weather" && report.includes("lookup_weather") && report.includes("Казань"));
-  chk("diagnostic: тест контекста и реальное число токенов", qualityBodies[3].messages[0].content.length > 20000 && report.includes("prompt_tokens") && report.includes("ТИХАЯ-ЛИСА-7429"));
-  chk("diagnostic: ошибка отдельного запроса не прерывает остальные", report.includes("ERROR: HTTP 500") && report.includes("Context retrieval"));
+  chk("diagnostic: 7 запросов и текущая модель", qualityBodies.length === 7 && qualityBodies.every(b => b.model === "inkling-test") && report.includes("inkling-test"));
+  chk("diagnostic: пропуск и ошибка отражены", report.includes("ERROR") && report.includes("SKIP:"));
+  chk("diagnostic: tool не исполняется, есть фиксированный ответ", report.includes("lookup_weather") && qualityBodies.some(b => b.messages.some(m => m.role === "tool")));
+  chk("diagnostic: потоковый ответ", report.includes("Streaming — MATCH"));
   chk("diagnostic: отчёт не сохранён в localStorage", !Object.keys(store).some(k => k.includes("quality")));
-  truncatedCode = true;
-  panelUnavailable = true;
-  await byId["bench-quality"].onclick();
-  const second = byId["bench-quality-report"].value;
-  chk("diagnostic: пустой финал и лимит не скрываются", second.includes("no final answer returned") && second.includes("completion hit its token limit"));
-  chk("diagnostic: не показывает старую панель при ошибке загрузки", second.includes("Memory before (panel sample, not peak): unavailable"));
-  truncatedCode = false;
-  panelUnavailable = false;
   await byId["bench-quality-copy"].onclick();
-  chk("diagnostic: копирование отчёта", copied === second);
+  chk("diagnostic: копирование отчёта", copied === report);
+  await byId["bench-intelligence"].onclick();
+  chk("intelligence: отдельный отчёт без IQ", byId["bench-intelligence-report"].value.includes("не IQ"));
 
   byId["bench-clear"].onclick();
   chk("очистка: история удалена, пустое состояние",

@@ -157,7 +157,7 @@
   }
 
   function setBusy(on) {
-    ["bench-short", "bench-long", "bench-quality"].forEach(function (id) {
+    ["bench-short", "bench-long", "bench-quality", "bench-intelligence"].forEach(function (id) {
       var b = el(id);
       if (b) b.disabled = !!on;
     });
@@ -268,34 +268,48 @@
       return active ? String(active.id || active.display_name || "") : (typeof d.current === "string" ? d.current : null);
     } catch (e) { return null; }
   }
-  async function qualityProbe(test, model) {
+  async function qualityProbe(test, model, signal) {
     var body = { messages: test.messages, temperature: 0, max_tokens: test.maxTokens || 600 };
     if (model) body.model = model;
     if (test.tools) { body.tools = test.tools; body.tool_choice = "auto"; }
+    if (test.stream) body.stream = true;
     var started = performance.now();
     var ctl = new AbortController();
     var timeout = setTimeout(function () { ctl.abort(); }, 300000);
+    if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener("abort", function () { ctl.abort(); }, {once:true}); }
     try {
       var r = await fetch("/v1/chat/completions", { method: "POST", signal: ctl.signal,
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey() }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0, 600));
+      if (test.stream) {
+        if (!r.body || !r.body.getReader) throw new Error("streaming response body unavailable");
+        var reader = r.body.getReader(), decoder = new TextDecoder(), buffer = "", full = "", finish = null, doneMarker = false;
+        while (true) {
+          var chunk = await reader.read();
+          buffer += decoder.decode(chunk.value || new Uint8Array(), {stream:!chunk.done});
+          if (buffer.length > 1000000 || full.length > 100000) throw new Error("stream too large");
+          var lines = buffer.split(/\r?\n/); buffer = lines.pop();
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i]; if (!line.startsWith("data:")) continue;
+            var payload = line.slice(5).trim();
+            if (payload === "[DONE]") { doneMarker = true; continue; }
+            if (!payload) continue;
+            var event = JSON.parse(payload), c = event.choices && event.choices[0];
+            if (c && c.delta && typeof c.delta.content === "string") full += c.delta.content;
+            if (c && c.finish_reason) finish = c.finish_reason;
+          }
+          if (chunk.done) break;
+        }
+        if (!doneMarker) throw new Error("stream ended without [DONE]");
+        return {seconds:(performance.now() - started) / 1000, usage:{}, finish:finish, content:full, tool_calls:[], stream_done:true};
+      }
       var text = await r.text();
-      if (!r.ok) throw new Error("HTTP " + r.status + " " + text.slice(0, 600));
       var data = JSON.parse(text), choice = data.choices && data.choices[0];
       if (!choice || !choice.message) throw new Error("response has no choices[0].message");
       var msg = choice.message, usage = data.usage || {}, seconds = (performance.now() - started) / 1000;
       return { seconds: seconds, usage: usage, finish: choice.finish_reason || null,
         content: msg.content, tool_calls: msg.tool_calls || [], reasoning: msg.reasoning_content || null };
     } finally { clearTimeout(timeout); }
-  }
-  function qualityTests() {
-    var filler = [];
-    for (var i = 1; i <= 450; i++) filler.push("Архивная строка " + i + ": плановая проверка оборудования, без изменений.");
-    return [
-      {name: "Русский / Russian", messages: [{role:"user", content:"Ответь только по-русски: объясни в 3 пунктах, зачем нужны резервные копии, и приведи один пример."}]},
-      {name: "Python / code", maxTokens: 2048, messages: [{role:"user", content:"Напиши функцию Python first_unique(nums), которая возвращает первое число, встречающееся ровно один раз, либо None. Сохрани порядок; добавь 3 assert, включая пустой список."}]},
-      {name: "Tool call (no execution)", messages: [{role:"user", content:"Вызови инструмент lookup_weather для города Казань с days=2. Не выдумывай результат."}], tools: [{type:"function", function:{name:"lookup_weather", description:"Получить прогноз погоды", parameters:{type:"object", properties:{city:{type:"string"}, days:{type:"integer"}}, required:["city","days"], additionalProperties:false}}}]},
-      {name: "Context retrieval (synthetic)", maxTokens: 256, messages: [{role:"user", content:"Запомни код архива: ТИХАЯ-ЛИСА-7429.\n" + filler.join("\n") + "\nВопрос: какой код архива был в начале? Ответь только кодом."}]}
-    ];
   }
   async function qualityMemory() {
     var data = await loadPanel();
@@ -310,56 +324,34 @@
       vmlck_gib: st.vmlck_gib == null ? null : st.vmlck_gib,
       vmswap_gib: st.vmswap_gib == null ? null : st.vmswap_gib});
   }
-  async function runQuality() {
+  var diagnosticController = null;
+  async function runDiagnostic(mode) {
     if (busy) return;
+    var diag = window.RestrataDiagnostics;
+    var prefix = mode === "intelligence" ? "bench-intelligence" : "bench-quality";
+    var output = el(prefix + "-report"), copy = el(prefix + "-copy"), stop = el(prefix + "-stop");
+    if (!diag) { qualityText(prefix + "-status", "Модуль диагностики не загружен. Обновите страницу."); return; }
     busy = true; setBusy(true);
-    var output = el("bench-quality-report"), copy = el("bench-quality-copy"), lines = [];
+    diagnosticController = new AbortController();
     if (copy) copy.disabled = true;
+    if (stop) stop.disabled = false;
     if (output) output.value = "";
     try {
-      var model = await qualityModel();
-      lines.push("ReStrata model diagnostic v1", "UTC: " + new Date().toISOString(),
-        "Model: " + (model || "unknown (server default)"),
-        "Synthetic prompts only; results require manual review. No tool or code executed.");
-      lines.push("Memory before (panel sample, not peak): " + await qualityMemory());
-      var tests = qualityTests();
-      for (var i = 0; i < tests.length; i++) {
-        var test = tests[i];
-        qualityText("bench-quality-status", Q.running + " " + (i + 1) + "/" + tests.length + ": " + test.name);
-        lines.push("\n=== " + test.name + " ===");
-        lines.push("Max completion tokens: " + (test.maxTokens || 600));
-        if (i === 3) lines.push("Prompt characters: " + test.messages[0].content.length + "; expected: ТИХАЯ-ЛИСА-7429");
-        try {
-          var result = await qualityProbe(test, model);
-          lines.push("Wall: " + result.seconds.toFixed(2) + " s; usage: " + JSON.stringify(result.usage) + "; finish: " + result.finish);
-          if (result.finish === "length") lines.push("WARNING: completion hit its token limit; answer may be incomplete.");
-          if ((result.content === "" || result.content == null) && !result.tool_calls.length)
-            lines.push("WARNING: no final answer returned (reasoning alone is not an answer).");
-          var outputTokens = result.usage.completion_tokens;
-          if (typeof outputTokens === "number" && result.seconds > 0) lines.push("Effective: " + (outputTokens / result.seconds).toFixed(1) + " tok/s (wall-clock)");
-          var response = JSON.stringify({content: result.content, tool_calls: result.tool_calls, reasoning_content: result.reasoning}, null, 2);
-          lines.push("Response: " + (response.length > 12000 ? response.slice(0, 12000) + "\n[truncated]" : response));
-        } catch (e) { lines.push("ERROR: " + (e && e.message ? e.message : String(e))); }
-        if (output) output.value = lines.join("\n");
-      }
-      var finalModel = await qualityModel();
-      lines.push("\nModel at end: " + (finalModel || "unknown"));
-      if (model && finalModel && model !== finalModel) lines.push("WARNING: active model changed during diagnostic; results may not be comparable.");
-      lines.push("Memory after (panel sample, not peak): " + await qualityMemory());
-      if (output) output.value = lines.join("\n");
-      qualityText("bench-quality-status", Q.done);
+      var before = await qualityMemory();
+      var report = await diag.run(mode, {probe:qualityProbe, currentModel:qualityModel, signal:diagnosticController.signal,
+        progress:function (n, total, name) { qualityText(prefix + "-status", n + "/" + total + ": " + name); }});
+      var after = await qualityMemory();
+      if (output) output.value = diag.format(report) + "\n\nПамять до (снимок, не пик): " + before + "\nПамять после (снимок, не пик): " + after;
+      qualityText(prefix + "-status", report.cancelled ? "Остановлено" : report.changed ? "Модель изменилась — проверка остановлена" : "Готово. Проверьте отчёт.");
       if (copy) copy.disabled = false;
-    } finally { busy = false; setBusy(false); }
+    } catch (e) { qualityText(prefix + "-status", "Ошибка: " + (e && e.message || e)); }
+    finally { diagnosticController = null; if (stop) stop.disabled = true; busy = false; setBusy(false); }
   }
-  async function copyQuality() {
-    var out = el("bench-quality-report");
+  async function copyReport(prefix) {
+    var out = el(prefix + "-report");
     if (!out || !out.value) return;
-    try {
-      await navigator.clipboard.writeText(out.value);
-      qualityText("bench-quality-status", Q.copied);
-    } catch (e) {
-      out.focus(); out.select(); qualityText("bench-quality-status", Q.fail);
-    }
+    try { await navigator.clipboard.writeText(out.value); qualityText(prefix + "-status", Q.copied); }
+    catch (e) { out.focus(); out.select(); qualityText(prefix + "-status", Q.fail); }
   }
 
   function boot() {
@@ -374,8 +366,15 @@
     qualityText("bench-quality", Q.run);
     qualityText("bench-quality-copy", Q.copy);
     var qualityButton = el("bench-quality"), qualityCopy = el("bench-quality-copy");
-    if (qualityButton) qualityButton.onclick = runQuality;
-    if (qualityCopy) qualityCopy.onclick = copyQuality;
+    if (qualityButton) qualityButton.onclick = function () { return runDiagnostic("diagnostic"); };
+    if (qualityCopy) qualityCopy.onclick = function () { return copyReport("bench-quality"); };
+    qualityText("bench-quality-hint", LANG === "ru" ? "До 7 запросов: A/B/A, контекст, инструмент без исполнения и потоковый ответ. Модель остаётся загруженной; проверка занимает ресурсы." : "Up to 7 requests: A/B/A, context retrieval, tool call without execution and streaming. Uses the loaded model.");
+    var intel = el("bench-intelligence"), intelCopy = el("bench-intelligence-copy");
+    if (intel) intel.onclick = function () { return runDiagnostic("intelligence"); };
+    if (intelCopy) intelCopy.onclick = function () { return copyReport("bench-intelligence"); };
+    ["bench-quality-stop", "bench-intelligence-stop"].forEach(function (id) {
+      var b = el(id); if (b) b.onclick = function () { if (diagnosticController) diagnosticController.abort(); };
+    });
     bShort.onclick = function () { run("short"); };
     bLong.onclick = function () { run("long"); };
     bCopy.onclick = copyAll;

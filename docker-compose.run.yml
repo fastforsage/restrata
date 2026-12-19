@@ -293,6 +293,22 @@ services:
             "port": PORT,
         })
 
+        # Keep the selected model's verified projector across generated auto-configs.
+        # Never substitute another model's projector or override an explicit config.
+        if not cfg_env:
+            vision_config = pathlib.Path("/work") / f"strata-{slug}.json"
+            try:
+                saved = json.loads(vision_config.read_text(encoding="utf-8-sig"))
+                vis = saved.get("vision")
+                saved_model = arg_value([str(x) for x in saved.get("args", [])], "--model")
+                if (isinstance(vis, dict) and saved_model and
+                        pathlib.Path(saved_model).resolve() == model_path.resolve() and
+                        vis.get("model") == str(model_path) and
+                        vis.get("mmproj") and pathlib.Path(vis["mmproj"]).is_file()):
+                    cfg["vision"] = vis
+            except (OSError, ValueError, TypeError):
+                pass
+
         gpus_raw = (os.environ.get("STRATA_GPUS") or "").strip()
         if gpus_raw:
             gpu_ids = [int(x.strip()) for x in gpus_raw.split(",") if x.strip()]

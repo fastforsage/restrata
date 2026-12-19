@@ -76,9 +76,9 @@ let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, p
     note:"Экспериментально: русский язык и работа на MI50 не проверены", title:"LeanQwen 35B A3B", base:"Qwen4-35B-A3B", quant:"Q4_K_M", ctx:null, speed:null, ru:null, mtp:null, purpose:"coder-agent", exists:false },
   flint: { title: "Flint v1.1", file: "flint-v1.1-Q4_K_M.gguf", exists: false },
   unused: { title: "Unused", file: "unused.gguf", exists: false },
-  granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Только скачивание", exists: true, download_only: true },
+  granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Экспериментально", exists: true, download_only: false },
   ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
-            exists: true, title: "Ornith-1.5 APEX-MTP-I Quality", quant: "4–6 bit", ctx: 131072,
+            exists: true, projector: {exists:false, bytes:899283200}, title: "Ornith-1.5 APEX-MTP-I Quality", quant: "4–6 bit", ctx: 131072,
             speed: "59–62", ru: "8.5–9/10", mtp: true, purpose: "universal",
             base: "Qwen3.6-35B-A3B" },
   gemma4: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28,
@@ -86,6 +86,10 @@ let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, p
          speed: null, ru: "9/10", mtp: true, purpose: "coder-agent",
          base: "Qwen3.6-35B-A3B" },
 } };
+// Previously removed presets must not reappear when projector support is added.
+for (const name of ["ornith-compact", "ornith-mini", "qwen36", "tiel", "minicpmv", "groot"]) {
+  DL.presets[name] = { title: name, file: name + ".gguf", exists: true, projector: { exists: false } };
+}
 let cancelPost = 0;
 let FAIL_DL = false;
 global.fetch = async (u, opts) => {
@@ -150,7 +154,7 @@ global.fetch = async (u, opts) => {
     && chips.includes("универсал") && chips.includes("скачана")
     && !chips.includes('data-preset="unused"') && chips.includes('data-preset="granite4"')
     && chips.includes('data-preset="flint"')
-    && !chips.includes('data-dl-load="granite4"')
+    && chips.includes('data-dl-load="granite4"')
     && chips.includes('data-preset="gemma4"') && chips.includes("26.2 GB")
     && chips.includes("9/10") && chips.includes("кодер-агент")
     && chips.includes('data-sort-col="size"') && chips.includes('data-sort-col="base"')
@@ -159,8 +163,14 @@ global.fetch = async (u, opts) => {
     && !chips.includes("Kwaipilot");
   console.log(chipsOk ? "✓" : "✗", "таблица пресетов: ячейки ctx/speed/ru/purpose + бейдж «скачана»");
   if (!chipsOk) bad++;
+  const removedHidden = ["ornith-compact", "ornith-mini", "qwen36", "tiel", "minicpmv", "groot"]
+    .every(name => !chips.includes('data-preset="' + name + '"') && !chips.includes('data-dl-vision="' + name + '"'));
+  console.log(removedHidden ? "✓" : "✗", "previously removed presets stay hidden");
+  if (!removedHidden) bad++;
   // выбор пресета: клик только выбирает (чип + описание), скачивание — кнопкой «Скачать»
   const hCard = byId["dl-card"]._h.click;
+  if (chips.includes('data-dl-vision="ornith"') && !chips.includes('data-dl-vision="granite4"')) console.log("✓ mmproj button only for supported model");
+  else { console.log("✗ wrong mmproj buttons"); bad++; }
   if (hCard) {
     const dlPosts = () => posts.filter(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0).length;
     // сортировка по шапке: «Размер» asc → ▲, повторно → desc (gemma4 раньше ornith)
