@@ -81,6 +81,7 @@ jobs:
           python3 -c "import numpy" || python3 -m pip install --user numpy
           python3 dev/test-granite-matvec.py
           python3 dev/test-tokenizer-registration.py
+          python3 dev/test-vision-download.py
           python3 dev/test-downloader.py
           python3 dev/test-patch-server.py
           node dev/smoke-panel.js

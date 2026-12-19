@@ -93,6 +93,12 @@ def main():
                 break
             except Exception:
                 time.sleep(0.1)
+        # Invalid or uninstalled projectors are rejected before downloads start.
+        for candidate in ("../../bad", "inkling"):
+            code, _ = api("POST", "/api/downloads", {"projector": candidate})
+            if code != 400:
+                raise AssertionError(f"unexpected projector response {candidate}: {code}")
+        print("✓ mmproj requires a known, installed model")
         # 1) 401 без ключа
         code, _ = api("GET", "/api/downloads", auth=False)
         print("✓ 401 без ключа" if code == 401 else f"✗ ждали 401, получили {code}")

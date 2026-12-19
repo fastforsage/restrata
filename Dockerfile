@@ -109,6 +109,22 @@ RUN set -eux; \
       /workspace/dev/test-mamba2-hip.cpp -o /workspace/build-poly/restrata-mamba2-hip-test; \
     test -x /workspace/build-poly/restrata-mamba2-hip-test
 
+# The optional picture reader is a separate encoder used by the same server.
+# Build both its portable CPU implementation and the gfx906 HIP implementation.
+RUN set -eux; \
+    JOBS="${BUILD_JOBS:-$(nproc)}"; \
+    cmake -S /workspace/terminal/tools/vision -B /workspace/build-vision-cpu -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release -DSTRATA_PORTABLE=ON; \
+    cmake --build /workspace/build-vision-cpu --target strata-vision --parallel "${JOBS}"; \
+    cmake -S /workspace/terminal/tools/vision -B /workspace/build-vision-hip -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release -DSTRATA_PORTABLE=ON -DSTRATA_VISION_HIP=ON \
+      -DSTRATA_VISION_HIP_ARCHS=gfx906 -DCMAKE_C_COMPILER=/opt/rocm/llvm/bin/clang \
+      -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ -DCMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++ \
+      -DCMAKE_HIP_COMPILER_ROCM_ROOT=/opt/rocm -DCMAKE_PREFIX_PATH=/opt/rocm; \
+    cmake --build /workspace/build-vision-hip --target strata-vision --parallel "${JOBS}"; \
+    /workspace/build-vision-cpu/bin/strata-vision --version; \
+    test -x /workspace/build-vision-hip/bin/strata-vision-hip
+
 # Подготавливаем runtime-дерево terminal/ без исходников C++ и объектных файлов сборки.
 RUN set -eux; \
     mkdir -p /stage/workspace/engine/third_party; \
@@ -168,6 +184,8 @@ COPY --from=builder /stage/workspace/ /workspace/
 COPY --from=builder /workspace/build-poly/strata-poly /usr/local/bin/restrata
 COPY --from=builder /workspace/build-poly/tune_rocblas_poly /usr/local/bin/tune_rocblas_poly
 COPY --from=builder /workspace/build-poly/restrata-mamba2-hip-test /usr/local/bin/restrata-mamba2-hip-test
+COPY --from=builder /workspace/build-vision-cpu/bin/strata-vision /usr/local/bin/strata-vision
+COPY --from=builder /workspace/build-vision-hip/bin/strata-vision-hip /usr/local/bin/strata-vision-hip
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
 # Живые данные панели родного веба (встраивается manage.sh web-patch):
 COPY scripts/metrics-writer.py /workspace/metrics-writer.py

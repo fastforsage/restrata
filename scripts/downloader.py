@@ -203,6 +203,62 @@ PRESETS = {
                 "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
 }
 
+# Pinned upstream vision projectors. The destination is family-specific: many
+# repositories call different, incompatible files mmproj-F16.gguf.
+VISION_PROJECTORS = {
+    "inkling": ("unsloth/Inkling-2-Mini-GGUF", "mmproj-F16.gguf", 639348160, "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"),
+    "ornith": ("mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "mmproj.gguf", 899283200, "e277123529451fbcff6d880ad5bd7ada999f9d5e6339ba3639d06c5cef4763b1"),
+    "qwen36": ("unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "mmproj-F16.gguf", 899283584, "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160"),
+    "gemma4": ("unsloth/gemma-4-26B-A4B-it-GGUF", "mmproj-F16.gguf", 1193058784, "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f"),
+    "tiel": ("peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF-MTP", "mmproj-BF16.gguf", 902822016, "d9ce31026d1cb1f3f8d5152e2e2a014d9d2b302b6c93a7dc07bb0a0487f52837"),
+    "minicpmv": ("openbmb/MiniCPM-V-4.7-35B-A3B-gguf", "mmproj-model-f16.gguf", 1119575840, "bff3b688e14c300eca273092c37c50a0ddfcc2054e079af1a0480edeed5d20f1"),
+    "groot": ("bartowski/GrootTeam_Groot-19B-A3B-261023-GGUF", "mmproj-GrootTeam_Groot-19B-A3B-261023-bf16.gguf", 902822208, "0140cef0473d63595a030c68b75b2c8d110bb623bb12ae5993c0cfdfb2d2b0a7"),
+}
+VISION_PROJECTORS["ornith-mini"] = VISION_PROJECTORS["ornith-compact"] = VISION_PROJECTORS["ornith"]
+
+
+def _vision_path(preset):
+    # Model names, rather than upstream filenames, prevent collisions.
+    family = "ornith" if preset.startswith("ornith") else preset
+    return os.path.join(MODELS_DIR, "mmproj-restrata-" + family + ".gguf")
+
+
+def _attach_vision(preset, projector):
+    """Attach only to matching exact GGUF configs; never replace a custom reader."""
+    model = os.path.join(MODELS_DIR, PRESETS[preset]["file"])
+    _ensure_model_config(model, PRESETS[preset].get("title"))
+    updated = 0
+    with CONFIG_LOCK:
+        for path in glob.glob(os.path.join(WORK_DIR, "strata-*.json")):
+            try:
+                with open(path, encoding="utf-8-sig") as f:
+                    cfg = json.load(f)
+                args = cfg.get("args") or []
+                model_arg = next((a.split("=", 1)[1] for a in args
+                                  if isinstance(a, str) and a.startswith("--model=")), None)
+                if model_arg is None:
+                    model_arg = args[args.index("--model") + 1]
+                if not isinstance(model_arg, str):
+                    continue
+                candidate = os.path.abspath(os.path.join(cfg.get("cwd") or "/workspace/terminal", model_arg))
+            except (OSError, ValueError, IndexError, TypeError, AttributeError):
+                continue
+            if candidate != os.path.abspath(model):
+                continue
+            vision = {"exe": "/usr/local/bin/strata-vision", "model": model,
+                      "mmproj": projector, "gpu": False, "max_tokens": 300}
+            if cfg.get("vision") and cfg["vision"] != vision:
+                continue  # Preserve the user's existing reader and settings.
+            cfg["vision"] = vision
+            tmp = path + ".vision.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, path)
+            updated += 1
+    if not updated:
+        raise RuntimeError("не найден подходящий конфиг модели или уже настроен другой vision; настройки не изменены")
+
+
 LOCK = threading.Lock()
 CONFIG_LOCK = threading.Lock()   # ensure-конфигов (GET poll может гоняться с качалкой)
 JOB = None            # текущая загрузка (dict) или None
@@ -285,6 +341,7 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                     cands.sort(key=lambda p: os.path.getmtime(p), reverse=True)
                     with open(cands[0], encoding="utf-8-sig") as f:
                         cfg = json.load(f)
+                    cfg.pop("vision", None)  # Never inherit another model's projector.
                 args = [str(a) for a in cfg.get("args", [])]
                 for i, a in enumerate(args):
                     if a == "--model" and i + 1 < len(args):
@@ -360,7 +417,10 @@ def _snapshot():
             "job": dict(JOB) if JOB else None,
             "history": list(HISTORY[-5:]),
             # exists — файл уже лежит в каталоге (бейдж «скачана» в таблице пресетов)
-            "presets": {k: {**v, "exists": os.path.isfile(os.path.join(MODELS_DIR, v.get("file") or ""))}
+            "presets": {k: {**v, "exists": os.path.isfile(os.path.join(MODELS_DIR, v.get("file") or "")),
+                             "projector": ({"bytes": VISION_PROJECTORS[k][2],
+                                            "exists": os.path.isfile(_vision_path(k))}
+                                           if k in VISION_PROJECTORS else None)}
                         for k, v in PRESETS.items()},
             "models_dir": MODELS_DIR,
             "disk_free_gb": round(du.free / 1e9, 1),
@@ -404,9 +464,32 @@ def download_job(spec):
             return
         total_hint = spec.get("bytes")
         url = f"{HF_BASE}/{repo}/resolve/main/{urllib.request.quote(fname)}"
-        dest = os.path.join(MODELS_DIR, fname)
+        dest = _vision_path(spec["projector"]) if spec.get("projector") else os.path.join(MODELS_DIR, fname)
         part = dest + ".part"
         sha = spec.get("sha256")
+
+        # Another size of the same family may already have downloaded it.
+        # Verify the existing file before attaching it to any config.
+        if spec.get("projector") and os.path.isfile(dest):
+            with LOCK:
+                if JOB:
+                    JOB.update({"state": "checking", "phase": "checking"})
+                    _save_state()
+            h = hashlib.sha256()
+            with open(dest, "rb") as existing:
+                while True:
+                    if CANCEL.is_set():
+                        _finish_job("cancelled")
+                        return
+                    chunk = existing.read(CHUNK)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+            if os.path.getsize(dest) != total_hint or h.hexdigest() != sha:
+                raise RuntimeError("уже существующий mmproj не прошёл проверку SHA-256; удалите его вручную")
+            _attach_vision(spec["projector"], dest)
+            _finish_job("finished")
+            return
 
         # свободное место
         need = (total_hint or 0) / 1e9 + 2.0
@@ -507,8 +590,11 @@ def download_job(spec):
             _finish_job("error", "SHA-256 не совпал — файл удалён, попробуйте ещё раз")
             return
         os.replace(part, dest)
-        # конфиг + токенизатор: модель сразу появляется в списке «Модели» выше
-        _ensure_model_config(dest, PRESETS.get(spec.get("preset") or "", {}).get("title"))
+        # A projector is never registered as an independent language model.
+        if spec.get("projector"):
+            _attach_vision(spec["projector"], dest)
+        else:
+            _ensure_model_config(dest, PRESETS.get(spec.get("preset") or "", {}).get("title"))
         _finish_job("finished")
     except Exception as e:                                   # noqa: BLE001 — сервис не должен умирать
         if CANCEL.is_set():                                  # отмена, пока read/timer бросил исключение
@@ -587,7 +673,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": {"message": "загрузка уже идёт — сначала отмените"}})
                 return
             preset = spec.get("preset")
-            if preset:
+            projector = spec.get("projector")
+            if projector:
+                if projector not in VISION_PROJECTORS:
+                    self._json(400, {"error": {"message": "неизвестный проектор"}})
+                    return
+                p = PRESETS[projector]
+                if not os.path.isfile(os.path.join(MODELS_DIR, p["file"])):
+                    self._json(400, {"error": {"message": "сначала скачайте модель"}})
+                    return
+                repo, name, size, sha = VISION_PROJECTORS[projector]
+                run = {"preset": None, "projector": projector, "repo": repo, "file": name,
+                       "bytes": size, "sha256": sha, "min_disk_gb": 0}
+            elif preset:
                 p = PRESETS.get(preset)
                 if not p:
                     self._json(400, {"error": {"message": f"неизвестный пресет '{preset}'"}})
@@ -602,7 +700,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": {"message": "нужен preset или repo+file"}})
                 return
             # проверка свободного места ДО старта: 507 сразу, без слота и мусора в очереди
-            need_gb = max((run.get("bytes") or 0) / 1e9 + 2.0, float(run.get("min_disk_gb", 20)))
+            reused = run.get("projector") and os.path.isfile(_vision_path(run["projector"]))
+            need_gb = 0 if reused else max((run.get("bytes") or 0) / 1e9 + 2.0, float(run.get("min_disk_gb", 20)))
             free_gb = shutil.disk_usage(MODELS_DIR).free / 1e9
             if free_gb < need_gb:
                 self._json(507, {"error": {"message":
