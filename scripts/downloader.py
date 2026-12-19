@@ -189,10 +189,9 @@ PRESETS = {
                  "file": "granite-4.0-h-small-Q4_K_M.gguf", "bytes": 19571977120,
                  "sha256": "b61f1ad43e8ce9af0fa68251a4c6df6ee633ec377c0b7601d9123f31d2b7fce5",
                  "min_disk_gb": 22, "size": "19.6 GB",
-                 "note": "Только скачивание: архитектура Granite не поддерживается текущим движком. Русский не заявлен автором и не проверен.",
+                 "note": "Экспериментально: запуск проверен на MI50; контекст 8192, без MTP. Переключение моделей требует проверки.",
                  "base": "Granite 4.0 H Small", "title": "Granite 4.0 H Small", "quant": "Q4_K_M",
-                 "ctx": None, "speed": None, "ru": None, "mtp": None, "purpose": "universal",
-                 "download_only": True},
+                 "ctx": 8192, "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
     "inkling": {"repo": "ggml-org/Inkling-2-Mini-GGUF",
                 "file": "Inkling-2-Mini-IQ4_NL.gguf",
                 "bytes": None,
@@ -253,10 +252,6 @@ def _extract_tokenizer(dest: str, out_dir: str) -> None:
 
 def _ensure_model_config(dest: str, display: str | None = None) -> None:
     """Register GGUF once; retry missing tokenizer even for an existing config."""
-    # No supported Granite backend in this build. Do not clone another model's
-    # config or pretend a downloaded GGUF can run; preserve existing files.
-    if os.path.basename(dest) == PRESETS["granite4"]["file"]:
-        return
     slug = _slug_of(dest)
     cfg_path = os.path.join(WORK_DIR, f"strata-{slug}.json")
     with CONFIG_LOCK:
@@ -267,7 +262,7 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
             else:
                 # Each experimental architecture gets conservative independent
                 # settings instead of inheriting another model's 128K/tuning flags.
-                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4")}
+                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "granite4")}
                 safe_model = safe_files.get(os.path.basename(dest))
                 if safe_model:
                     cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
@@ -275,8 +270,11 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                            "host": "0.0.0.0", "port": int(os.environ.get("STRATA_PORT", "8085")),
                            "args": ["--model", dest, "--max-context", "8192",
                                     "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
-                                    "--kv", "fp16" if safe_model == "gemma4" else "q8_0"],
+                                    "--kv", "fp16" if safe_model in ("gemma4", "granite4") else "q8_0"],
                            "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}
+                    if safe_model == "granite4":
+                        cfg["args"] += ["--window", "1", "--no-draft"]
+                        cfg["env"]["RESTRATA_EXPERIMENTAL_GRANITE"] = "1"
                 else:
                     cands = [p for p in glob.glob(os.path.join(WORK_DIR, "strata-*.json"))
                              if p != cfg_path]

@@ -76,7 +76,7 @@ let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, p
     note:"Экспериментально: русский язык и работа на MI50 не проверены", title:"LeanQwen 35B A3B", base:"Qwen4-35B-A3B", quant:"Q4_K_M", ctx:null, speed:null, ru:null, mtp:null, purpose:"coder-agent", exists:false },
   flint: { title: "Flint v1.1", file: "flint-v1.1-Q4_K_M.gguf", exists: false },
   unused: { title: "Unused", file: "unused.gguf", exists: false },
-  granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Только скачивание", exists: true, download_only: true },
+  granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Экспериментально", exists: true, download_only: false },
   ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
             exists: true, title: "Ornith-1.5 APEX-MTP-I Quality", quant: "4–6 bit", ctx: 131072,
             speed: "59–62", ru: "8.5–9/10", mtp: true, purpose: "universal",
@@ -150,7 +150,7 @@ global.fetch = async (u, opts) => {
     && chips.includes("универсал") && chips.includes("скачана")
     && !chips.includes('data-preset="unused"') && chips.includes('data-preset="granite4"')
     && chips.includes('data-preset="flint"')
-    && !chips.includes('data-dl-load="granite4"')
+    && chips.includes('data-dl-load="granite4"')
     && chips.includes('data-preset="gemma4"') && chips.includes("26.2 GB")
     && chips.includes("9/10") && chips.includes("кодер-агент")
     && chips.includes('data-sort-col="size"') && chips.includes('data-sort-col="base"')

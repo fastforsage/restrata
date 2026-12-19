@@ -25,6 +25,24 @@ index 8473a03..dfac9bf 100644
 
 
  BILLING_HEADER = "x-anthropic-billing-header:"
+diff --git a/terminal/serve/models.py b/terminal/serve/models.py
+index 803e8cb..947abed 100644
+--- a/terminal/serve/models.py
++++ b/terminal/serve/models.py
+@@ -157,7 +157,12 @@ def describe(config: Path) -> dict | None:
+                     e["ram_gb"] = round((g["dense_bytes"] + g["expert_bytes"]) / 1e9, 1)
+                     e["vram_gb"] = {"least": round(g["dense_bytes"] / 1e9 + 1.0, 1),
+                                     "all": round((g["dense_bytes"] + g["expert_bytes"]) / 1e9 + 1.0, 1)}
+-                if not g["runnable"]:
++                # This fork's Granite engine is experimental and must be opted in
++                # per run config. Never infer support from the filename alone.
++                config_env = cfg.get("env") if isinstance(cfg.get("env"), dict) else {}
++                granite_opt_in = (g["backend"] == "granitehybrid" and exe.name == "strata-poly" and
++                                  config_env.get("RESTRATA_EXPERIMENTAL_GRANITE") == "1")
++                if not g["runnable"] and not granite_opt_in and e["status"] == "available":
+                     e["status"], e["problem"] = "unavailable", f"no engine here runs a '{g['backend']}' model"
+     # the name setup gave it, else the file's own (a file's can be a converter's leftover), else the id
+     e["display_name"] = cfg.get("display_name") or e["display_name"] or e["id"]
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
 index e5ea608..e0bed6a 100644
 --- a/terminal/serve/server.py

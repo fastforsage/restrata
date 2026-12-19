@@ -61,11 +61,26 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(cfg['args'][1], str(self.model))
         self.assertEqual(cfg['args'][3], str(Path(dl.PACKS_DIR) / self.slug / 'expert-profile.txt'))
 
-    def test_granite_download_does_not_create_a_fake_config(self):
+    def test_granite_registration_has_scoped_safe_config(self):
+        self.fake_tool()
         granite = self.root / dl.PRESETS['granite4']['file']
         granite.write_bytes(b'GGUF')
+        path = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(granite))}.json"
         dl._ensure_model_config(str(granite))
-        self.assertFalse((Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(granite))}.json").exists())
+        self.wait()
+        cfg = json.loads(path.read_text())
+        self.assertEqual(cfg['env']['RESTRATA_EXPERIMENTAL_GRANITE'], '1')
+        self.assertEqual(cfg['env']['STRATA_ROUTE_TAIL_SKIP'], '0')
+        self.assertEqual(cfg['args'][cfg['args'].index('--kv') + 1], 'fp16')
+        self.assertEqual(cfg['args'][cfg['args'].index('--window') + 1], '1')
+        self.assertEqual(cfg['args'][cfg['args'].index('--max-context') + 1], '8192')
+        self.assertIn('--no-draft', cfg['args'])
+        self.assertNotIn('custom', cfg)
+        self.assertTrue((Path(cfg['tokenizer']) / 'vocab.json').is_file())
+        cfg['custom'] = 'keep'
+        path.write_text(json.dumps(cfg))
+        dl._ensure_model_config(str(granite))
+        self.assertEqual(json.loads(path.read_text())['custom'], 'keep')
 
     def test_flint_and_gemma_receive_separate_safe_configs(self):
         for preset, kv in [('flint', 'q8_0'), ('gemma4', 'fp16')]:

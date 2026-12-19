@@ -38,6 +38,7 @@ if len(sys.argv) > 1:
         server.parent.mkdir(parents=True)
         shutil.copy(source / 'terminal/serve/server.py', server)
         shutil.copy(source / 'terminal/serve/frontend.py', tmp / 'terminal/serve/frontend.py')
+        shutil.copy(source / 'terminal/serve/models.py', tmp / 'terminal/serve/models.py')
         subprocess.run(['git', 'apply', '--check', str(root / 'poly-granite-tokenizer.patch')], cwd=tmp, check=True)
         subprocess.run(['git', 'apply', str(root / 'poly-granite-tokenizer.patch')], cwd=tmp, check=True)
         module = ast.parse(target.read_text())
