@@ -68,7 +68,7 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertFalse((Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(granite))}.json").exists())
 
     def test_flint_and_gemma_receive_separate_safe_configs(self):
-        for preset, kv in [('flint', 'q8_0'), ('gemma4', 'fp16')]:
+        for preset, kv in [('flint', 'q8_0'), ('gemma4', 'fp16'), ('pplx', 'fp16')]:
             model = self.root / dl.PRESETS[preset]['file']
             model.write_bytes(b'GGUF')
             dl._ensure_model_config(str(model))
