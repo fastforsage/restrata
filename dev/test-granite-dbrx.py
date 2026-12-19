@@ -60,6 +60,20 @@ with tempfile.TemporaryDirectory() as tmp:
         if is_granite:
             assert ''.join(e.text or '' for e in events if e.kind == 'content') == '391', events
             assert not any(e.kind == 'reasoning' for e in events), events
+    # Only the currently loaded model disproves the static unknown-backend warning.
+    registry_method = next(x for x in cls.body if isinstance(x, ast.FunctionDef) and x.name == 'models')
+    registry_code = compile(ast.fix_missing_locations(ast.Module(body=[registry_method], type_ignores=[])), str(server), 'exec')
+    for loaded, problem, expected in [(True, "no engine here runs a 'granitehybrid' model", None),
+                                      (False, "no engine here runs a 'granitehybrid' model", "no engine here runs a 'granitehybrid' model"),
+                                      (True, 'tokenizer missing', 'tokenizer missing')]:
+        entry = {'config': '/tmp/config', 'backend': 'granitehybrid', 'problem': problem}
+        env = {'registry': types.SimpleNamespace(discover=lambda _: [entry]), 'Path': pathlib.Path,
+               'config_key': lambda x: x}
+        exec(registry_code, env)
+        obj = types.SimpleNamespace(models_root='/tmp', config_path='/tmp/config', loaded=lambda: loaded,
+                                    gate=types.SimpleNamespace(switching=None))
+        result = env['models'](obj)[0]
+        assert result['problem'] == expected and result['current']
     spec = importlib.util.spec_from_file_location('granite_tokenizer', target)
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     byte_tokens = list(module.BYTE_TO_UNICODE.values())

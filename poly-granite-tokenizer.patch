@@ -26,7 +26,7 @@ index 8473a03..dfac9bf 100644
 
  BILLING_HEADER = "x-anthropic-billing-header:"
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
-index e5ea608..c365511 100644
+index e5ea608..e0bed6a 100644
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
 @@ -6757,7 +6757,13 @@ class Service:
@@ -53,7 +53,22 @@ index e5ea608..c365511 100644
          self.turn_ids = frozenset(t[0] for t in (tokenizer.encode(s, parse_special=True)
                                                   for s in openers) if len(t) == 1)
          self.engine.turn_ids = self.turn_ids            # the GEN line's turn_at (StrataEngine.turn_key)
-@@ -9034,7 +9040,10 @@ class Service:
+@@ -7231,6 +7237,14 @@ class Service:
+             e["current"] = mine is not None and Path(e["config"]).resolve() == mine
+             if e["current"]:
+                 e["status"] = "loaded" if self.loaded() else "unloaded"
++                # A live Granite engine has already loaded this exact config. The
++                # static upstream registry does not know this experimental backend;
++                # clear only that contradicted warning, never missing-file errors or
++                # an unloaded/other model's availability. This does not make it
++                # selectable or claim other Granite configs are supported.
++                if (e["status"] == "loaded" and e.get("backend") == "granitehybrid" and
++                        e.get("problem") == "no engine here runs a 'granitehybrid' model"):
++                    e["problem"] = None
+             elif self.gate.switching == config_key(e["config"]):
+                 e["status"] = "loading"                   # #38: a switch to it runs now
+         return out
+@@ -9034,7 +9048,10 @@ class Service:
          if self.drop_oldest:
              messages, ids = self.drop_oldest_turns(messages, tools, kwargs, ids, max_new)
              encoded_ids = ids
@@ -65,7 +80,7 @@ index e5ea608..c365511 100644
                         and str(kwargs.get("reasoning_effort") or "").strip().lower() not in ("off", "none"))
          if force and not thinking_on:
              # (Inkling 2: the forced call is the reply's block, in place of the text block render_prompt() opened)
-@@ -12384,7 +12393,7 @@ def make_handler(svc: Service):
+@@ -12384,7 +12401,7 @@ def make_handler(svc: Service):
              req = svc.with_shared(req, "openai")
              pin_spec = parse_strata_pin(req)
              bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)

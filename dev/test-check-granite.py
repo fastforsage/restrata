@@ -117,3 +117,26 @@ if args[0] == 'run':
     assert len(commands) == 1 and commands[0].startswith('run '), commands
     assert not any(c.startswith(('stop ', 'start ', 'build ')) for c in commands), commands
 print('Granite diagnostic service restoration tests passed')
+
+# Acceptance image reuse must fail before stopping production if an image is missing.
+with tempfile.TemporaryDirectory() as d:
+    tmp = pathlib.Path(d)
+    docker = tmp / 'docker'
+    docker.write_text('''#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$FAKE_CALLS"
+case "$1" in
+  inspect) echo true ;;
+  image) exit 1 ;;
+  *) exit 0 ;;
+esac
+''')
+    docker.chmod(0o755)
+    calls = tmp / 'calls'
+    env = dict(os.environ, PATH=str(tmp) + ':' + os.environ['PATH'], TMPDIR=d,
+               FAKE_CALLS=str(calls), RESTRATA_GRANITE_ACCEPTANCE_REUSE='1')
+    p = subprocess.run([str(root / 'scripts/check-granite.sh'), '--api-isolated'], env=env,
+                       capture_output=True, text=True)
+    commands = calls.read_text().splitlines()
+    assert p.returncode != 0 and any(c.startswith('image inspect ') for c in commands), commands
+    assert not any(c.startswith('stop ') or c.startswith('run ') for c in commands), commands
+print('Granite acceptance image reuse safety test passed')

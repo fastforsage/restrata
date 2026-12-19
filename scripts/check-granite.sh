@@ -41,15 +41,24 @@ case "$RUNNING" in true|false) ;; *) echo 'Не удалось определи�
 LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/restrata-granite-check.XXXXXXXX")"
 NAME="restrata-granite-check-${LOGDIR##*.}"
 echo "Логи: $LOGDIR"
-echo 'Сборка диагностических образов; сервис пока не останавливается...'
-if [[ "$MODE" != lifecycle ]]; then
-docker build -f "$ROOT/dev/Dockerfile.granite-reference" -t "$CPU_IMAGE" "$ROOT" >"$LOGDIR/build.log" 2>&1 || {
-    echo 'Сборка эталона не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/build.log" >&2; exit 1;
-}
+if [[ "${RESTRATA_GRANITE_ACCEPTANCE_REUSE:-}" == 1 && ( "$MODE" == text || "$MODE" == api ) ]]; then
+    # Set only by the acceptance orchestrator after its successful --all build.
+    # Fail closed: never fall back to a missing image or stop the service first.
+    docker image inspect "$CPU_IMAGE" "$GPU_IMAGE" >/dev/null || {
+        echo 'Ошибка: собранные диагностические образы отсутствуют; сервис не остановлен.' >&2; exit 1;
+    }
+    echo 'Повторно используются диагностические образы, собранные в этом acceptance-запуске.'
+else
+    echo 'Сборка диагностических образов; сервис пока не останавливается...'
+    if [[ "$MODE" != lifecycle ]]; then
+        docker build -f "$ROOT/dev/Dockerfile.granite-reference" -t "$CPU_IMAGE" "$ROOT" >"$LOGDIR/build.log" 2>&1 || {
+            echo 'Сборка эталона не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/build.log" >&2; exit 1;
+        }
+    fi
+    docker build -f "$ROOT/Dockerfile" -t "$GPU_IMAGE" "$ROOT" >"$LOGDIR/gpu-build.log" 2>&1 || {
+        echo 'Сборка GPU-образа не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/gpu-build.log" >&2; exit 1;
+    }
 fi
-docker build -f "$ROOT/Dockerfile" -t "$GPU_IMAGE" "$ROOT" >"$LOGDIR/gpu-build.log" 2>&1 || {
-    echo 'Сборка GPU-образа не удалась; последние строки:' >&2; tail -n 60 "$LOGDIR/gpu-build.log" >&2; exit 1;
-}
 if [[ "$MODE" == api || "$MODE" == tokenizer ]]; then
     echo 'Проверка dbrx tokenizer по реальному GGUF против llama.cpp; сервис не останавливается...'
     python3 "$ROOT/scripts/check-granite-tokenizer.py" "$SERVICE" "$GPU_IMAGE" "$CPU_IMAGE" "$MODEL"
