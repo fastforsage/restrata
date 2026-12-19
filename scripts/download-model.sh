@@ -43,6 +43,7 @@ usage() {
   qwen35          Qwen3.5-35B-A3B-Q4_K_M.gguf (22.3 ГБ, официальные кванты bartowski)
   qwen4           Qwen4-35B-A3B-Q4_K_M.gguf (37.3 ГБ; экспериментально, VRAM/RAM нужно проверить)
   inkling         Inkling-2-Mini-IQ4_NL.gguf (17.6 ГБ, looped-MoE Thinking Machines, без MTP)
+  pplx            qwen38-27b-Q4_K_M.gguf (16 ГБ, Perplexity PPLX 27B — движок пока не запускает arch qwen35)
 
 Опции:
   --preset <имя>       Выбрать один из пресетов выше (по умолчанию: ornith)
@@ -150,8 +151,13 @@ else
       EXPECTED_SHA256="cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4"
       MIN_DISK_GB=19
       ;;
+    pplx)
+      HF_REPO="perplexity-ai/pplx-computer-qwen-3-8-27b-dflash2-gguf-20260826"
+      GGUF_FILE="qwen38-27b-Q4_K_M.gguf"
+      MIN_DISK_GB=20
+      ;;
     *)
-      echo "[download-model] Неизвестный пресет '${PRESET}'. Доступны: ornith, nail, kat, tiel, ornith-compact, qwopus, qwen35, qwen4, inkling." >&2
+      echo "[download-model] Неизвестный пресет '${PRESET}'. Доступны: ornith, nail, kat, tiel, ornith-compact, qwopus, qwen35, qwen4, inkling, pplx." >&2
       exit 2
       ;;
   esac

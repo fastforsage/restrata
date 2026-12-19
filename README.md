@@ -29,7 +29,7 @@ Vega 20 (Instinct MI50/MI60, Radeon VII): на них гоняются MoE-мо�
 - 🚀 **Ноль чтений с диска при генерации** — раскладка экспертов HBM2 + `mlock`-RAM, `mlock` запрещает вытеснение на диск/своп;
 - 🤖 **Два агентных API из коробки** — OpenAI `/v1/chat/completions` и Anthropic `/v1/messages` (Claude Code, Roo, Cline, OpenCode, Aider);
 - 🌐 **Веб на 10 языках** — «Монитор» (метрики в реальном времени: decode/prefill/hit, эксперты, вентиляторы), «Модели» (менеджер + качалка Hugging Face + регистрация скачанного), «Замеры» (бенчмарк);
-- 📦 **16 пресетов моделей** — от проверенных до совместимых (Qwen3.6, Gemma 4, LFM2.5, Flint, Qwopus3.6, Inkling 2 Mini…);
+- 📦 **14 пресетов моделей** — от проверенных до совместимых (Qwen3.6, Gemma 4 abliterated, Flint, Qwopus3.6, Inkling 2 Mini, PPLX 27B…);
 - 📏 **Культура честных замеров** — A/B-стенды (`ab-prefill.sh`, §10), perf-check, вердикты только с подтверждённым env;
 - 🔧 **Одна команда управления** — `./manage.sh status|test|switch|logs…`.
 
@@ -152,7 +152,7 @@ API Key `none` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `1310
 - ✅ **A/B-вердикты**: `STREAM_STAGE=1` ✓, `ROUTE_TAIL_SKIP=7` ✓, `CONV_CACHE` отклонён; ветка llama.cpp/Vulkan исследована и закрыта — остаёмся на HIP/rocBLAS;
 - ✅ **Веб-платформа**: Монитор с hero-метриками и сегмент-баром экспертов, Модели (менеджер load/unload/delete + качалка + **авторегистрация скачанного**), Замеры, локализация на 10 языков;
 - ✅ **Наблюдаемость**: done-строки в `/data/strata.log` (патчер `done→log`), счётчики запросов/вытеснений, decode/prefill/hit в панели, строка итогового старта;
-- ✅ **Каталог**: 16 пресетов в шелле и в вебе, включая `qwopus` (Qwopus3.6 APEX-MTP) и `inkling` (Inkling 2 Mini).
+- ✅ **Каталог**: 14 пресетов (downloader API + shell-кейсы), включая `qwopus` (Qwopus3.6 APEX-MTP), `inkling` (Inkling 2 Mini) и `pplx` (Perplexity PPLX 27B — скачивается на смок перед адаптацией arch qwen35); неиспользуемые пресеты из каталога убраны.
 
 ## Планы
 
