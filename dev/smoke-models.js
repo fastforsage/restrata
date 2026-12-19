@@ -86,6 +86,10 @@ let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, p
          speed: null, ru: "9/10", mtp: true, purpose: "coder-agent",
          base: "Qwen3.6-35B-A3B" },
 } };
+// Previously removed presets must not reappear when projector support is added.
+for (const name of ["ornith-compact", "ornith-mini", "qwen36", "tiel", "minicpmv", "groot"]) {
+  DL.presets[name] = { title: name, file: name + ".gguf", exists: true, projector: { exists: false } };
+}
 let cancelPost = 0;
 let FAIL_DL = false;
 global.fetch = async (u, opts) => {
@@ -159,6 +163,10 @@ global.fetch = async (u, opts) => {
     && !chips.includes("Kwaipilot");
   console.log(chipsOk ? "✓" : "✗", "таблица пресетов: ячейки ctx/speed/ru/purpose + бейдж «скачана»");
   if (!chipsOk) bad++;
+  const removedHidden = ["ornith-compact", "ornith-mini", "qwen36", "tiel", "minicpmv", "groot"]
+    .every(name => !chips.includes('data-preset="' + name + '"') && !chips.includes('data-dl-vision="' + name + '"'));
+  console.log(removedHidden ? "✓" : "✗", "previously removed presets stay hidden");
+  if (!removedHidden) bad++;
   // выбор пресета: клик только выбирает (чип + описание), скачивание — кнопкой «Скачать»
   const hCard = byId["dl-card"]._h.click;
   if (chips.includes('data-dl-vision="ornith"') && !chips.includes('data-dl-vision="granite4"')) console.log("✓ mmproj button only for supported model");

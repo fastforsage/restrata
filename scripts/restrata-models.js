@@ -337,7 +337,7 @@
     var box = document.getElementById("dl-presets");
     if (!box) return;
     // Curated download table only; existing installed models remain untouched.
-    var allowed = ["ornith", "ornith-compact", "ornith-mini", "qwen36", "gemma4", "tiel", "minicpmv", "groot", "leanqwen", "inkling", "granite4", "flint"];
+    var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "granite4", "flint"];
     var names = Object.keys(presets || {}).filter(function (name) { return allowed.indexOf(name) >= 0; });
     if (DL_SORT.col) {
       var col = null;
