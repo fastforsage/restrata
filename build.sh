@@ -6,7 +6,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IMAGE="${1:-restrata-gfx906:local}"
 POLYSTRATA_REPO="${POLYSTRATA_REPO:-https://github.com/simplexai-labs/PolyStrata.git}"
-POLYSTRATA_COMMIT="${POLYSTRATA_COMMIT:-42e489d145aaf4430b54f2c58679be27d45faf17}"
+POLYSTRATA_COMMIT="${POLYSTRATA_COMMIT:-88dcc0ab182b7d8c4f74eea74d8712d57bbb4d9d}"
 
 echo "== docker build -> ${IMAGE} (PolyStrata: ${POLYSTRATA_REPO} @ ${POLYSTRATA_COMMIT}) =="
 DOCKER_BUILDKIT=1 docker build \

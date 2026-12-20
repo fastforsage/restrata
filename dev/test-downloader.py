@@ -94,7 +94,7 @@ def main():
             except Exception:
                 time.sleep(0.1)
         # Invalid or uninstalled projectors are rejected before downloads start.
-        for candidate in ("../../bad", "inkling"):
+        for candidate in ("../../bad", "inkling", "qwen36", "ornith-mini", "gemma4"):
             code, _ = api("POST", "/api/downloads", {"projector": candidate})
             if code != 400:
                 raise AssertionError(f"unexpected projector response {candidate}: {code}")
@@ -108,7 +108,7 @@ def main():
         code, d = api("GET", "/api/downloads")
         pres = d.get("presets", {})
         o, k = pres.get("ornith", {}), pres.get("kat", {})
-        ok = (code == 200 and len(pres) == 18 and not d["busy"]
+        ok = (code == 200 and len(pres) == 12 and not d["busy"]
               and d.get("disk_free_gb", 0) > 0 and d.get("disk_total_gb", 0) > d["disk_free_gb"]
               and o.get("exists") is True and k.get("exists") is False
               and o.get("title") == "Ornith-1.5 APEX-MTP-I Quality" and o.get("quant") == "4–6 bit"
@@ -116,25 +116,21 @@ def main():
               and o.get("mtp") is True and o.get("purpose") == "universal"
               and k.get("title") == "KAT-Coder-V2.5-Dev APEX-MTP" and k.get("mtp") is True
               and k.get("purpose") == "coder-agent" and k.get("exists") is False
-              and pres.get("qwen36", {}).get("base") == "Qwen3.6-35B-A3B"
-              and pres.get("qwen36", {}).get("sha256", "").startswith("0b21525e")
-              and pres.get("clover", {}).get("mtp") is False
-              and pres.get("clover", {}).get("base") == "Qwen3.6-35B-A3B"
-              and pres.get("groot", {}).get("bytes") == 12484339584
-              and pres.get("minicpmv", {}).get("mtp") is False
-              and pres.get("ornith-mini", {}).get("quant") == "2–3 bit"
               and k.get("base") == "Qwen3.6-35B-A3B"
               and pres.get("tiel", {}).get("base") == "Ornith-1.5"
               and pres.get("gemma4", {}).get("mtp") is False
               and pres.get("gemma4", {}).get("base") == "Gemma426B-A4B"
-              and pres.get("lfm25", {}).get("bytes") == 14876901632
+              and pres.get("gemma4", {}).get("repo") == "andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF"
+              and pres.get("gemma4", {}).get("file") == "Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf"
+              and pres.get("pplx", {}).get("repo") == "perplexity-ai/pplx-computer-qwen-3-8-27b-dflash2-gguf-20260826"
+              and pres.get("pplx", {}).get("file") == "qwen38-27b-Q4_K_M.gguf"
+              and pres.get("pplx", {}).get("mtp") is None
+              and pres.get("pplx", {}).get("purpose") == "universal"
               and pres.get("flint", {}).get("purpose") == "coder-agent"
               and pres.get("flint", {}).get("quant") == "Q4_K_M"
               and pres.get("flint", {}).get("repo") == "Xylolabs/flint-v1.1-GGUF"
               and pres.get("flint", {}).get("bytes") == 24166841600
               and pres.get("flint", {}).get("sha256") == "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe"
-              and pres.get("kolibri", {}).get("purpose") == "multilingual"
-              and pres.get("kolibri", {}).get("sha256", "").startswith("de2fac52")
               and pres.get("inkling", {}).get("file") == "Inkling-2-Mini-IQ4_NL.gguf"
               and not pres.get("granite4", {}).get("download_only")
               and pres.get("granite4", {}).get("bytes") == 19571977120
@@ -144,7 +140,7 @@ def main():
               and pres.get("leanqwen", {}).get("bytes") == 36107027744
               and pres.get("leanqwen", {}).get("sha256") == "ff21b58a1aa1c375bbf9a564a4800023114d8d0b3728af99925a241ef9832ca4"
               and pres.get("leanqwen", {}).get("ru") is None)
-        print("✓ статус: 18 пресетов + мета/base/exists, диск free/total" if ok
+        print("✓ статус: 12 пресетов + мета/base/exists, диск free/total" if ok
               else f"✗ статус: {code} {str(d)[:200]}")
         bad += not ok
         # 2b) проверка места ДО старта: заведомо непомещающийся файл → 507, слот не занят

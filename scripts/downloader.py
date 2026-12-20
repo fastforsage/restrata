@@ -88,71 +88,26 @@ PRESETS = {
              "base": "Ornith-1.5",
              "title": "Tiel-Coder-35B-A3B-MTP", "quant": "Q4_K_XL", "ctx": 131072,
              "speed": None, "ru": "7.5–8/10", "mtp": True, "purpose": "coder"},
-    # — ниже: совместимые со strata-poly модели из проектов xxDoman и файнтюны с HF —
-    # факты из PolyStrata (закреплённый коммит 42e489d: FAMILIES + docs/models) и карточек HF;
-    # замеров на нашей сборке нет → speed/ru пустые («—»).
-    "qwen36": {"repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
-               "file": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
-               "bytes": 22663387424,
-               "sha256": "0b21525e972670ed59e1812e170b27c26355381f0656ecc4e25617ece7dac58b",
-               "min_disk_gb": 25, "size": "22.7 GB", "note": "стоковая Qwen3.6, MTP-драфт в файле",
-               "base": "Qwen3.6-35B-A3B",
-               "title": "Qwen3.6-35B-A3B", "quant": "UD-Q4_K_M", "ctx": 131072,
-               "speed": None, "ru": None, "mtp": True, "purpose": "universal"},
-    "ornith-mini": {"repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF",
-                    "file": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
-                    "bytes": 14366220832,
-                    "sha256": "09c342594abf0cb0cda9e899977956b61e37da79b5e5ffbe77874512dbe78148",
-                    "min_disk_gb": 17, "size": "14.4 GB", "note": "самый лёгкий APEX: 2–3 бит, MTP в файле",
-                    "base": "Qwen3.6-35B-A3B",
-                    "title": "Ornith-1.5 APEX-MTP-I Mini", "quant": "2–3 bit", "ctx": 131072,
-                    "speed": None, "ru": None, "mtp": True, "purpose": "universal"},
-    "clover": {"repo": "maternion/Clover-35B-A3B-Preview-GGUF",
-               "file": "Diffuspace-Clover-35B-A3B-Preview-Q4_K_M.gguf",
-               "bytes": 21169718752,
-               "sha256": "fe113ac0eecfe5aba6103d23a52e71f593034e2aa326afe5af6c4be4d842f58f",
-               "min_disk_gb": 24, "size": "21.2 GB", "note": "Qwen3.6, дообучена писать блоками; без MTP-драфта",
-               "base": "Qwen3.6-35B-A3B",
-               "title": "Clover-35B-A3B-Preview", "quant": "Q4_K_M", "ctx": 131072,
-               "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
-    "groot": {"repo": "bartowski/GrootTeam_Groot-19B-A3B-261023-GGUF",
-              "file": "GrootTeam_Groot-19B-A3B-261023-Q4_K_M.gguf",
-              "bytes": 12484339584,
-              "sha256": "c941e12a231b40b8fb9f6ad7f6601878d72db39c2c62aefb185fbe5c7d0c2e29",
-              "min_disk_gb": 15, "size": "12.5 GB", "note": "19B на базе Qwen3.6, MTP в файле, thinking mode",
-              "base": "Qwen3.6-35B-A3B",
-              "title": "Groot-19B-A3B-261023", "quant": "Q4_K_M", "ctx": 131072,
-              "speed": None, "ru": None, "mtp": True, "purpose": "universal"},
-    "minicpmv": {"repo": "openbmb/MiniCPM-V-4.7-35B-A3B-gguf",
-                 "file": "MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf",
-                 "bytes": 21166255040,
-                 "sha256": "c729ae6c7bb16dd5b362cdb925c7fb09d744c95601f62b0f45ce51efb55bfe95",
-                 "min_disk_gb": 24, "size": "21.2 GB", "note": "архитектура Qwen3.6, веса OpenBMB, читает картинки; без MTP",
-                 "base": "Qwen3.6-35B-A3B",
-                 "title": "MiniCPM-V 4.7 35B-A3B", "quant": "Q4_K_M", "ctx": 131072,
-                 "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
     # — совместимость подтверждена по исходникам: engine/cmake/strata_poly.cmake (закреплённый
     # коммит 42e489d) компилирует gemma4/lfm2moe/flint/kolibri1 в strata-poly безусловно,
     # BACKENDS.md перечисляет их как модели strata-poly; bootstrap семейство-агностичен
     # (диспетчеризация по general.architecture). Замеров на gfx906 нет → speed/ru «—».
-    "gemma4": {"repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
-               "file": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
-               "bytes": 16947541728,
-               "sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+    "gemma4": {"repo": "andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF",
+               "file": "Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf",
+               "bytes": None, "sha256": None,
                "min_disk_gb": 19, "size": "16.9 GB",
-               "note": "Gemma4 от Google; черновик отдельным файлом (0.46 ГБ) — у нас без него",
+               "note": "Gemma4 abliterated (huihui-ai) — версия без отказов; черновик отдельным файлом (0.46 ГБ) — у нас без него",
                "base": "Gemma426B-A4B",
-               "title": "Gemma 4 26B-A4B", "quant": "UD-Q4_K_M", "ctx": 131072,
+               "title": "Gemma 4 26B-A4B (abliterated)", "quant": "Q4_K_M", "ctx": 131072,
                "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
-    "lfm25": {"repo": "unsloth/LFM2.5-24B-A2B-GGUF",
-              "file": "LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
-              "bytes": 14876901632,
-              "sha256": "a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8",
-              "min_disk_gb": 17, "size": "14.9 GB",
-              "note": "MoE от Liquid AI; лицензия: коммерческим — только до $10M выручки в год",
-              "base": "LFM2.5-24B-A2B",
-              "title": "LFM2.5-24B-A2B", "quant": "UD-Q4_K_XL", "ctx": 131072,
-              "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
+    "pplx": {"repo": "perplexity-ai/pplx-computer-qwen-3-8-27b-dflash2-gguf-20260826",
+             "file": "qwen38-27b-Q4_K_M.gguf",
+             "bytes": None, "sha256": None,
+             "min_disk_gb": 20, "size": "16 GB",
+             "note": "Perplexity PPLX 27B (Qwen3.8-27B dense, dflash2): движок пока не запускает arch qwen35 — для скачивания и проверки",
+             "base": "Qwen3.8-27B (PPLX27B)", "title": "PPLX 27B", "quant": "Q4_K_M",
+             "ctx": None, "speed": None, "ru": None, "mtp": None,
+             "purpose": "universal"},
     "flint": {"repo": "Xylolabs/flint-v1.1-GGUF",
               "file": "flint-v1.1-Q4_K_M.gguf", "bytes": 24166841600,
               "sha256": "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe",
@@ -160,15 +115,6 @@ PRESETS = {
               "note": "Flint v1.1 для кодинга; запуск Q4_K_M на MI50 и русский не проверены",
               "base": "Flint 1.1 40B-A2.5B", "title": "Flint v1.1", "quant": "Q4_K_M",
               "ctx": None, "speed": None, "ru": None, "mtp": None, "purpose": "coder-agent"},
-    "kolibri": {"repo": "Hob-forge/Kolibri-1-GGUF",
-                "file": "Kolibri-1-Q2_K.gguf",
-                "bytes": 28634017760,
-                "sha256": "de2fac5230621125f0309046175a17f8cc554ee2fc2a199c0e6528f2e4aadd79",
-                "min_disk_gb": 31, "size": "28.6 GB",
-                "note": "Aleph Alpha: немецкий + английский; самый тяжёлый пресет",
-                "base": "Kolibri1",
-                "title": "Kolibri1", "quant": "Q2_K", "ctx": 131072,
-                "speed": None, "ru": None, "mtp": False, "purpose": "multilingual"},
     "qwopus": {"repo": "mudler/Qwopus3.6-35B-A3B-v1-APEX-MTP-GGUF",
                "file": "Qwopus3.6-35B-A3B-v1-APEX-MTP-I-Balanced.gguf",
                "bytes": None, "sha256": None,
@@ -209,7 +155,6 @@ VISION_PROJECTORS = {
     "inkling": ("unsloth/Inkling-2-Mini-GGUF", "mmproj-F16.gguf", 639348160, "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"),
     "ornith": ("mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "mmproj.gguf", 899283200, "e277123529451fbcff6d880ad5bd7ada999f9d5e6339ba3639d06c5cef4763b1"),
     "qwen36": ("unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "mmproj-F16.gguf", 899283584, "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160"),
-    "gemma4": ("unsloth/gemma-4-26B-A4B-it-GGUF", "mmproj-F16.gguf", 1193058784, "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f"),
     "tiel": ("peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF-MTP", "mmproj-BF16.gguf", 902822016, "d9ce31026d1cb1f3f8d5152e2e2a014d9d2b302b6c93a7dc07bb0a0487f52837"),
     "minicpmv": ("openbmb/MiniCPM-V-4.7-35B-A3B-gguf", "mmproj-model-f16.gguf", 1119575840, "bff3b688e14c300eca273092c37c50a0ddfcc2054e079af1a0480edeed5d20f1"),
     "groot": ("bartowski/GrootTeam_Groot-19B-A3B-261023-GGUF", "mmproj-GrootTeam_Groot-19B-A3B-261023-bf16.gguf", 902822208, "0140cef0473d63595a030c68b75b2c8d110bb623bb12ae5993c0cfdfb2d2b0a7"),
@@ -318,7 +263,7 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
             else:
                 # Each experimental architecture gets conservative independent
                 # settings instead of inheriting another model's 128K/tuning flags.
-                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "granite4")}
+                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "pplx", "granite4")}
                 safe_model = safe_files.get(os.path.basename(dest))
                 if safe_model:
                     cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
@@ -326,7 +271,7 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                            "host": "0.0.0.0", "port": int(os.environ.get("STRATA_PORT", "8085")),
                            "args": ["--model", dest, "--max-context", "8192",
                                     "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
-                                    "--kv", "fp16" if safe_model in ("gemma4", "granite4") else "q8_0"],
+                                    "--kv", "fp16" if safe_model in ("gemma4", "pplx", "granite4") else "q8_0"],
                            "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}
                     if safe_model == "granite4":
                         cfg["args"] += ["--window", "1", "--no-draft"]
@@ -675,7 +620,7 @@ class Handler(BaseHTTPRequestHandler):
             preset = spec.get("preset")
             projector = spec.get("projector")
             if projector:
-                if projector not in VISION_PROJECTORS:
+                if projector not in VISION_PROJECTORS or projector not in PRESETS:
                     self._json(400, {"error": {"message": "неизвестный проектор"}})
                     return
                 p = PRESETS[projector]

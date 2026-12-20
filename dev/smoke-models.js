@@ -74,7 +74,7 @@ let PAYLOAD = { current: "m1", models: [
 let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, presets: {
   leanqwen: { repo: "headroomlabs/LeanQwen-35B-A3B-GGUF", file: "LeanQwen-35B-A3B-Q4_K_M.gguf", size:"36.1 GB", min_disk_gb:39, bytes:36107027744,
     note:"Экспериментально: русский язык и работа на MI50 не проверены", title:"LeanQwen 35B A3B", base:"Qwen4-35B-A3B", quant:"Q4_K_M", ctx:null, speed:null, ru:null, mtp:null, purpose:"coder-agent", exists:false },
-  flint: { title: "Flint v1.1", file: "flint-v1.1-Q4_K_M.gguf", exists: false },
+  flint: { title: "Flint v1.1", file: "flint-v1.1-Q4_K_M.gguf", exists: true },
   unused: { title: "Unused", file: "unused.gguf", exists: false },
   granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Экспериментально", exists: true, download_only: false },
   ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
@@ -82,9 +82,14 @@ let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, p
             speed: "59–62", ru: "8.5–9/10", mtp: true, purpose: "universal",
             base: "Qwen3.6-35B-A3B" },
   gemma4: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28,
-         exists: false, title: "KAT-Coder-V2.5-Dev APEX-MTP", quant: null, ctx: 131072,
+         exists: true, title: "KAT-Coder-V2.5-Dev APEX-MTP", quant: null, ctx: 131072,
          speed: null, ru: "9/10", mtp: true, purpose: "coder-agent",
          base: "Qwen3.6-35B-A3B" },
+  pplx: { repo: "perplexity-ai/pplx-computer-qwen-3-8-27b-dflash2-gguf-20260826", file: "qwen38-27b-Q4_K_M.gguf",
+         size: "16 GB", note: "движок пока не запускает arch qwen35", bytes: 16000000000, min_disk_gb: 20,
+         exists: false, title: "PPLX 27B", quant: "Q4_K_M", ctx: null,
+         speed: null, ru: null, mtp: null, purpose: "universal",
+         base: "Qwen3.8-27B (PPLX27B)" },
 } };
 // Previously removed presets must not reappear when projector support is added.
 for (const name of ["ornith-compact", "ornith-mini", "qwen36", "tiel", "minicpmv", "groot"]) {
@@ -154,6 +159,7 @@ global.fetch = async (u, opts) => {
     && chips.includes("универсал") && chips.includes("скачана")
     && !chips.includes('data-preset="unused"') && chips.includes('data-preset="granite4"')
     && chips.includes('data-preset="flint"')
+    && !chips.includes('data-preset="pplx"') && !chips.includes('data-preset="leanqwen"')
     && chips.includes('data-dl-load="granite4"')
     && chips.includes('data-preset="gemma4"') && chips.includes("26.2 GB")
     && chips.includes("9/10") && chips.includes("кодер-агент")
@@ -218,22 +224,27 @@ global.fetch = async (u, opts) => {
       "клик по пресету: выбор + описание, без POST"
       + (selOk ? "" : " [chip]") + (descOk ? "" : " [desc]") + (noPost ? "" : " [post]"));
     if (!(selOk && descOk && noPost)) bad++;
+    // скачанный пресет из витрины не качается — выбор переключаем на нескачанный pplx
+    // (его строка скрыта фильтром «только скачанные», но выбор кодом ещё доступен)
+    await hCard({ target: { getAttribute: (a) => (a === "data-preset" ? "pplx" : null), closest: () => null } });
+    await new Promise(r => realSetTimeout(r, 10));
     // старт — по кнопке «Скачать»
     const hStart2 = byId["dl-custom-start"]._h.click;
     if (hStart2) {
       await hStart2({});
       await new Promise(r => realSetTimeout(r, 30));
       const p = posts.find(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0);
-      const okP = !!p && p.body && p.body.preset === "gemma4";
+      const okP = !!p && p.body && p.body.preset === "pplx";
       const cleared = !byId["dl-presets"].innerHTML.includes('class="sel"') && dsc.hidden === true;
-      console.log(okP && cleared ? "✓" : "✗", "кнопка Скачать → POST {preset:gemma4}, выбор сброшен"
+      console.log(okP && cleared ? "✓" : "✗", "кнопка Скачать → POST {preset:pplx}, выбор сброшен"
         + (okP ? "" : " [post]") + (cleared ? "" : " [sel]"));
       if (!(okP && cleared)) bad++;
     } else console.log("✗ нет обработчика кнопки Скачать"), bad++;
     // кнопка «Загрузить» — только у скачанной строки; клик → POST /api/models/load
     const chipsLd = byId["dl-presets"].innerHTML;
-    const btnOk = chipsLd.includes('data-dl-load="ornith"') && !chipsLd.includes('data-dl-load="gemma4"');
-    console.log(btnOk ? "✓" : "✗", "кнопка Загрузить только у скачанной (ornith есть, gemma4 нет)");
+    const btnOk = chipsLd.includes('data-dl-load="ornith"') && chipsLd.includes('data-dl-load="gemma4"')
+      && !chipsLd.includes('data-dl-load="pplx"');
+    console.log(btnOk ? "✓" : "✗", "кнопка Загрузить только у скачанной (ornith/gemma4 есть, pplx нет)");
     if (!btnOk) bad++;
     await hCard({ target: { getAttribute: (a) => (a === "data-dl-load" ? "ornith" : null), closest: () => null } });
     await new Promise(r => realSetTimeout(r, 15));
@@ -247,12 +258,12 @@ global.fetch = async (u, opts) => {
   } else console.log("✗ нет click-обработчика dl-card"), bad++;
   // прогресс: имя + проценты
   const progOk = byId["dl-progress"].hidden === false && byId["dl-status"].textContent.includes("5%")
-    && byId["dl-name"].textContent.includes("gemma4");
+    && byId["dl-name"].textContent.includes("pplx");
   console.log(progOk ? "✓" : "✗", "прогресс-бар: имя + %");
   if (!progOk) bad++;
   // прогресс: скачано/осталось/скорость
   const stTxt = byId["dl-status"].textContent;
-  const szOk = stTxt.includes("5.0 GB / 26.2 GB") && stTxt.includes("осталось 21.2 GB")
+  const szOk = stTxt.includes("5.0 GB / 16.0 GB") && stTxt.includes("осталось 11.0 GB")
     && stTxt.includes("42.5 MiB/s");
   console.log(szOk ? "✓" : "✗", "прогресс: размеры скачано/осталось + скорость (" + stTxt + ")");
   if (!szOk) bad++;

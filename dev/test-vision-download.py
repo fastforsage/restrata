@@ -64,4 +64,6 @@ with tempfile.TemporaryDirectory() as tmp:
     assert dl._vision_path('inkling') != dl._vision_path('gemma4')
     assert dl._vision_path('ornith') == dl._vision_path('ornith-mini')
     assert 'granite4' not in dl.VISION_PROJECTORS and 'flint' not in dl.VISION_PROJECTORS
+    assert 'gemma4' not in dl.VISION_PROJECTORS  # New Huihui preset is not the pinned Unsloth model.
+    assert 'qwen36' not in dl.PRESETS and 'ornith-mini' not in dl.PRESETS
 print('Vision projector isolation, verification and configuration tests passed')
