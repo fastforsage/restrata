@@ -92,7 +92,7 @@ PRESETS = {
     # коммит 42e489d) компилирует gemma4/lfm2moe/flint/kolibri1 в strata-poly безусловно,
     # BACKENDS.md перечисляет их как модели strata-poly; bootstrap семейство-агностичен
     # (диспетчеризация по general.architecture). Замеров на gfx906 нет → speed/ru «—».
-    "gemma4": {"repo": "mradermacher/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF",
+    "gemma4": {"repo": "andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF",
                "file": "Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf",
                "bytes": None, "sha256": None,
                "min_disk_gb": 19, "size": "16.9 GB",

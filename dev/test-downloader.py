@@ -114,7 +114,7 @@ def main():
               and pres.get("tiel", {}).get("base") == "Ornith-1.5"
               and pres.get("gemma4", {}).get("mtp") is False
               and pres.get("gemma4", {}).get("base") == "Gemma426B-A4B"
-              and pres.get("gemma4", {}).get("repo") == "mradermacher/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF"
+              and pres.get("gemma4", {}).get("repo") == "andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF"
               and pres.get("gemma4", {}).get("file") == "Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf"
               and pres.get("pplx", {}).get("repo") == "perplexity-ai/pplx-computer-qwen-3-8-27b-dflash2-gguf-20260826"
               and pres.get("pplx", {}).get("file") == "qwen38-27b-Q4_K_M.gguf"
