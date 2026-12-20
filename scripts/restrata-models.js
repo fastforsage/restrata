@@ -337,8 +337,12 @@
     var box = document.getElementById("dl-presets");
     if (!box) return;
     // Curated download table only; existing installed models remain untouched.
+    // Витрина показывает только скачанные модели — нескачанные пресеты
+    // доступны через CLI (download-model.sh) и поля custom-репозитория.
     var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "granite4", "flint", "pplx"];
-    var names = Object.keys(presets || {}).filter(function (name) { return allowed.indexOf(name) >= 0; });
+    var names = Object.keys(presets || {}).filter(function (name) {
+      return allowed.indexOf(name) >= 0 && presets[name] && presets[name].exists;
+    });
     if (DL_SORT.col) {
       var col = null;
       for (var i = 0; i < DL_COLS.length; i++) if (DL_COLS[i].key === DL_SORT.col) col = DL_COLS[i];
