@@ -93,6 +93,12 @@ def main():
                 break
             except Exception:
                 time.sleep(0.1)
+        # Invalid or uninstalled projectors are rejected before downloads start.
+        for candidate in ("../../bad", "inkling", "qwen36", "ornith-mini", "gemma4"):
+            code, _ = api("POST", "/api/downloads", {"projector": candidate})
+            if code != 400:
+                raise AssertionError(f"unexpected projector response {candidate}: {code}")
+        print("✓ mmproj requires a known, installed model")
         # 1) 401 без ключа
         code, _ = api("GET", "/api/downloads", auth=False)
         print("✓ 401 без ключа" if code == 401 else f"✗ ждали 401, получили {code}")
@@ -126,7 +132,7 @@ def main():
               and pres.get("flint", {}).get("bytes") == 24166841600
               and pres.get("flint", {}).get("sha256") == "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe"
               and pres.get("inkling", {}).get("file") == "Inkling-2-Mini-IQ4_NL.gguf"
-              and pres.get("granite4", {}).get("download_only") is True
+              and not pres.get("granite4", {}).get("download_only")
               and pres.get("granite4", {}).get("bytes") == 19571977120
               and pres.get("qwopus", {}).get("mtp") is True
               and pres.get("leanqwen", {}).get("repo") == "headroomlabs/LeanQwen-35B-A3B-GGUF"

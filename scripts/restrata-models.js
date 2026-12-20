@@ -258,7 +258,7 @@
   }, 3000);
 
   /* ---------- качалка: /api/downloads на том же :8085 (прокси → downloader в контейнере) ---------- */
-  var dlBusy = false, dlPolling = false, dlFailures = 0;
+  var dlBusy = false, dlPolling = false, dlFailures = 0, dlReportedJob = null;
   function dlApi(method, path, body) {
     return fetch(path, { method: method, headers: headers(!!body), cache: "no-store",
       body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -363,6 +363,8 @@
         + (p.exists ? '<span class="m-chip dl-exists">' + esc(tr("dl.downloaded", "downloaded")) + "</span>"
              + (p.download_only ? "" : '<button type="button" class="st-btn dl-load" data-dl-load="' + esc(name) + '">'
              + esc(tr("models.load", "Load")) + "</button>") : "")
+        + (p.projector && p.exists ? '<button type="button" class="st-btn dl-vision" data-dl-vision="' + esc(name) + '">'
+             + esc(p.projector.exists ? tr("dl.vision.enable", "Enable images (verify mmproj)") : tr("dl.vision.download", "Download mmproj")) + '</button>' : "")
         + '<div class="dl-t-sub">' + esc(p.file || name) + "</div></td>";
       var cells = DL_COLS.filter(function (c) { return c.key !== "name"; })
         .map(function (c) { return "<td>" + presetCell(c, p) + "</td>"; }).join("");
@@ -447,7 +449,7 @@
     }
     st.textContent = bits.join(" · ");
     if (job.state === "finished") {
-      dlMsg(tr("dl.appear", "Готово — модель появится в списке выше через пару секунд."), "");
+      dlMsg(job.projector ? tr("dl.vision.ready", "Projector ready. If this model is loaded, switch away and back or restart the service to activate images.") : tr("dl.appear", "Готово — модель появится в списке выше через пару секунд."), "");
       setTimeout(function () { dlBusy = false; poll(); renderJob(null); }, 2500);
     } else if (job.state === "error" || job.state === "cancelled") {
       dlMsg(job.state === "error" ? tr("dl.failed", "failed") + (job.error ? " — " + job.error : "") : tr("dl.cancelled", "cancelled"), "err");
@@ -475,7 +477,7 @@
         dlFailures = 0;
         DL_SNAP = data;
         try {
-          dlMsg("", "");
+          if (!data.job || data.job.state === "downloading" || data.job.state === "checking") dlMsg("", "");
           var dEl = document.getElementById("dl-disk");
           if (dEl && data.disk_free_gb != null) {
             dEl.textContent = tr("dl.disk", "Free {free} GB of {total} GB",
@@ -486,11 +488,15 @@
           if (!card) return;
           var changed = !DL_PRESETS || Object.keys(data.presets).length !== Object.keys(DL_PRESETS).length;
           if (!changed) changed = Object.keys(data.presets).some(function (name) {
-            return !DL_PRESETS[name] || data.presets[name].exists !== DL_PRESETS[name].exists;
+            return !DL_PRESETS[name] || data.presets[name].exists !== DL_PRESETS[name].exists ||
+              !!(data.presets[name].projector && data.presets[name].projector.exists) !==
+              !!(DL_PRESETS[name].projector && DL_PRESETS[name].projector.exists);
           });
           if (!card.dataset.presets || changed) { renderPresets(data.presets); card.dataset.presets = "1"; }
           var job = data.job;
-          renderJob(job && (job.state === "downloading" || job.state === "checking") ? job : null);
+          if (job && (job.state === "downloading" || job.state === "checking")) renderJob(job);
+          else if (job && dlReportedJob !== job.job_id) { dlReportedJob = job.job_id; renderJob(job); }
+          else if (!job) renderJob(null);
           if (!job || (job.state !== "downloading" && job.state !== "checking")) dlBusy = false;
         } catch (e) {
           // A rendering problem is not evidence that the downloader is down.
@@ -551,11 +557,12 @@
   if (dlCard) dlCard.addEventListener("click", function (ev) {
     var t = ev.target;
     while (t && t !== dlCard && !(t.getAttribute && (t.getAttribute("data-sort-col")
-      || t.getAttribute("data-preset") || t.getAttribute("data-dl-load"))))
+      || t.getAttribute("data-preset") || t.getAttribute("data-dl-load") || t.getAttribute("data-dl-vision"))))
       t = t.parentNode;
     if (!t || t === dlCard) return;
     if (t.getAttribute("data-sort-col")) { dlSort(t.getAttribute("data-sort-col")); return; }
     if (t.getAttribute("data-dl-load")) { dlLoad(t.getAttribute("data-dl-load")); return; }
+    if (t.getAttribute("data-dl-vision")) { dlStart({ projector: t.getAttribute("data-dl-vision") }); return; }
     dlSelect(t.getAttribute("data-preset"));
   });
   var dlStartBtn = document.getElementById("dl-custom-start");
