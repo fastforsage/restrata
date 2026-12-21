@@ -125,6 +125,13 @@ RUN set -eux; \
     /workspace/build-vision-cpu/bin/strata-vision --version; \
     test -x /workspace/build-vision-hip/bin/strata-vision-hip
 
+# Embed the Restrata web UI in the image; no host web-native mount is required.
+RUN set -eux; \
+    python3 /workspace/scripts/patch-native-web.py /workspace/terminal/serve/web; \
+    test -f /workspace/terminal/serve/web/model-diagnostics.js; \
+    grep -q 'bench-intelligence' /workspace/terminal/serve/web/index.html; \
+    grep -q 'dl-card' /workspace/terminal/serve/web/index.html
+
 # Подготавливаем runtime-дерево terminal/ без исходников C++ и объектных файлов сборки.
 RUN set -eux; \
     mkdir -p /stage/workspace/engine/third_party; \
@@ -189,6 +196,7 @@ COPY --from=builder /workspace/build-vision-hip/bin/strata-vision-hip /usr/local
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
 # Живые данные панели родного веба (встраивается manage.sh web-patch):
 COPY scripts/metrics-writer.py /workspace/metrics-writer.py
+COPY scripts/downloader.py scripts/patch-server-downloads.py /workspace/
 # Header-only architecture inspection; this does not enable Granite inference.
 COPY engine-reference/granite_layout.py /workspace/granite-layout.py
 # Наблюдатель старта: печатает в docker logs итоговое время до готовности /health

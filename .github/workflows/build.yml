@@ -192,6 +192,12 @@ jobs:
             test -x /usr/local/bin/restrata
             test -L /usr/local/bin/strata-poly
             test -x /usr/local/bin/tune_rocblas_poly
+            test -f /workspace/downloader.py
+            test -f /workspace/patch-server-downloads.py
+            test -f /workspace/terminal/serve/web/model-diagnostics.js
+            grep -q 'bench-intelligence' /workspace/terminal/serve/web/index.html
+            grep -q 'dl-card' /workspace/terminal/serve/web/index.html
+            python3 -c '"'"'import importlib.util; s=importlib.util.spec_from_file_location("dl", "/workspace/downloader.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.PRESETS["gemma4"]["repo"].startswith("andyjack/")'"'"'
             LD_LIBRARY_PATH=/opt/rocm/lib ldd /usr/local/bin/restrata
             set +e
             out="$(LD_LIBRARY_PATH=/opt/rocm/lib /usr/local/bin/restrata --help 2>&1)"

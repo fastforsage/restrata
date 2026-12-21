@@ -265,6 +265,28 @@ try:
 except OSError as exc:
     print(f"[restrata] metrics-writer не запущен ({exc})", flush=True)
 
+# Enable the downloads API for direct image runs as well as Compose runs.
+patcher = pathlib.Path("/workspace/patch-server-downloads.py")
+downloader = pathlib.Path("/workspace/downloader.py")
+if patcher.is_file():
+    try:
+        result = subprocess.run([PY, str(patcher), str(TERM / "serve" / "server.py")],
+                                capture_output=True, text=True, timeout=60)
+        lines = (result.stdout or result.stderr or "").strip().splitlines()
+        print(f"[restrata] {lines[-1] if lines else 'patch-server-downloads: no output'}", flush=True)
+        if result.returncode:
+            print(f"[restrata] patch-server-downloads failed: {result.returncode}", flush=True)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"[restrata] patch-server-downloads failed: {exc}", flush=True)
+if downloader.is_file():
+    try:
+        subprocess.Popen([PY, str(downloader)], env={**os.environ,
+            "MODELS_DIR": "/models", "DOWNLOADER_HOST": "127.0.0.1",
+            "DOWNLOADER_PORT": "8091", "STRATA_API_TOKEN": api_tok})
+        print("[restrata] downloader запущен (127.0.0.1:8091)", flush=True)
+    except OSError as exc:
+        print(f"[restrata] downloader не запущен ({exc})", flush=True)
+
 # Путь лога — в окружение server.py: done-строки в файл дублирует врезка
 # patch-server-downloads.py (проход done→log), панель/Benchmark читают их оттуда.
 os.environ.setdefault("STRATA_LOG", str(cfg.get("log") if isinstance(cfg.get("log"), str) else "/data/strata.log"))
