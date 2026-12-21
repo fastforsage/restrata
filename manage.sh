@@ -17,9 +17,9 @@ source "${REPO_ROOT}/scripts/btrfs-helper.sh"
 
 compose_cmd() {
   local files=(-f "${COMPOSE_FILE}")
-  # Встраивание панели в родной веб: override подключается, только когда
-  # web-native/ уже извлечён (manage.sh web-patch / start / restart делает это сам)
-  if [[ -f "${NATIVE_WEB_DIR}/index.html" && -f "${WEB_OVERRIDE_FILE}" ]]; then
+  # The image contains the patched UI and downloader. Legacy host mounts are
+  # opt-in: otherwise stale host files silently mask the updated image.
+  if [[ "${RESTRATA_HOST_WEB_OVERRIDE:-0}" == "1" && -f "${NATIVE_WEB_DIR}/index.html" && -f "${WEB_OVERRIDE_FILE}" ]]; then
     files+=(-f "${WEB_OVERRIDE_FILE}")
   fi
   if [[ -f "${ENV_FILE}" ]]; then
@@ -590,9 +590,9 @@ shift || true
 
 case "${ACTION}" in
   status)      cmd_status ;;
-  start)       ensure_native_web; prep_network_migration; compose_cmd up -d --remove-orphans && cmd_status ;;
+  start)       if [[ "${RESTRATA_HOST_WEB_OVERRIDE:-0}" == "1" ]]; then ensure_native_web; fi; prep_network_migration; compose_cmd up -d --remove-orphans && cmd_status ;;
   stop)        compose_cmd stop ;;
-  restart)     ensure_native_web; prep_network_migration; compose_cmd up -d --force-recreate --remove-orphans ;;
+  restart)     if [[ "${RESTRATA_HOST_WEB_OVERRIDE:-0}" == "1" ]]; then ensure_native_web; fi; prep_network_migration; compose_cmd up -d --force-recreate --remove-orphans ;;
   pull)        compose_cmd pull ;;
   logs)        compose_cmd logs -f --tail=100 ;;
   test)        cmd_test ;;
