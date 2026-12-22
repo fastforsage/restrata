@@ -704,6 +704,20 @@ APPJS_TR = [
 ]
 
 
+# Keep model IDs in option values; shorten only the label visible in the header.
+HEADER_MODEL_FUNCTION = r'''function restrataHeaderModelName(m) {
+  const text = [m.path, m.id, m.display_name].filter(Boolean).join(" ").toLowerCase();
+  if (text.includes("flint")) return "Flint 1.1";
+  if (text.includes("granite")) return "Granite 4";
+  if (text.includes("gemma")) return "Gemma 4";
+  if (text.includes("inkling")) return "Inkling 2 Mini";
+  if (text.includes("leanqwen")) return "LeanQwen (Qwen4)";
+  if (text.includes("ornith")) return "Ornith";
+  if (text.includes("pplx") || text.includes("qwen38") || text.includes("qwen-3-8") || text.includes("qwen3.8")) return "PPLX";
+  return m.display_name || m.id || "";
+}
+async function loadModels() {'''
+
 def patch_app_js(web_dir: pathlib.Path, done: list[str]) -> None:
     app = web_dir / "app.js"
     if not app.is_file():
@@ -711,6 +725,21 @@ def patch_app_js(web_dir: pathlib.Path, done: list[str]) -> None:
         return
     src = app.read_text(encoding="utf-8")
     n = 0
+    header_anchor = "async function loadModels() {"
+    if "function restrataHeaderModelName(m) {" not in src:
+        if header_anchor in src:
+            src = src.replace(header_anchor, HEADER_MODEL_FUNCTION, 1)
+            n += 1
+        else:
+            _skip(done, "app.js: заголовок моделей не найден")
+    old_label = '${esc(m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id)}'
+    new_label = '${esc(restrataHeaderModelName(m))}'
+    if new_label not in src:
+        if old_label in src and "function restrataHeaderModelName(m) {" in src:
+            src = src.replace(old_label, new_label, 1)
+            n += 1
+        else:
+            _skip(done, "app.js: название модели в заголовке не найдено")
     for find_s, repl_s in APPJS_TR:
         if repl_s in src:
             continue                                  # уже пропатчено
@@ -721,7 +750,7 @@ def patch_app_js(web_dir: pathlib.Path, done: list[str]) -> None:
         n += 1
     if n:
         app.write_text(src, encoding="utf-8")
-        done.append(f"app.js: метки фактов About → tr() ({n})")
+        done.append(f"app.js: локализация и названия моделей ({n})")
 
 
 def patch(web_dir: pathlib.Path, repo_root: pathlib.Path) -> list[str]:
