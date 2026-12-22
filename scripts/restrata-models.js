@@ -34,6 +34,20 @@
     return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
+  // Curated display only: never delete files or hide them from the backend.
+  var MODEL_FILES = ["flint-v1.1-Q4_K_M.gguf", "granite-4.0-h-small-Q4_K_M.gguf",
+    "Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf", "Inkling-2-Mini-IQ4_NL.gguf",
+    "LeanQwen-35B-A3B-Q4_K_M.gguf", "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf",
+    "qwen38-27b-Q4_K_M.gguf"];
+  function modelFile(m) { return String((m && m.path) || "").split("/").pop(); }
+  var MODELS_FRESH = false;
+  function presetModel(p) {
+    if (!MODELS_FRESH || !p || !MODELS || !Array.isArray(MODELS.models)) return null;
+    var found = MODELS.models.filter(function (m) { return modelFile(m) === p.file; });
+    if (!found.length) return null;
+    for (var i = 0; i < found.length; i++) if (found[i].status === "loaded" || found[i].status === "loading") return found[i];
+    return found.length === 1 ? found[0] : null;
+  }
   var MODELS = null, BUSY = null, NOTE = "", pollTimer = null;
   var SELECTED = null, CLOSED = false;     // карточка с раскрытой табличкой описания
   var DL_SNAP = null, DL_PRESETS = null;   // последний снапшот качалки (место, пресеты)
@@ -109,16 +123,17 @@
       note.textContent = NOTE || "";
       note.hidden = !NOTE;
     }
-    if (!MODELS || !MODELS.models || !MODELS.models.length) {
+    var visible = MODELS && Array.isArray(MODELS.models) ? MODELS.models.filter(function (m) { return MODEL_FILES.indexOf(modelFile(m)) >= 0; }) : [];
+    if (!visible.length) {
       list.innerHTML = '<p class="muted small">' + esc(tr("models.empty", "No models found — is the models directory mounted?")) + "</p>";
       return;
     }
     var selId = SELECTED;
     if (!selId && !CLOSED) {                       // по умолчанию раскрыта карточка текущей модели
-      for (var i = 0; i < MODELS.models.length; i++)
-        if (MODELS.models[i].current) { selId = MODELS.models[i].id; break; }
+      for (var i = 0; i < visible.length; i++)
+        if (visible[i].current) { selId = visible[i].id; break; }
     }
-    list.innerHTML = MODELS.models.map(function (m) {
+    list.innerHTML = visible.map(function (m) {
       var st = m.status || "available";
       var chips = [];
       var prm = fmtParams(m.params_total);
@@ -142,7 +157,7 @@
       var btn = "";
       if (BUSY === m.id) btn = '<span class="muted small">' + esc(st === "loading" || st === "unloaded" || st === "unavailable" ? tr("models.loading", "Loading…") : tr("models.unloading", "Unloading…")) + "</span>";
       else if (st === "loaded") btn = '<button class="st-btn" type="button" data-unload="' + esc(m.id) + '">' + esc(tr("models.unload", "Unload")) + "</button>";
-      else if (st === "available" || st === "unloaded") btn = '<button class="st-btn" type="button" data-load="' + esc(m.id) + '">' + esc(tr("models.load", "Load")) + "</button>";
+      else if ((st === "available" || st === "unloaded") && (!m.current || st === "unloaded")) btn = '<button class="st-btn" type="button" data-load="' + esc(m.id) + '">' + esc(tr("models.load", "Load")) + "</button>";
       var delBtn = (BUSY !== m.id && !m.current && st !== "loading")
         ? '<button class="st-btn m-del" type="button" data-delete="' + esc(m.id) + '">' + esc(tr("models.delete", "Delete")) + "</button>"
         : "";
@@ -163,8 +178,8 @@
   function poll() {
     fetch("api/models", { cache: "no-store", headers: headers(false) })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function (x) { MODELS = x; render(); })
-      .catch(function (e) { if (!MODELS) { MODELS = { models: [] }; render(); } else if (e && String(e.message || e).indexOf("401") >= 0) { NOTE = "HTTP 401"; render(); } });
+      .then(function (x) { MODELS = x; MODELS_FRESH = true; render(); if (DL_PRESETS) renderPresets(DL_PRESETS); })
+      .catch(function (e) { MODELS_FRESH = false; if (!MODELS) { MODELS = { models: [] }; render(); } else if (e && String(e.message || e).indexOf("401") >= 0) { NOTE = "HTTP 401"; render(); } if (DL_PRESETS) renderPresets(DL_PRESETS); });
   }
   function act(id, kind) {
     if (BUSY) return;
@@ -274,9 +289,10 @@
      здесь — штатный POST /api/models/load, как в карточке выше */
   function dlLoad(name) {
     var p = DL_PRESETS && DL_PRESETS[name];
-    if (!p || !p.exists || p.download_only) return;
+    var m = presetModel(p);
+    if (!p || !p.exists || p.download_only || !m || (m.status !== "available" && m.status !== "unloaded") || (m.current && m.status !== "unloaded")) return;
     dlMsg("", "");
-    dlApi("POST", "/api/models/load", { model: modelSlug(p.file || name) })
+    dlApi("POST", "/api/models/load", { model: m.id })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
         if (!res.ok) {
@@ -337,11 +353,10 @@
     var box = document.getElementById("dl-presets");
     if (!box) return;
     // Curated download table only; existing installed models remain untouched.
-    // Витрина показывает только скачанные модели — нескачанные пресеты
-    // доступны через CLI (download-model.sh) и поля custom-репозитория.
+    // The seven approved presets remain selectable even before download.
     var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "granite4", "flint", "pplx"];
     var names = Object.keys(presets || {}).filter(function (name) {
-      return allowed.indexOf(name) >= 0 && presets[name] && presets[name].exists;
+      return allowed.indexOf(name) >= 0 && presets[name];
     });
     if (DL_SORT.col) {
       var col = null;
@@ -358,11 +373,16 @@
     }).join("");
     var rows = names.map(function (name) {
       var p = presets[name];
+      var m = presetModel(p);
+      var st = m && m.status;
+      var canLoad = m && (st === "available" || st === "unloaded") && (!m.current || st === "unloaded");
+      var state = m ? tr(ST_KEY[st] || st, st || "unknown") : tr("models.st.unknown", langOf() === "ru" ? "Статус неизвестен" : "Status unknown");
       var nameCell = '<td class="dl-t-name"><strong>' + esc(p.title || name) + "</strong>"
         + (p.download_only ? '<span class="m-chip">' + esc(tr("dl.downloadonly", "Download only")) + '</span>' : "")
         + (p.exists ? '<span class="m-chip dl-exists">' + esc(tr("dl.downloaded", "downloaded")) + "</span>"
-             + (p.download_only ? "" : '<button type="button" class="st-btn dl-load" data-dl-load="' + esc(name) + '">'
-             + esc(tr("models.load", "Load")) + "</button>") : "")
+             + '<span class="m-chip dl-model-status">' + esc(state) + "</span>"
+             + (!p.download_only && canLoad ? '<button type="button" class="st-btn dl-load" data-dl-load="' + esc(name) + '">'
+             + esc(tr("models.load", "Load")) + "</button>" : "") : '<span class="m-chip">' + esc(tr("dl.notdownloaded", langOf() === "ru" ? "не скачана" : "not downloaded")) + "</span>")
         + (p.projector && p.exists ? '<button type="button" class="st-btn dl-vision" data-dl-vision="' + esc(name) + '">'
              + esc(p.projector.exists ? tr("dl.vision.enable", "Enable images (verify mmproj)") : tr("dl.vision.download", "Download mmproj")) + '</button>' : "")
         + '<div class="dl-t-sub">' + esc(p.file || name) + "</div></td>";

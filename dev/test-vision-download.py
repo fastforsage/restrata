@@ -64,6 +64,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert dl._vision_path('inkling') != dl._vision_path('gemma4')
     assert dl._vision_path('ornith') == dl._vision_path('ornith-mini')
     assert 'granite4' not in dl.VISION_PROJECTORS and 'flint' not in dl.VISION_PROJECTORS
-    assert 'gemma4' not in dl.VISION_PROJECTORS  # New Huihui preset is not the pinned Unsloth model.
+    assert dl.VISION_PROJECTORS['gemma4'] == ('andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF', 'mmproj-BF16.gguf', 1194828320, 'e8c4e3fff73b2ecd5435e327a2d9a915cb3ab0c27dc8f100daae5ff6b36a8563')
     assert 'qwen36' not in dl.PRESETS and 'ornith-mini' not in dl.PRESETS
+    # The Huihui projector must attach only to the exact Huihui GGUF config.
+    gemma = Path(dl.MODELS_DIR) / dl.PRESETS['gemma4']['file']
+    gemma.write_bytes(b'fake gemma GGUF')
+    gemma_cfg = Path(dl.WORK_DIR) / 'strata-gemma.json'
+    gemma_cfg.write_text(json.dumps({'args': ['--model', str(gemma)]}))
+    other_cfg = Path(dl.WORK_DIR) / 'strata-unrelated.json'
+    other_cfg.write_text(json.dumps({'args': ['--model', str(Path(dl.MODELS_DIR) / 'other.gguf')]}))
+    with patch.object(dl, '_ensure_model_config'):
+        dl._attach_vision('gemma4', dl._vision_path('gemma4'))
+    saved = json.loads(gemma_cfg.read_text())
+    assert saved['vision']['model'] == str(gemma)
+    assert saved['vision']['mmproj'] == dl._vision_path('gemma4')
+    assert 'vision' not in json.loads(other_cfg.read_text())
 print('Vision projector isolation, verification and configuration tests passed')
