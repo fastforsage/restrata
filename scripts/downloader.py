@@ -94,8 +94,8 @@ PRESETS = {
     # (диспетчеризация по general.architecture). Замеров на gfx906 нет → speed/ru «—».
     "gemma4": {"repo": "andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF",
                "file": "Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf",
-               "bytes": None, "sha256": None,
-               "min_disk_gb": 19, "size": "16.9 GB",
+               "bytes": 16796011200, "sha256": "5a1dc9b8e5a1b5b9cd59acc6935c281c43b61f162756217a5f1916a6d62f0893",
+               "min_disk_gb": 19, "size": "16.8 GB",
                "note": "Gemma4 abliterated (huihui-ai) — версия без отказов; черновик отдельным файлом (0.46 ГБ) — у нас без него",
                "base": "Gemma426B-A4B",
                "title": "Gemma 4 26B-A4B (abliterated)", "quant": "Q4_K_M", "ctx": 131072,
@@ -153,6 +153,7 @@ PRESETS = {
 # repositories call different, incompatible files mmproj-F16.gguf.
 VISION_PROJECTORS = {
     "inkling": ("unsloth/Inkling-2-Mini-GGUF", "mmproj-F16.gguf", 639348160, "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"),
+    "gemma4": ("andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF", "mmproj-BF16.gguf", 1194828320, "e8c4e3fff73b2ecd5435e327a2d9a915cb3ab0c27dc8f100daae5ff6b36a8563"),
     "ornith": ("mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "mmproj.gguf", 899283200, "e277123529451fbcff6d880ad5bd7ada999f9d5e6339ba3639d06c5cef4763b1"),
     "qwen36": ("unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "mmproj-F16.gguf", 899283584, "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160"),
     "tiel": ("peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF-MTP", "mmproj-BF16.gguf", 902822016, "d9ce31026d1cb1f3f8d5152e2e2a014d9d2b302b6c93a7dc07bb0a0487f52837"),
@@ -269,7 +270,7 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                     cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
                            "cwd": "/workspace/terminal", "lib_dirs": ["/opt/rocm/lib"],
                            "host": "0.0.0.0", "port": int(os.environ.get("STRATA_PORT", "8085")),
-                           "args": ["--model", dest, "--max-context", "8192",
+                           "args": ["--model", dest, "--max-context", "131072" if safe_model == "gemma4" else "8192",
                                     "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
                                     "--kv", "fp16" if safe_model in ("gemma4", "pplx", "granite4") else "q8_0"],
                            "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}

@@ -64,11 +64,12 @@ global.setInterval = (fn, ms) => { intervals.push({fn, ms}); return intervals.le
 const posts = [];
 let PAYLOAD = { current: "m1", models: [
   { id: "m1", display_name: "Ornith 35B", status: "loaded", current: true, params_total: 35e9, params_active: 3e9, quantization: "4bit", context: 32768, size_label: "23 GiB", vram_gb: { least: 12, all: 20 }, ram_gb: 24,
-    path: "/models/ornith.gguf", config: "/work/strata-ornith.json", backend: "qwen4exp" },
+    path: "/models/Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf", config: "/work/strata-ornith.json", backend: "qwen4exp" },
   { id: "m2", display_name: "Broken 1B", status: "unavailable", problem: "no engine here runs a 'gguf' model",
-    path: "/models/broken.gguf", config: "/work/strata-broken.json" },
+    path: "/models/flint-v1.1-Q4_K_M.gguf", config: "/work/strata-broken.json" },
+  { id: "hidden", display_name: "HIDDEN MODEL", status: "available", path: "/models/unwanted.gguf" },
   { id: "m3", display_name: "Qwen 8B", status: "available",
-    path: "/models/qwen8b.gguf", config: "/work/strata-qwen8b.json", backend: "qwen4exp",
+    path: "/models/Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf", config: "/work/strata-qwen8b.json", backend: "qwen4exp",
     params_total: 8e9, quantization: "Q4_K_M", context: 32768, ram_gb: 8.5, vram_gb: { least: 5.1, all: 9.0 } },
 ] };
 let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, presets: {
@@ -77,12 +78,12 @@ let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, p
   flint: { title: "Flint v1.1", file: "flint-v1.1-Q4_K_M.gguf", exists: true },
   unused: { title: "Unused", file: "unused.gguf", exists: false },
   granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Экспериментально", exists: true, download_only: false },
-  ornith: { repo: "o/r", file: "a.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
+  ornith: { repo: "o/r", file: "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
             exists: true, projector: {exists:false, bytes:899283200}, title: "Ornith-1.5 APEX-MTP-I Quality", quant: "4–6 bit", ctx: 131072,
             speed: "59–62", ru: "8.5–9/10", mtp: true, purpose: "universal",
             base: "Qwen3.6-35B-A3B" },
-  gemma4: { repo: "k/r", file: "b.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28,
-         exists: true, title: "KAT-Coder-V2.5-Dev APEX-MTP", quant: null, ctx: 131072,
+  gemma4: { repo: "k/r", file: "Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf", size: "26.2 GB", note: "RL agent", bytes: 26200000000, min_disk_gb: 28,
+         exists: true, projector: {exists:false, bytes:1194828320}, title: "KAT-Coder-V2.5-Dev APEX-MTP", quant: null, ctx: 131072,
          speed: null, ru: "9/10", mtp: true, purpose: "coder-agent",
          base: "Qwen3.6-35B-A3B" },
   pplx: { repo: "perplexity-ai/pplx-computer-qwen-3-8-27b-dflash2-gguf-20260826", file: "qwen38-27b-Q4_K_M.gguf",
@@ -104,7 +105,7 @@ global.fetch = async (u, opts) => {
     posts.push({ url, body });
     return { ok: true, json: async () => ({ id: body && body.model, config_removed: true, file_removed: true }) };
   }
-  if (url.indexOf("api/models/load") >= 0) { posts.push({ url, body: opts && JSON.parse(opts.body) }); PAYLOAD.models[2].status = "loaded"; return { ok: true, json: async () => ({ status: "loaded" }) }; }
+  if (url.indexOf("api/models/load") >= 0) { posts.push({ url, body: opts && JSON.parse(opts.body) }); return { ok: true, json: async () => ({ status: "loaded" }) }; }
   if (url.indexOf("api/models") >= 0) return { ok: true, json: async () => PAYLOAD };
   if (url.indexOf("api/downloads/cancel") >= 0) { cancelPost++; return { ok: true, json: async () => ({ cancelling: true }) }; }
   if (url.indexOf("api/downloads") >= 0 && opts && opts.method === "POST") {
@@ -130,6 +131,7 @@ global.fetch = async (u, opts) => {
   const html = byId["models-list"].innerHTML;
   for (const [name, ok] of [
     ["RU: в памяти", html.includes("в памяти")],
+    ["unwanted model hidden", !html.includes("HIDDEN MODEL")],
     ["RU: доступна + Загрузить", html.includes("доступна") && html.includes("Загрузить")],
     ["RU: недоступна + причина", html.includes("недоступна") && html.includes("нет движка для backend «gguf»")],
     ["params 35B · A3B", html.includes("35B") && html.includes("A3B")],
@@ -159,8 +161,8 @@ global.fetch = async (u, opts) => {
     && chips.includes("универсал") && chips.includes("скачана")
     && !chips.includes('data-preset="unused"') && chips.includes('data-preset="granite4"')
     && chips.includes('data-preset="flint"')
-    && !chips.includes('data-preset="pplx"') && !chips.includes('data-preset="leanqwen"')
-    && chips.includes('data-dl-load="granite4"')
+    && chips.includes('data-preset="pplx"') && chips.includes('data-preset="leanqwen"')
+    && !chips.includes('data-dl-load="granite4"') && !chips.includes('data-dl-load="ornith"') && chips.includes('data-dl-load="gemma4"')
     && chips.includes('data-preset="gemma4"') && chips.includes("26.2 GB")
     && chips.includes("9/10") && chips.includes("кодер-агент")
     && chips.includes('data-sort-col="size"') && chips.includes('data-sort-col="base"')
@@ -175,7 +177,7 @@ global.fetch = async (u, opts) => {
   if (!removedHidden) bad++;
   // выбор пресета: клик только выбирает (чип + описание), скачивание — кнопкой «Скачать»
   const hCard = byId["dl-card"]._h.click;
-  if (chips.includes('data-dl-vision="ornith"') && !chips.includes('data-dl-vision="granite4"')) console.log("✓ mmproj button only for supported model");
+  if (chips.includes('data-dl-vision="ornith"') && chips.includes('data-dl-vision="gemma4"') && !chips.includes('data-dl-vision="granite4"')) console.log("✓ mmproj button only for supported model");
   else { console.log("✗ wrong mmproj buttons"); bad++; }
   if (hCard) {
     const dlPosts = () => posts.filter(x => x.url.indexOf("/api/downloads") >= 0 && x.url.indexOf("cancel") < 0).length;
@@ -242,20 +244,34 @@ global.fetch = async (u, opts) => {
     } else console.log("✗ нет обработчика кнопки Скачать"), bad++;
     // кнопка «Загрузить» — только у скачанной строки; клик → POST /api/models/load
     const chipsLd = byId["dl-presets"].innerHTML;
-    const btnOk = chipsLd.includes('data-dl-load="ornith"') && chipsLd.includes('data-dl-load="gemma4"')
+    const btnOk = !chipsLd.includes('data-dl-load="ornith"') && chipsLd.includes('data-dl-load="gemma4"')
       && !chipsLd.includes('data-dl-load="pplx"');
-    console.log(btnOk ? "✓" : "✗", "кнопка Загрузить только у скачанной (ornith/gemma4 есть, pplx нет)");
+    console.log(btnOk ? "✓" : "✗", "кнопка Загрузить скрыта у активной Ornith");
     if (!btnOk) bad++;
-    await hCard({ target: { getAttribute: (a) => (a === "data-dl-load" ? "ornith" : null), closest: () => null } });
+    await hCard({ target: { getAttribute: (a) => (a === "data-dl-load" ? "gemma4" : null), closest: () => null } });
     await new Promise(r => realSetTimeout(r, 15));
     const ldPosts = posts.filter(x => x.url.indexOf("api/models/load") >= 0);
     const pLd = ldPosts[ldPosts.length - 1];
-    const ldOk = !!pLd && pLd.body && pLd.body.model === "a";   // slug файла a.gguf
+    const ldOk = !!pLd && pLd.body && pLd.body.model === "m3";   // registry ID, not a guessed slug
     const swOk = byId["dl-msg"].textContent.includes("Переключаю");
-    console.log(ldOk && swOk ? "✓" : "✗", "клик Загрузить → POST /api/models/load {model:a} + «Переключаю»"
+    console.log(ldOk && swOk ? "✓" : "✗", "клик Загрузить → POST /api/models/load {model:m3} + «Переключаю»"
       + (ldOk ? "" : " [post]") + (swOk ? "" : " [msg]"));
     if (!(ldOk && swOk)) bad++;
   } else console.log("✗ нет click-обработчика dl-card"), bad++;
+  // Status changes must update both the status chip and load buttons without a download change.
+  PAYLOAD.models[0].status = "available"; PAYLOAD.models[0].current = false;
+  const activeGemma = PAYLOAD.models.find(x => x.id === "m3");
+  activeGemma.status = "loaded"; activeGemma.current = true;
+  await byId["models-refresh"]._h.click();
+  await new Promise(r => realSetTimeout(r, 20));
+  const switched = byId["dl-presets"].innerHTML;
+  const switchOK = switched.includes('data-dl-load="ornith"') && !switched.includes('data-dl-load="gemma4"');
+  console.log(switchOK ? "✓" : "✗", "статус и кнопки обновляются после переключения модели");
+  if (!switchOK) bad++;
+  PAYLOAD.models[0].status = "loaded"; PAYLOAD.models[0].current = true;
+  activeGemma.status = "available"; activeGemma.current = false;
+  await byId["models-refresh"]._h.click();
+  await new Promise(r => realSetTimeout(r, 20));
   // прогресс: имя + проценты
   const progOk = byId["dl-progress"].hidden === false && byId["dl-status"].textContent.includes("5%")
     && byId["dl-name"].textContent.includes("pplx");
@@ -295,14 +311,14 @@ global.fetch = async (u, opts) => {
   if (!relOk) bad++;
   // табличка описания: авто-текущая модель (m1), клик по m3 переключает, повторный — закрывает
   const t1 = byId["models-list"].innerHTML;
-  const autoOk = t1.includes("m-desc") && t1.includes("/models/ornith.gguf") && t1.includes("Описание модели");
+  const autoOk = t1.includes("m-desc") && t1.includes("/models/Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf") && t1.includes("Описание модели");
   console.log(autoOk ? "✓" : "✗", "описание: раскрыта карточка текущей модели (m1)");
   if (!autoOk) bad++;
   const hList = byId["models-list"]._h.click;
   if (hList) {
     await hList({ target: { getAttribute: (a) => (a === "data-id" ? "m3" : null) } });
     const t2 = byId["models-list"].innerHTML;
-    const selOk = t2.includes("/models/qwen8b.gguf") && t2.includes("Q4_K_M") && !t2.includes("/models/ornith.gguf");
+    const selOk = t2.includes("/models/Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf") && t2.includes("Q4_K_M") && !t2.includes("/models/Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf");
     console.log(selOk ? "✓" : "✗", "клик по карточке → табличка описания m3");
     if (!selOk) bad++;
     await hList({ target: { getAttribute: (a) => (a === "data-id" ? "m3" : null) } });

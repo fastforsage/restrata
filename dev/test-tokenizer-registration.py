@@ -90,7 +90,7 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
             self.wait()
             cfg = json.loads((Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json").read_text())
             args = cfg['args']
-            self.assertEqual(args[args.index('--max-context') + 1], '8192')
+            self.assertEqual(args[args.index('--max-context') + 1], '131072' if preset == 'gemma4' else '8192')
             self.assertEqual(args[args.index('--kv') + 1], kv)
             self.assertEqual(args[args.index('--conversation-cache-mib') + 1], '0')
             self.assertEqual(cfg['env']['STRATA_ROUTE_TAIL_SKIP'], '0')
