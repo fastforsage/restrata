@@ -38,7 +38,7 @@
   var MODEL_FILES = ["flint-v1.1-Q4_K_M.gguf", "granite-4.0-h-small-Q4_K_M.gguf",
     "Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf", "Inkling-2-Mini-IQ4_NL.gguf",
     "LeanQwen-35B-A3B-Q4_K_M.gguf", "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf",
-    "qwen38-27b-Q4_K_M.gguf"];
+    "qwen38-27b-Q4_K_M.gguf", "medgemma-2-26B-A4B-it-Q6_K.gguf"];
   function modelFile(m) { return String((m && m.path) || "").split("/").pop(); }
   var MODELS_FRESH = false;
   function presetModel(p) {
@@ -354,7 +354,7 @@
     if (!box) return;
     // Curated download table only; existing installed models remain untouched.
     // The approved presets remain selectable even before download.
-    var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "granite4", "flint", "pplx", "nemotron"];
+    var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "granite4", "flint", "pplx", "nemotron", "medgemma2"];
     var names = Object.keys(presets || {}).filter(function (name) {
       return allowed.indexOf(name) >= 0 && presets[name];
     });

@@ -1857,6 +1857,9 @@ for _lang, _values in MODELS_OVERLAY.items():
     _values["dl.downloadonly"] = "Только скачивание" if _lang == "ru" else "Download only"
     _values["dl.downloadonly.ready"] = ("Скачано. Запуск модели пока не поддерживается." if _lang == "ru"
                                         else "Downloaded. The inference engine is not yet supported.")
+    _values["dl.preset.medgemma2"] = ("Экспериментально: запуск и изображения на MI50 не проверены; не для прямых клинических решений." if _lang == "ru"
+                                      else "Experimental: inference and images on MI50 are unverified; not for direct clinical decisions.")
+    _values["dl.purpose.medical"] = "медицина (исследования)" if _lang == "ru" else "medical research"
     _values["dl.preset.nemotron"] = ("Только скачивание; движок Nemotron ещё не реализован, MI50 не проверена." if _lang == "ru"
                                      else "Download only; the Nemotron engine is not implemented and MI50 is untested.")
     _values["dl.preset.granite4"] = ("Только скачивание: архитектура Granite не поддерживается текущим движком. Русский не заявлен автором и не проверен."
