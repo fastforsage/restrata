@@ -26,6 +26,7 @@ assert 'poly-nemotron/nemotron.cpp' in docker and 'nemotron_ref/' in docker
 assert 'B.ssm_norm=f32("ssm_norm.weight",512,8)' in source
 assert 'else if(!B.moe)' in source and 'nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_)' in source
 assert 'nemotron_gpu_destroy(moe_runner_)' in source
+assert 'token_failure_.run([&]' in source
 assert 'target_sources(strata-poly PRIVATE src/poly/nemotron_gpu.cu)' in patch
 with tempfile.TemporaryDirectory() as tmp:
     target = Path(tmp)
@@ -42,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert original in builtins
     (target/'cuda_device_builtins.h').write_text(builtins.replace(original,'static inline float strata_test_rsqrtf(float a)'))
     (target/'nemotron_ref').mkdir()
-    for name in ('layout.hpp','weights.hpp','quant_moe.hpp','stream_moe.hpp','ranges.hpp'):
+    for name in ('layout.hpp','weights.hpp','quant_moe.hpp','stream_moe.hpp','ranges.hpp','failure_latch.hpp'):
         shutil.copyfile(root/'poly-nemotron'/name,target/'nemotron_ref'/name)
     includes=[target,engine/'sycl/include/poly_compat',engine/'include',engine/'sycl/include',
               engine/'metal/include',engine/'src/poly']

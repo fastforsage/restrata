@@ -28,7 +28,6 @@ constexpr size_t kScoreFloats = size_t(16) << 20;  // the attention's scores of 
 Nemotron::~Nemotron() { nemotron_gpu_destroy(moe_runner_); }
 
 void Nemotron::begin_pass() {
-    nemotron_gpu_destroy(moe_runner_); moe_runner_=nullptr;
     blocks_.assign(layers_.size(), Block{});
     n_conv_ = n_attn_ = 0;
 }
@@ -38,6 +37,7 @@ void Nemotron::load_geometry() {
     // and real-weight oracle validation. No engine factory registers it.
     constexpr bool kValidated = false;
     if (!kValidated) throw std::runtime_error("Nemotron adapter is an unvalidated development draft");
+    if (moe_runner_) throw std::logic_error("Nemotron draft: engine reload is not supported");
     check_tu_abi("nemotron_h_moe");
     if(!opt_.shards.empty() || !opt_.layer_split.empty() || opt_.batch!=0 || opt_.graphs ||
        opt_.window!=1 || opt_.prompt_batch!=1 || opt_.draft || !opt_.draft_model.empty() ||
@@ -52,6 +52,10 @@ void Nemotron::load_geometry() {
     attention_scale_=1.f/std::sqrt(float(head_dim_));
     n_dense_=0; n_ff_=0;
     clamp_exp_.assign(size_t(n_layer_)+1,INFINITY); clamp_shexp_=clamp_exp_;
+    // Reserve the prototype's allocations before generic engine memory sizing.
+    // This still needs GPU-side verification; it is not arena accounting.
+    const int error=nemotron_gpu_create(*weights_,&moe_runner_);
+    if(error) ck(static_cast<cudaError_t>(error),"Nemotron MoE allocate");
 }
 
 
@@ -245,6 +249,7 @@ void Nemotron::dense_ffn(Block&,int,int) { throw std::logic_error("Nemotron: den
 void Nemotron::layer_head(Layer& L,int il,int n) {
     // The deliberately simple first pass cannot handle batched prompts or
     // graph capture; these options must be rejected before this becomes live.
+    token_failure_.run([&] {
     if(n!=1) throw std::logic_error("Nemotron draft: only one token per call");
     Block& B=blocks_[size_t(il)];
     kernels::native_add_rms_norm_q8_1(r_,nullptr,fp(L.attn_norm),xn_,xq_,n_embd_,n,rms_eps_,sum_threads(n_embd_),st_);
@@ -252,14 +257,12 @@ void Nemotron::layer_head(Layer& L,int il,int n) {
         // Still unreachable: load_geometry remains fail-closed and no engine
         // factory registers this class. The runner reads xn_ on this stream,
         // routes on CPU, validates the weight slices, then stages the experts.
-        if(!moe_runner_) {
-            const int error=nemotron_gpu_create(*weights_,&moe_runner_);
-            if(error) ck(static_cast<cudaError_t>(error),"Nemotron MoE allocate");
-        }
+        if(!moe_runner_) throw std::logic_error("Nemotron MoE runner not initialized");
         const int error=nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_);
         if(error) ck(static_cast<cudaError_t>(error),"Nemotron MoE run");
     } else if(B.attn) attn(B,pos_,n); else conv(B,n);
     axpy(ao_,1.f,r_,n*n_embd_,true,st_);
+    }); // Earlier layers may have changed state. A failure requires unload.
 }
 
 

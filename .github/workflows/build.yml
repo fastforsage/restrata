@@ -87,6 +87,8 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined dev/test-nemotron-expert-cache.cpp -o /tmp/nemotron-expert-cache
           /tmp/nemotron-expert-cache
           python3 dev/test-nemotron-hip-syntax.py
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-failure-latch.cpp -o /tmp/nemotron-failure-latch
+          /tmp/nemotron-failure-latch
           python3 dev/test-nemotron-moe-reference.py
           python3 dev/test-nemotron-compare.py
           python3 dev/test-nemotron-tokenizer-compare.py

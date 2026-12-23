@@ -2,6 +2,7 @@
 
 #include "engine.hpp"
 #include "nemotron_ref/weights.hpp"
+#include "nemotron_ref/failure_latch.hpp"
 #include <memory>
 
 namespace strata::poly {
@@ -70,6 +71,7 @@ private:
 
     std::unique_ptr<restrata::nemotron::WeightsView> weights_;
     void* moe_runner_ = nullptr; // owns a GPU cache borrowing weights_; destroyed first
+    restrata::nemotron::FailureLatch token_failure_;
     std::vector<Block> blocks_;   ///< one a layer of layers_
     std::vector<int> kv_heads_;   ///< a layer's key heads; 0 for a convolution layer
     int n_head_ = 0, n_kv_ = 0, head_dim_ = 0, n_rot_ = 0, n_dense_ = 0;
