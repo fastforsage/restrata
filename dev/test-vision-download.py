@@ -61,6 +61,18 @@ with tempfile.TemporaryDirectory() as tmp:
         dl.download_job(test_spec)
         assert dl.JOB['state'] == 'error'
         assert json.loads(cfgpath.read_text()) == cfg
+    assert dl.VISION_PROJECTORS['leanqwen'] == ('unsloth/Qwen4-35B-A3B-GGUF', 'mmproj-BF16.gguf', 902822144, 'db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e')
+    assert dl._vision_path('leanqwen') not in (dl._vision_path('qwen36'), dl._vision_path('tiel'))
+    lean = Path(dl.MODELS_DIR) / dl.PRESETS['leanqwen']['file']
+    lean.write_bytes(b'fake lean GGUF')
+    lean_cfg = Path(dl.WORK_DIR) / 'strata-lean.json'
+    lean_cfg.write_text(json.dumps({'args': ['--model', str(lean)]}))
+    old_cfg = cfgpath.read_bytes()
+    with patch.object(dl, '_ensure_model_config'):
+        dl._attach_vision('leanqwen', dl._vision_path('leanqwen'))
+    lean_vision = json.loads(lean_cfg.read_text())['vision']
+    assert lean_vision['model'] == str(lean) and lean_vision['mmproj'] == dl._vision_path('leanqwen')
+    assert lean_vision['gpu'] is False and cfgpath.read_bytes() == old_cfg
     assert dl._vision_path('inkling') != dl._vision_path('gemma4')
     assert dl._vision_path('ornith') == dl._vision_path('ornith-mini')
     assert 'granite4' not in dl.VISION_PROJECTORS and 'flint' not in dl.VISION_PROJECTORS

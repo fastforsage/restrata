@@ -102,14 +102,24 @@ int main(int argc,char** argv) {
         assert(cache.stage(plan)==hipErrorInvalidValue);
     }
     assert(fake_allocs==0);
-    {
+    for(float nonfinite:{std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity(),
+                         -std::numeric_limits<float>::infinity()}) {
         CachedMoe cache(6); assert(cache.allocate()==hipSuccess && cache.stage(plan)==hipSuccess);
         std::vector<float> input(2688), output(2688), sm(3712), em(1856), eo(2688);
         // Fake launches do no GPU math, but full output readback is exercised.
         assert(cache.run(input.data(),output.data(),sm.data(),em.data(),eo.data(),nullptr)==hipSuccess);
-        output[7]=std::numeric_limits<float>::quiet_NaN();
+        output[7]=nonfinite;
         assert(cache.run(input.data(),output.data(),sm.data(),em.data(),eo.data(),nullptr)==hipErrorUnknown);
         assert(cache.stage(plan)==hipErrorInvalidValue); // nonfinite result poisons cache
+    }
+    assert(fake_allocs==0);
+    {
+        CachedMoe cache(6); assert(cache.allocate()==hipSuccess && cache.stage(plan)==hipSuccess);
+        std::vector<float> input(2688), output(2688), sm(3712), em(1856), eo(2688);
+        fake_copies=0; fake_fail_copy=1; // the post-run output readback
+        assert(cache.run(input.data(),output.data(),sm.data(),em.data(),eo.data(),nullptr)==hipErrorUnknown);
+        fake_fail_copy=0;
+        assert(cache.stage(plan)==hipErrorInvalidValue);
     }
     assert(fake_allocs==0);
     // Two shared slots plus twelve expert slots retain both layer sets. The
