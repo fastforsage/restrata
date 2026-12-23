@@ -39,6 +39,7 @@ public:
     StagedMoe(const StagedMoe&)=delete;
     StagedMoe& operator=(const StagedMoe&)=delete;
     size_t bytes() const { return bytes_; }
+    void discard() { clear(); }
     // Replaces old contents, including on failure. A valid selection must have
     // exact payload sizes and nonnegative finite weights. No data integrity or
     // source-pointer size check is possible here: the caller owns the views.

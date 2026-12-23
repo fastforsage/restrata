@@ -130,6 +130,7 @@ jobs:
           python3 dev/test-nemotron-chat.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
           python3 dev/test-nemotron-routes.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
           python3 dev/test-nemotron-engine-draft.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-hip-syntax.py /tmp/poly-mamba2
           python3 dev/test-nemotron-layout-cli.py /tmp/poly-mamba2
           python3 dev/test-nemotron-weights.py /tmp/poly-mamba2
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-layout-native.cpp -o /tmp/nemotron-layout-native

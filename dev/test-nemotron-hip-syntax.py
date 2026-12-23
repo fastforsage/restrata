@@ -2,6 +2,7 @@
 """Host-only C++ syntax check via a HIP shim; does not compile/run GPU code."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 root=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as d:
@@ -52,4 +53,11 @@ inline const char* hipGetErrorString(hipError_t) { return "shim"; }
     subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-I',str(d),
                     str(root/'dev/test-nemotron-stage-hip.cpp'),'-o',str(d/'stage')],check=True)
     subprocess.run([str(d/'stage')],check=True)
+    if len(sys.argv)>1:
+        if len(sys.argv)!=2: raise SystemExit('usage: test-nemotron-hip-syntax.py [PolyStrata checkout]')
+        poly=Path(sys.argv[1]).resolve()
+        subprocess.run(['c++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-pthread',
+                        '-I',str(d),'-I',str(poly/'engine/include'),
+                        str(root/'dev/nemotron-stage-plan.cpp'),'-o',str(d/'plan')],check=True)
+        subprocess.run([sys.executable,str(root/'dev/test-nemotron-stage-plan.py'),str(d/'plan'),str(poly)],check=True)
 print('Nemotron HIP prototype host syntax, quant code and invalid-input and mocked staging tests OK; no HIP compilation or GPU execution')

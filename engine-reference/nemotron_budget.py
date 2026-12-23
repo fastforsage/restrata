@@ -36,6 +36,8 @@ def budget(context):
             'gpu_partial_subtotal_bytes':output+norms+mamba+attention+recurrent+kv,
             'cpu_moe_logical_weight_bytes_per_token':routed+shared+router,
             'cpu_moe_logical_breakdown_bytes':{'routed':routed,'shared':shared,'router':router},
+            'prototype_moe_stage_bytes_per_layer':(routed+shared)//23,
+            'prototype_moe_copy_bytes_per_token_no_reuse':routed+shared,
             'warning':'Analytical raw payloads only: not actual allocations, disk IO, measured speed or a fit guarantee.'}
 
 
