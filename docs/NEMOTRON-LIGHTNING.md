@@ -2,13 +2,13 @@
 
 Progress and acceptance gates: [NEMOTRON-PLAN.md](NEMOTRON-PLAN.md).
 
-Target: NVIDIA Nemotron 3.5 Lightning 30B-A3B, text-only, without MTP for the first milestone. Prefer NVIDIA-referenced ggml-org GGUF over an unrelated quantizer's release. The ggml-org tree API reports Q4_0 at 18,898,091,616 bytes, LFS SHA-256 `b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b`, file commit `ba87dd8ac28f400a9be28f6ab7f9a51e984180b8`. These are remote metadata, not a local hash, verified download, or proof of engine support. The download-only preset uses that filename, size and SHA-256; it is not a runnable model configuration. This document and the scalar reference do **not** register a model, prove weight compatibility, implement a backend, or certify MI50.
+Target: NVIDIA Nemotron 3.5 Lightning 30B-A3B, text-only, without MTP for the first milestone. Prefer NVIDIA-referenced ggml-org GGUF over an unrelated quantizer's release. The ggml-org tree API reports Q4_0 at 18,898,091,616 bytes, LFS SHA-256 `b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b`, file commit `ba87dd8ac28f400a9be28f6ab7f9a51e984180b8`. The user subsequently reported the same SHA-256 from `sha256sum` on their local file. This comparison is not independent verification by this environment or proof of engine support. The download-only preset uses that filename, size and SHA-256; it is not a runnable model configuration. This document and the scalar reference do **not** register a model, prove weight compatibility, implement a backend, or certify MI50.
 
 ## Upstream sources inspected
 
 * NVIDIA [model config](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/blob/main/config.json) and [model card](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16). The HF config identifies `nemotron_h` and a 52-layer trunk; this differs from the GGUF architecture identifier `nemotron_h_moe`. These are different metadata namespaces, not a reason to relabel a model.
 * llama.cpp `b580dc116e822c85138c7dfcfc396ec60645cb23`, [nemotron-h.cpp](https://github.com/ggml-org/llama.cpp/blob/b580dc116e822c85138c7dfcfc396ec60645cb23/src/models/nemotron-h.cpp) and [llama-graph.cpp](https://github.com/ggml-org/llama.cpp/blob/b580dc116e822c85138c7dfcfc396ec60645cb23/src/llama-graph.cpp). Reference revision is for investigation and is not the pinned runtime of the Docker image.
-* [ggml-org GGUF](https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF) is converted from NVIDIA BF16 and is linked in NVIDIA’s model card. The separate MTP head is not needed for the first milestone. The header information reported by the user is summarized below; no file bytes or local hash have been independently verified.
+* [ggml-org GGUF](https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF) is converted from NVIDIA BF16 and is linked in NVIDIA’s model card. The separate MTP head is not needed for the first milestone. The header information reported by the user is summarized below; no file bytes or local hash have been independently verified in this environment.
 
 ## Important differences from Granite
 
@@ -24,7 +24,7 @@ In the cited llama.cpp graph the router applies sigmoid; selection bias influenc
 
 ## Observed user-supplied header (not a local file verification)
 
-The user reported an 18,898,091,616-byte file with `general.architecture=nemotron_h_moe`. The size matches the upstream metadata, but size alone does not verify its SHA-256. The header lists 52 blocks: attention at 5, 12, 19, 26, 33 and 42; 23 MoE and 23 Mamba blocks. Attention heads are 32 query / 2 KV with dimensions 128, and RoPE dimension is 84. GGUF context metadata is 262144; no runtime context has been tested.
+The user reported an 18,898,091,616-byte file with `general.architecture=nemotron_h_moe`. The size matches upstream metadata, and the user-reported local SHA-256 matches the upstream LFS hash. The header lists 52 blocks: attention at 5, 12, 19, 26, 33 and 42; 23 MoE and 23 Mamba blocks. Attention heads are 32 query / 2 KV with dimensions 128, and RoPE dimension is 84. GGUF context metadata is 262144; no runtime context has been tested.
 
 The file uses Q4_0 routed experts, Q8_0 embeddings, output, attention, SSM matrices and shared experts, and F32 norms, router and SSM scalar/convolution tensors. It has 401 tensor descriptors and no appended MTP descriptors in the reported listing. The tokenizer reports `gpt2`/`pixtral`, BOS 1, EOS 11, both auto-add flags false. The chat template defaults thinking on, wraps tool calls in XML-like tags and truncates old thinking by default; parser and actual tokenization remain untested. Languages listed are en/es/fr/de/it/ja; Russian is not in the reported list.
 
@@ -70,7 +70,7 @@ Lifecycle audit of the pinned PolyStrata source: the two weight-loading passes e
 
 ### Stop-token candidate (not in Docker)
 
-The pinned server treats every ID returned by encoding `<|endoftext|>` as a stop when `<|im_end|>` is a single token. If a tokenizer lacks the former literal and encodes it into ordinary pieces, this could stop generation on unrelated text. `poly-nemotron-stop.patch` only adds that end-of-text token when its encoding is one ID; `dev/test-nemotron-stops.py` exercises fragmented, absent and single-token cases with a synthetic tokenizer. The user's real tokenizer has not been checked for this condition. The patch is not applied to the production image.
+The pinned server treats every ID returned by encoding `<|endoftext|>` as a stop when `<|im_end|>` is a single token. If a tokenizer lacks the former literal and encodes it into ordinary pieces, this could stop generation on unrelated text. `poly-nemotron-stop.patch` changes only the candidate Nemotron tokenizer and adds the end-of-text token only when it is registered as a special token and encodes to that exact single ID. `dev/test-nemotron-stops.py` exercises fragmented, absent, ordinary single-token and registered-special cases, and confirms other tokenizer families remain unchanged. The user's real tokenizer has not been checked for this condition. The patch is not applied to the production image.
 
 ## Extended synthetic comparison (offline only)
 

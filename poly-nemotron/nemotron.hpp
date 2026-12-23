@@ -25,6 +25,9 @@ protected:
     void assign_scratch() override;
     int widest() const override;
     int streams() const override { return 1; }
+    // Generic cache has zero MoE layers here; it cannot account for our
+    // independently streamed experts. Do not pre-map the entire KV context.
+    bool eager_full_kv() const override { return false; }
     void layer_head(Layer& L, int il, int n) override;
     void layer_tail(Layer& L, int il, int n) override;
     void output_rows(int first, int rows, float* h) override;

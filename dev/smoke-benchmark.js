@@ -79,13 +79,19 @@ Object.defineProperty(global, "navigator", {
   value: { clipboard: { async writeText(t){ copied = t; } } }, configurable: true,
 });
 let diagnostic = false, qualityBodies = [], truncatedCode = false, panelUnavailable = false;
+let releaseSecond, notifySecond;
+const holdSecond = new Promise(resolve => { releaseSecond = resolve; });
+const secondArrived = new Promise(resolve => { notifySecond = resolve; });
 global.fetch = async (path, opts) => {
   const u = String(path);
   if (u.indexOf("/api/models") >= 0) return { ok: true, json: async () => ({ models: [{ id:"inkling-test", current:true }] }) };
   if (u.indexOf("/v1/chat/completions") >= 0) {
     if (diagnostic) {
       const body = JSON.parse(opts.body); qualityBodies.push(body);
-      if (qualityBodies.length === 2) return { ok:false, status:500, text:async () => "synthetic failure" };
+      if (qualityBodies.length === 2) {
+        notifySecond(); await holdSecond;
+        return { ok:false, status:500, text:async () => "synthetic failure" };
+      }
       if (body.stream) return { ok:true, body:new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"HELLO"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); c.close(); }}) };
       if (truncatedCode && body.messages[0].content.includes("first_unique"))
         return { ok:true, text:async () => JSON.stringify({choices:[{message:{content:"",reasoning_content:"thinking"},finish_reason:"length"}], usage:{prompt_tokens:47,completion_tokens:2048}}) };
@@ -133,7 +139,12 @@ global.fetch = async (path, opts) => {
 
   diagnostic = true;
   chk("diagnostic: обработчики кнопок привязаны", typeof byId["bench-quality"].onclick === "function" && typeof byId["bench-quality-copy"].onclick === "function");
-  await byId["bench-quality"].onclick();
+  const runningDiagnostic = byId["bench-quality"].onclick();
+  await secondArrived;
+  chk("diagnostic: промежуточный лог доступен во время второго запроса",
+      byId["bench-quality-report"].value.includes("ПРОМЕЖУТОЧНЫЙ ОТЧЁТ") &&
+      byId["bench-quality-report"].value.includes("API A1") && !byId["bench-quality-copy"].disabled);
+  releaseSecond(); await runningDiagnostic;
   const report = byId["bench-quality-report"].value;
   chk("diagnostic: 7 запросов и текущая модель", qualityBodies.length === 7 && qualityBodies.every(b => b.model === "inkling-test") && report.includes("inkling-test"));
   chk("diagnostic: пропуск и ошибка отражены", report.includes("ERROR") && report.includes("SKIP:"));

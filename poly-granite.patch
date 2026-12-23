@@ -54,6 +54,35 @@
          if (name == "kolibri1") return std::make_unique<Kolibri1>();
          if (inkling) return std::make_unique<Inkling2>();
          if (qwen4) return std::make_unique<Qwen4>();
+@@ -8866,7 +8890,7 @@
+     // there now when they fit: VRAM left free is what another program takes, and the caches would then grow out of
+     // the expert cache (cover()), which does not get it back when that program ends.  A piece of the expert cache
+     // (kArenaPiece) is the margin, so that cover() cuts nothing.
+-    if (!kv_.empty() && all_cached()) {
++    if (!kv_.empty() && all_cached() && eager_full_kv()) {
+         size_t more = 0;
+         for (const Kv& k : kv_) more += k.reserved - k.mapped;
+         for (const Kv& k : kv_lazy_) more += k.reserved - k.mapped;
+--- a/engine/src/poly/engine.hpp
++++ b/engine/src/poly/engine.hpp
+@@ -391,7 +391,7 @@
+ /// Prevents stale incremental objects compiled against an older engine.hpp from silently linking with shifted
+ /// Options/Engine fields or wrong vtable slots (issues #439, #448, #492).
+ /// Bump kPolyEngineAbiRev whenever virtual methods on Engine or same-size fields in Options/Engine are reordered.
+-constexpr uint32_t kPolyEngineAbiRev = 25;
++constexpr uint32_t kPolyEngineAbiRev = 26;
+
+ struct PolyOptionsAbiLayout {
+     size_t opt_size;
+@@ -1275,6 +1275,8 @@
+     /// Non-Metal host heap caches owned by this architecture (e.g. Qwen4 PleReader row cache) that count toward
+     /// process physical footprint but are not tracked by MTLDevice::currentAllocatedSize().
+     virtual size_t host_extra_bytes() const { return 0; }
++    /// Architectures with a separate streaming expert cache may opt out of eager KV mapping.
++    virtual bool eager_full_kv() const { return true; }
+     /// Every expert of this engine's layers is in its cache.
+     bool all_cached() const { return cached_ == n_moe_ * n_expert_; }
+     BatchMtpMode effective_batch_mtp_mode() const {
 --- a/engine/cmake/strata_poly.cmake
 +++ b/engine/cmake/strata_poly.cmake
 @@ -394,6 +394,14 @@

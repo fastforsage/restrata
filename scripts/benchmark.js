@@ -339,7 +339,11 @@
     try {
       var before = await qualityMemory();
       var report = await diag.run(mode, {probe:qualityProbe, currentModel:qualityModel, signal:diagnosticController.signal,
-        progress:function (n, total, name) { qualityText(prefix + "-status", n + "/" + total + ": " + name); }});
+        progress:function (n, total, name) { qualityText(prefix + "-status", n + "/" + total + ": " + name); },
+        onUpdate:function (partial) {
+          if (output) output.value = diag.format(partial) + "\n\nПамять до (снимок, не пик): " + before;
+          if (copy && partial.rows.length) copy.disabled = false;
+        }});
       var after = await qualityMemory();
       if (output) output.value = diag.format(report) + "\n\nПамять до (снимок, не пик): " + before + "\nПамять после (снимок, не пик): " + after;
       qualityText(prefix + "-status", report.cancelled ? "Остановлено" : report.changed ? "Модель изменилась — проверка остановлена" : "Готово. Проверьте отчёт.");

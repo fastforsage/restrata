@@ -36,6 +36,33 @@ const diag = require('../scripts/model-diagnostics.js');
   report = await diag.run('diagnostic', {currentModel:async () => ++count <= 2 ? 'one' : 'two', probe:options.probe});
   assert.equal(report.rows.length, 1);
   assert.equal(report.changed, 'two');
+  // A stalled request must not hide already completed cases. Updates carry
+  // snapshots (not the live mutable rows array), including errors and SKIP.
+  let releaseSecond, seen = [], startedSecond;
+  const secondStarted = new Promise(resolve => { startedSecond = resolve; });
+  const hold = new Promise(resolve => { releaseSecond = resolve; });
+  let step = 0;
+  const live = diag.run('diagnostic', {
+    currentModel:async () => 'm', onUpdate:r => seen.push(r),
+    probe:async () => {
+      step++;
+      if (step === 2) { startedSecond(); await hold; throw new Error('synthetic failure'); }
+      if (step === 5) return {content:'not a tool',finish:'stop',seconds:0};
+      return {content:'COBALT',finish:'stop',seconds:0};
+    }
+  });
+  await secondStarted;
+  assert.equal(seen[0].rows.length, 0);
+  assert.equal(seen[seen.length-1].rows.length, 1);
+  assert(diag.format(seen[seen.length-1]).includes('ПРОМЕЖУТОЧНЫЙ ОТЧЁТ'));
+  assert(diag.format(seen[seen.length-1]).includes('A/B/A: ОЖИДАЕТ'));
+  releaseSecond();
+  const finished = await live;
+  assert.equal(seen[1].rows.length, 1); // snapshot did not grow
+  assert(seen.some(r => r.rows.some(row => row.assessment === 'ERROR')));
+  assert(seen.some(r => r.rows.some(row => row.name.startsWith('Tool result') && row.assessment === 'SKIP')));
+  assert.equal(seen[seen.length-1].finished, finished.finished);
+  assert(!diag.format(finished).includes('ПРОМЕЖУТОЧНЫЙ ОТЧЁТ'));
   const ctl = new AbortController(); ctl.abort();
   report = await diag.run('diagnostic', {currentModel:async () => 'one', signal:ctl.signal, probe:options.probe});
   assert(report.cancelled && report.rows.length === 0);

@@ -44,6 +44,15 @@
       {name:'Streaming', test:Object.assign(text('Reply with exactly one word: HELLO'), {stream:true})}
     ] : intelligence.map(function (t) { return {name:t.name, test:text(t.prompt), expected:t.expected}; });
     var out = {version:1, mode:mode, model:model, started:new Date().toISOString(), rows:[], cancelled:false};
+    function update() {
+      if (mode === 'diagnostic' && out.rows.length >= 3) {
+        var a1 = out.rows[0].result, a2 = out.rows[2].result;
+        out.repeat = complete(a1) && complete(a2) ? (content(a1) === content(a2) ? 'MATCH' : 'DIFFERENT') : 'INCONCLUSIVE';
+      }
+      if (mode === 'intelligence') out.matches = out.rows.filter(function (r) { return r.assessment === 'MATCH'; }).length;
+      if (options.onUpdate) options.onUpdate(Object.assign({}, out, {rows:out.rows.slice()}));
+    }
+    update();
     for (var n = 0; n < steps.length; n++) {
       if (options.signal && options.signal.aborted) { out.cancelled = true; break; }
       var current = await options.currentModel();
@@ -53,6 +62,7 @@
         var toolRow = out.rows[4], call = toolRow && toolRow.result && toolRow.result.tool_calls[0];
         if (!toolRow || toolRow.assessment !== 'MATCH' || !call) {
           out.rows.push({name:steps[n].name, assessment:'SKIP', error:'Предыдущий вызов инструмента не прошёл проверку.'});
+          update();
           continue;
         }
         steps[n].test = {messages:[{role:'user', content:'Use lookup_weather for Paris. Do not guess the weather.'},
@@ -75,25 +85,23 @@
         if (options.signal && options.signal.aborted) { out.cancelled = true; break; }
         out.rows.push({name:steps[n].name, assessment:'ERROR', error:String(e && e.message || e)});
       }
+      update();
     }
     var lastModel = await options.currentModel();
     if ((!lastModel || lastModel !== model) && !out.cancelled) out.changed = lastModel || 'unknown';
-    if (mode === 'diagnostic' && out.rows.length >= 3) {
-      var a1 = out.rows[0].result, a2 = out.rows[2].result;
-      out.repeat = complete(a1) && complete(a2) ? (content(a1) === content(a2) ? 'MATCH' : 'DIFFERENT') : 'INCONCLUSIVE';
-    }
-    if (mode === 'intelligence') out.matches = out.rows.filter(function (r) { return r.assessment === 'MATCH'; }).length;
     out.finished = new Date().toISOString();
+    update();
     return out;
   }
   function format(report) {
     var lines = ['ReStrata — ' + (report.mode === 'diagnostic' ? 'диагностика модели' : 'мини-тест рассуждения'),
-      'Модель: ' + report.model, 'Начало (UTC): ' + report.started];
+      'Модель: ' + report.model, 'Начало (UTC): ' + report.started,
+      report.finished ? 'Завершено (UTC): ' + report.finished : 'ПРОМЕЖУТОЧНЫЙ ОТЧЁТ: проверка выполняется.'];
     if (report.mode === 'diagnostic') {
-      lines.push('A/B/A: ' + (report.repeat || 'INCONCLUSIVE') + ' (сравнение текста, не логитов и не состояния).');
+      lines.push('A/B/A: ' + (report.repeat || (report.finished ? 'INCONCLUSIVE' : 'ОЖИДАЕТ')) + ' (сравнение текста, не логитов и не состояния).');
       lines.push('SKIP: эталонный токенизатор, CPU/GPU и логиты, выгрузка/загрузка, переключение моделей, изображения, максимальный контекст.');
     } else {
-      lines.push('Точных совпадений: ' + report.matches + '/4. Это не IQ и не общая оценка модели; REVIEW требует просмотра ответа.');
+      lines.push('Точных совпадений: ' + (report.matches || 0) + '/4. Это не IQ и не общая оценка модели; REVIEW требует просмотра ответа.');
     }
     if (report.changed) lines.push('ОСТАНОВЛЕНО: модель сменилась или недоступна: ' + report.changed);
     if (report.cancelled) lines.push('ОТМЕНЕНО пользователем.');

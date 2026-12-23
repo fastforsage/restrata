@@ -27,9 +27,25 @@ assert 'B.ssm_norm=f32("ssm_norm.weight",512,8)' in source
 assert 'else if(!B.moe)' in source and 'nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_)' in source
 assert 'nemotron_gpu_destroy(moe_runner_)' in source
 assert 'token_failure_.run([&]' in source
+assert 'all_cached() && eager_full_kv()' in patch
+assert 'virtual bool eager_full_kv() const { return true; }' in patch
+assert '+constexpr uint32_t kPolyEngineAbiRev = 26;' in patch
+assert 'bool eager_full_kv() const override { return false; }' in (root/'poly-nemotron/nemotron.hpp').read_text()
 assert 'target_sources(strata-poly PRIVATE src/poly/nemotron_gpu.cu)' in patch
 with tempfile.TemporaryDirectory() as tmp:
     target = Path(tmp)
+    # The draft overrides a hook added by the engine patch. Keep this test
+    # independent of whether the caller's checkout has already been patched.
+    engine_header=(engine/'src/poly/engine.hpp').read_text()
+    hook='    virtual bool eager_full_kv() const { return true; }\n'
+    if hook not in engine_header:
+        anchor="    /// Every expert of this engine's layers is in its cache.\n"
+        assert engine_header.count(anchor)==1
+        engine_header=engine_header.replace(anchor,hook+anchor)
+    engine_header=engine_header.replace('constexpr uint32_t kPolyEngineAbiRev = 25;',
+                                        'constexpr uint32_t kPolyEngineAbiRev = 26;')
+    (target/'engine.hpp').write_text(engine_header)
+    shutil.copyfile(engine/'src/poly/runtime.hpp',target/'runtime.hpp')
     for name in ('nemotron.cpp','nemotron.hpp','nemotron_gpu.hpp'):
         shutil.copyfile(root/'poly-nemotron'/name,target/name)
     shutil.copyfile(root/'poly-granite/granite_kernels.hpp',target/'granite_kernels.hpp')
