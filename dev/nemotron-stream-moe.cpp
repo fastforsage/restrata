@@ -3,11 +3,31 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <thread>
 int main(int argc,char** argv) {
     if(argc!=2) return 2;
     restrata::nemotron::WeightsView w(argv[1]);
     std::vector<float> x(2688,1.f);
+    auto plan=restrata::nemotron::plan_moe(w,1,x,[](size_t n,const auto& fn) {
+        for(size_t i=0;i<n;++i) fn(i);
+    });
+    assert(plan.experts.size()==6);
+    assert(plan.shared_up.bytes==size_t(3712)*2856 && plan.shared_down.bytes==size_t(2688)*3944);
+    float sum=0.f;
+    for(size_t k=0;k<6;++k) {
+        const auto& e=plan.experts[k];
+        assert(e.selection.index==127-k && e.up.bytes==size_t(1856)*1512 && e.down.bytes==size_t(2688)*1044);
+        assert(e.up.data==w.matrix("blk.1.ffn_up_exps.weight",int(e.selection.index)).data);
+        assert(e.down.data==w.matrix("blk.1.ffn_down_exps.weight",int(e.selection.index)).data);
+        sum+=e.selection.weight;
+    }
+    assert(std::abs(sum-2.5f)<1e-5f);
+    auto serial=[](size_t n,const auto& fn) { for(size_t i=0;i<n;++i) fn(i); };
+    try { (void)restrata::nemotron::plan_moe(w,0,x,serial); assert(false); } catch(const std::invalid_argument&) {}
+    try { (void)restrata::nemotron::plan_moe(w,1,{1.f},serial); assert(false); } catch(const std::invalid_argument&) {}
+    auto invalid=x; invalid[0]=std::numeric_limits<float>::quiet_NaN();
+    try { (void)restrata::nemotron::plan_moe(w,1,invalid,serial); assert(false); } catch(const std::invalid_argument&) {}
     auto out=restrata::nemotron::stream_moe(w,1,x);
     // Selection biases are e/100 while logits are zero. Expert 127 is
     // the sole nonzero routed branch;
