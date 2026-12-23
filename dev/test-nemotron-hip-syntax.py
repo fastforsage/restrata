@@ -12,6 +12,8 @@ with tempfile.TemporaryDirectory() as d:
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
+inline float rsqrtf(float v) { return 1.f/std::sqrt(v); }
 #define __host__
 #define __device__
 #define __global__
@@ -21,6 +23,10 @@ struct dim3 { unsigned x; explicit dim3(unsigned n=1):x(n){} };
 inline dim3 blockIdx, blockDim, threadIdx;
 using hipStream_t=void*; using hipError_t=int;
 constexpr hipError_t hipSuccess=0, hipErrorInvalidValue=1, hipErrorOutOfMemory=2, hipErrorUnknown=3;
+struct hipDeviceProp_t { char name[256]{}; };
+inline int hipGetDevice(int* id) { *id=0; return 0; }
+inline int hipGetDeviceProperties(hipDeviceProp_t*,int) { return 0; }
+inline int hipMemGetInfo(std::size_t* free_bytes,std::size_t* total_bytes) { *free_bytes=*total_bytes=0; return 0; }
 inline int fake_allocs=0, fake_copies=0, fake_fail_copy=0, fake_fail_malloc=0, fake_sync=0;
 inline int fake_malloc_calls=0, fake_fail_malloc_at=0;
 inline hipError_t fake_launch_error=hipSuccess, fake_sync_result=hipSuccess;
@@ -47,6 +53,8 @@ inline const char* hipGetErrorString(hipError_t) { return "shim"; }
     (d/'hip/hip_fp16.h').write_text('''#pragma once\nstruct __half { unsigned short bits; };\ninline float __half2float(const __half&) { return 0.f; }\n''')
     # The full GPU test includes the GGUF-backed cache bridge and therefore
     # requires PolyStrata headers; the other standalone tests do not.
+    subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsyntax-only','-I',str(d),
+                    str(root/'dev/test-mamba2-hip.cpp')],check=True)
     if len(sys.argv)>1:
         poly=Path(sys.argv[1]).resolve()
         subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsyntax-only','-I',str(d),

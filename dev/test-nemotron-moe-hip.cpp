@@ -1,6 +1,8 @@
 // Opt-in synthetic GPU test; no model or service. Compiled in the image only.
 #include "../engine-reference/nemotron_moe_runner_hip.hpp"
 #include "../poly-nemotron/quant_moe.hpp"
+#include "gpu-test-log.hpp"
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -31,6 +33,10 @@ static void run(int rows,int cols,bool q4) {
     check(hipMemcpy(dw.p,weights.data(),weights.size(),hipMemcpyHostToDevice));
     check(hipMemcpy(dx.p,input.data(),input.size()*sizeof(float),hipMemcpyHostToDevice));
     for(bool relu2 : {false,true}) {
+        const auto start=std::chrono::steady_clock::now();
+        std::cout << "[RUN] matvec type=" << (q4?"Q4_0":"Q8_0") << " rows=" << rows
+                  << " cols=" << cols << " relu_squared=" << relu2 << std::endl;
+        float max_abs=0.f;
         check(nh::matvec(static_cast<std::uint8_t*>(dw.p),static_cast<float*>(dx.p),
                          static_cast<float*>(dy.p),rows,cols,q4,relu2,nullptr));
         check(hipDeviceSynchronize());
@@ -40,10 +46,13 @@ static void run(int rows,int cols,bool q4) {
             float want=q4?restrata::nemotron::q4_dot(p,input.data(),cols)
                          :restrata::nemotron::q8_dot(p,input.data(),cols);
             if(relu2) { want=std::max(want,0.f); want*=want; }
-            if(!std::isfinite(out[row]) || std::abs(out[row]-want)>2e-4f*(1.f+std::abs(want))) {
+            if(std::isfinite(out[row]) && std::isfinite(want)) max_abs=std::max(max_abs,std::abs(out[row]-want));
+            if(!std::isfinite(out[row]) || !std::isfinite(want) || std::abs(out[row]-want)>2e-4f*(1.f+std::abs(want))) {
                 std::cerr<<"row "<<row<<" GPU="<<out[row]<<" CPU="<<want<<'\n'; std::exit(1);
             }
         }
+        const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
+        std::cout << "[PASS] matvec max_abs=" << max_abs << " checked_rows=" << rows << " elapsed_ms=" << ms << std::endl;
     }
 }
 // A malformed synthetic scale must not be silently converted to zero by
@@ -242,13 +251,22 @@ int main(int argc,char** argv) {
     if(argc!=1 && (argc!=3 || std::string(argv[1])!="--fixture")) {
         std::cerr<<"usage: "<<argv[0]<<" [--fixture synthetic.gguf]\n"; return 2;
     }
+    std::cout << "[INFO] synthetic GPU test, not a model benchmark" << std::endl;
+    gpu_test_log("start");
     if(nh::matvec(nullptr,nullptr,nullptr,1,32,true,false,nullptr)!=hipErrorInvalidValue) return 1;
     run(13,256,true); run(13,256,false);
     // Full observed routed-up and shared-up dimensions, synthetic weights.
     run(1856,2688,true); run(3712,2688,false);
+    std::cout << "[RUN] NaN propagation through matvec" << std::endl;
     nan_scale();
+    std::cout << "[PASS] NaN propagation (with and without ReLU²)" << std::endl;
+    std::cout << "[RUN] toy shared + two routed experts vs CPU" << std::endl;
     moe_toy();
+    std::cout << "[PASS] toy shared + two routed experts vs CPU" << std::endl;
+    std::cout << "[RUN] sparse full-shape MoE and cache (embedding=2688, routed=1856, shared=3712, experts=6)" << std::endl;
     moe_lightning_sparse();
-    if(argc==3) runner_fixture(argv[2]);
+    std::cout << "[PASS] sparse full-shape MoE, cache reuse and nonfinite rejection" << std::endl;
+    if(argc==3) { std::cout << "[RUN] synthetic GGUF routing + GPU runner vs CPU" << std::endl; runner_fixture(argv[2]); }
+    gpu_test_log("end");
     std::cout<<"Synthetic Nemotron Q4_0/Q8_0 HIP matvec vs CPU: OK; no real model tested\n";
 }
