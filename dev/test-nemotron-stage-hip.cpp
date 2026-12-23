@@ -24,6 +24,14 @@ int main() {
         // Invalid run must reject before any kernel; it still synchronizes.
         assert(stage.run(nullptr,nullptr,nullptr,nullptr,nullptr,nullptr)==hipErrorInvalidValue);
         assert(fake_sync==1);
+        float dummy=0.f;
+        // The shim checks launch signatures but does not execute kernels.
+        assert(stage.run(&dummy,&dummy,&dummy,&dummy,&dummy,nullptr)==hipSuccess && fake_sync==2);
+        fake_launch_error=hipErrorUnknown;
+        assert(stage.run(&dummy,&dummy,&dummy,&dummy,&dummy,nullptr)==hipErrorUnknown && fake_sync==3);
+        fake_launch_error=hipSuccess; fake_sync_result=hipErrorUnknown;
+        assert(stage.run(&dummy,&dummy,&dummy,&dummy,&dummy,nullptr)==hipErrorUnknown && fake_sync==4);
+        fake_sync_result=hipSuccess;
         auto bad=e[1]; e[1].weight=std::numeric_limits<float>::quiet_NaN();
         assert(stage.stage(32,32,32,up,down,e,2)==hipErrorInvalidValue);
         assert(stage.bytes()==0 && fake_allocs==0); e[1]=bad;

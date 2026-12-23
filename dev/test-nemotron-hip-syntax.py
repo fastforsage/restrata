@@ -22,6 +22,7 @@ inline dim3 blockIdx, blockDim, threadIdx;
 using hipStream_t=void*; using hipError_t=int;
 constexpr hipError_t hipSuccess=0, hipErrorInvalidValue=1, hipErrorOutOfMemory=2, hipErrorUnknown=3;
 inline int fake_allocs=0, fake_copies=0, fake_fail_copy=0, fake_fail_malloc=0, fake_sync=0;
+inline hipError_t fake_launch_error=hipSuccess, fake_sync_result=hipSuccess;
 inline void* fake_last=nullptr;
 enum hipMemcpyKind { hipMemcpyHostToDevice, hipMemcpyDeviceToHost };
 inline hipError_t hipMalloc(void** p,std::size_t n) {
@@ -35,11 +36,11 @@ inline hipError_t hipMemcpy(void* dst,const void* src,std::size_t n,hipMemcpyKin
     std::memcpy(dst,src,n); return hipSuccess;
 }
 inline hipError_t hipDeviceSynchronize() { return 0; }
-inline hipError_t hipStreamSynchronize(hipStream_t) { ++fake_sync; return 0; }
-inline hipError_t hipGetLastError() { return 0; }
+inline hipError_t hipStreamSynchronize(hipStream_t) { ++fake_sync; return fake_sync_result; }
+inline hipError_t hipGetLastError() { return fake_launch_error; }
 inline const char* hipGetErrorString(hipError_t) { return "shim"; }
 #define hipLaunchKernelGGL(kernel,grid,block,shared,stream,...) \
-    do { (void)(grid); (void)(block); (void)(shared); (void)(stream); kernel(__VA_ARGS__); } while(0)
+    do { (void)(grid); (void)(block); (void)(shared); (void)(stream); if (false) kernel(__VA_ARGS__); } while(0)
 ''')
     (d/'hip/hip_fp16.h').write_text('''#pragma once\nstruct __half { unsigned short bits; };\ninline float __half2float(const __half&) { return 0.f; }\n''')
     subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsyntax-only','-I',str(d),
