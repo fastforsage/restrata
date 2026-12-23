@@ -86,6 +86,7 @@ jobs:
           python3 dev/test-nemotron-budget.py
           python3 dev/test-nemotron-moe-reference.py
           python3 dev/test-nemotron-compare.py
+          python3 dev/test-nemotron-tokenizer-compare.py
           python3 dev/test-vision-download.py
           python3 dev/test-downloader.py
           python3 dev/test-patch-server.py
@@ -118,6 +119,7 @@ jobs:
           python3 dev/test-nemotron-tokenizer.py /tmp/poly-mamba2
           python3 -m pip install --user tokenizers==0.22.1
           python3 dev/test-nemotron-tokenizer-hf.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-tokenizer-compare-integration.py /tmp/poly-mamba2
           python3 dev/test-nemotron-tools.py /tmp/poly-mamba2
           python3 dev/test-nemotron-stops.py /tmp/poly-mamba2
           # Immutable TRL copy, byte-identical to NVIDIA's published template
