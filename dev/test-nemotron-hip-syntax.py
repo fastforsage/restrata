@@ -34,4 +34,7 @@ inline const char* hipGetErrorString(hipError_t) { return "shim"; }
     subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-I',str(d),
                     str(root/'dev/test-nemotron-quant-code.cpp'),'-o',str(d/'codes')],check=True)
     subprocess.run([str(d/'codes')],check=True)
-print('Nemotron HIP prototype host syntax and quant code tests OK; no HIP compilation or GPU execution')
+    subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-I',str(d),
+                    str(root/'dev/test-nemotron-hip-contract.cpp'),'-o',str(d/'contract')],check=True)
+    subprocess.run([str(d/'contract')],check=True)
+print('Nemotron HIP prototype host syntax, quant code and invalid-input contract tests OK; no HIP compilation or GPU execution')

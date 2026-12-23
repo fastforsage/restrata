@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <algorithm>
+#include <memory>
 #include <vector>
 namespace nh=restrata::nemotron_hip;
 static void check(hipError_t e) { if(e!=hipSuccess) { std::cerr<<hipGetErrorString(e)<<'\n'; std::exit(1); } }
@@ -94,11 +96,63 @@ static void moe_toy() {
         std::cerr<<"MoE element "<<i<<" GPU="<<got[i]<<" CPU="<<want[i]<<'\n'; std::exit(1);
     }
 }
+// Six separately allocated selected experts at the observed Lightning widths.
+// Sparse synthetic weights make the expected result analytically checkable;
+// this tests composition and sizing, not dense numerical parity or routing.
+static void moe_lightning_sparse() {
+    constexpr int E=2688,H=1856,S=3712,N=6;
+    auto bytes=[](int rows,int cols,bool q4) { return size_t(rows)*size_t(cols/32)*(q4?18:34); };
+    auto zero_matrix=[&](int rows,int cols,bool q4) {
+        return std::vector<std::uint8_t>(bytes(rows,cols,q4),0);
+    };
+    auto shared_up=zero_matrix(S,E,false),shared_down=zero_matrix(E,S,false);
+    // First shared-up row is all ones; shared-down output zero takes its first value.
+    for(int j=0;j<E/32;++j) {
+        auto* b=shared_up.data()+size_t(j)*34; b[1]=0x3c;
+        std::fill(b+2,b+34,std::uint8_t(1));
+    }
+    shared_down[1]=0x3c; shared_down[2]=1;
+    std::vector<float> x(E,1.f/float(E));
+    Device dx(x.size()*sizeof(float)),dy(E*sizeof(float)),dsm(S*sizeof(float)),dem(H*sizeof(float)),deo(E*sizeof(float));
+    Device dsu(shared_up.size()),dsd(shared_down.size());
+    auto put=[](void* dst,const auto& v) { check(hipMemcpy(dst,v.data(),v.size()*sizeof(v[0]),hipMemcpyHostToDevice)); };
+    put(dx.p,x); put(dsu.p,shared_up); put(dsd.p,shared_down);
+    std::vector<std::unique_ptr<Device>> ups,downs;
+    std::vector<nh::ExpertView> selected;
+    float weight_sum=0.f;
+    for(int i=0;i<N;++i) {
+        auto up=zero_matrix(H,E,true),down=zero_matrix(E,H,true);
+        // Only row zero has nonzero scale. Odd experts have a negative up
+        // result and must vanish under ReLU²; the others contribute.
+        for(int j=0;j<E/32;++j) {
+            auto* b=up.data()+size_t(j)*18; b[1]=0x3c;
+            std::fill(b+2,b+18,std::uint8_t(i%2?0x77:0x99));
+        }
+        down[1]=0x3c; down[2]=0x89; std::fill(down.begin()+3,down.begin()+18,std::uint8_t(0x88));
+        ups.emplace_back(new Device(up.size())); downs.emplace_back(new Device(down.size()));
+        put(ups.back()->p,up); put(downs.back()->p,down);
+        float w=float(i+1)/10.f; if(i%2==0) weight_sum+=w;
+        selected.push_back({static_cast<std::uint8_t*>(ups.back()->p),
+                            static_cast<std::uint8_t*>(downs.back()->p),w});
+    }
+    check(nh::selected_moe(static_cast<float*>(dx.p),static_cast<float*>(dy.p),E,H,S,
+          static_cast<std::uint8_t*>(dsu.p),static_cast<std::uint8_t*>(dsd.p),selected.data(),N,
+          static_cast<float*>(dsm.p),static_cast<float*>(dem.p),static_cast<float*>(deo.p),nullptr));
+    check(hipDeviceSynchronize()); std::vector<float> got(E);
+    check(hipMemcpy(got.data(),dy.p,E*sizeof(float),hipMemcpyDeviceToHost));
+    if(!std::isfinite(got[0]) || std::abs(got[0]-(1.f+weight_sum))>0.002f) {
+        std::cerr<<"Full-shape sparse MoE GPU="<<got[0]<<" expected="<<(1.f+weight_sum)<<'\n'; std::exit(1);
+    }
+    for(int i=1;i<E;++i) if(!std::isfinite(got[i]) || got[i]!=0.f) {
+        std::cerr<<"Full-shape sparse MoE unexpected output at "<<i<<'\n'; std::exit(1);
+    }
+}
 int main() {
     if(nh::matvec(nullptr,nullptr,nullptr,1,32,true,false,nullptr)!=hipErrorInvalidValue) return 1;
     run(13,256,true); run(13,256,false);
     // Full observed routed-up and shared-up dimensions, synthetic weights.
     run(1856,2688,true); run(3712,2688,false);
     moe_toy();
+    moe_lightning_sparse();
     std::cout<<"Synthetic Nemotron Q4_0/Q8_0 HIP matvec vs CPU: OK; no model tested\n";
 }
