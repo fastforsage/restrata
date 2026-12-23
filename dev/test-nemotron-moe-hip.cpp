@@ -172,13 +172,17 @@ static void moe_lightning_sparse() {
         plan.experts.push_back({{size_t(i),float(i+1)/10.f},{up.data(),up.size()},{down.data(),down.size()}});
     }
     nh::CachedMoe cache(12,2); check(cache.allocate());
-    for(int layer:{1,2,1}) {
+    for(int turn=0;turn<3;++turn) {
+        const int layer=turn==1?2:1;
+        // Third turn hits the resident matrix but changes its routing weight.
+        if(turn==2) plan.experts[0].selection.weight=0.f;
+        const float expected=1.f+weight_sum-(turn==2?0.1f:0.f);
         check(cache.stage(layer,plan));
         check(cache.run(static_cast<float*>(dx.p),static_cast<float*>(dy.p),static_cast<float*>(dsm.p),
                         static_cast<float*>(dem.p),static_cast<float*>(deo.p),nullptr));
         check(hipMemcpy(got.data(),dy.p,E*sizeof(float),hipMemcpyDeviceToHost));
-        if(!std::isfinite(got[0]) || std::abs(got[0]-(1.f+weight_sum))>0.002f) {
-            std::cerr<<"Cached sparse MoE GPU="<<got[0]<<" expected="<<(1.f+weight_sum)<<'\n'; std::exit(1);
+        if(!std::isfinite(got[0]) || std::abs(got[0]-expected)>0.002f) {
+            std::cerr<<"Cached sparse MoE GPU="<<got[0]<<" expected="<<expected<<'\n'; std::exit(1);
         }
         for(int i=1;i<E;++i) if(!std::isfinite(got[i]) || got[i]!=0.f) std::exit(1);
     }

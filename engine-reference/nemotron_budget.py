@@ -10,6 +10,15 @@ import argparse
 import json
 
 
+def cache_payload(expert_slots, shared_slots):
+    """Raw payload only, matching the isolated fixed-geometry cache prototype."""
+    if type(expert_slots) is not int or not 6 <= expert_slots <= 512:
+        raise ValueError('expert cache slots must be an integer in [6, 512]')
+    if type(shared_slots) is not int or not 1 <= shared_slots <= 23:
+        raise ValueError('shared cache slots must be an integer in [1, 23]')
+    return expert_slots*5612544 + shared_slots*21202944
+
+
 def budget(context):
     if type(context) is not int or not 1 <= context <= 262144:
         raise ValueError('context must be an integer in [1, 262144]')
@@ -44,8 +53,17 @@ def budget(context):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--context',required=True,type=int)
+    p.add_argument('--expert-cache-slots',type=int)
+    p.add_argument('--shared-cache-slots',type=int)
     args=p.parse_args()
-    try: print(json.dumps(budget(args.context),indent=2))
+    try:
+        out=budget(args.context)
+        if (args.expert_cache_slots is None)!=(args.shared_cache_slots is None):
+            raise ValueError('expert and shared cache slots must be supplied together')
+        if args.expert_cache_slots is not None:
+            out['prototype_cache_payload_bytes']=cache_payload(args.expert_cache_slots,args.shared_cache_slots)
+            out['gpu_partial_plus_prototype_cache_bytes']=out['gpu_partial_subtotal_bytes']+out['prototype_cache_payload_bytes']
+        print(json.dumps(out,indent=2))
     except ValueError as e: p.error(str(e))
 
 if __name__=='__main__': main()
