@@ -5,8 +5,14 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 int main() {
     using restrata::nemotron_hip::quant_code;
+    using restrata::nemotron_hip::relu_squared;
+    assert(relu_squared(-3.f)==0.f && relu_squared(2.f)==4.f);
+    assert(std::isnan(relu_squared(std::numeric_limits<float>::quiet_NaN())));
+    assert(std::isinf(relu_squared(std::numeric_limits<float>::infinity())));
+    assert(relu_squared(-std::numeric_limits<float>::infinity())==0.f);
     std::uint8_t block[34]{};
     block[0]=0; block[1]=0x3c; // scale = 1
     float input[32]; for(int j=0;j<32;++j) input[j]=float(j-13)*0.125f;

@@ -46,6 +46,22 @@ static void run(int rows,int cols,bool q4) {
         }
     }
 }
+// A malformed synthetic scale must not be silently converted to zero by
+// ReLU². This is a device behavior test, not GGUF validation or model parity.
+static void nan_scale() {
+    std::vector<std::uint8_t> q(18,0x88); q[0]=0; q[1]=0x7e; // fp16 NaN
+    std::vector<float> x(32,1.f),out(1,0.f);
+    Device dw(q.size()),dx(x.size()*sizeof(float)),dy(sizeof(float));
+    check(hipMemcpy(dw.p,q.data(),q.size(),hipMemcpyHostToDevice));
+    check(hipMemcpy(dx.p,x.data(),x.size()*sizeof(float),hipMemcpyHostToDevice));
+    for(bool relu : {false,true}) {
+        check(nh::matvec(static_cast<std::uint8_t*>(dw.p),static_cast<float*>(dx.p),
+                         static_cast<float*>(dy.p),1,32,true,relu,nullptr));
+        check(hipDeviceSynchronize());
+        check(hipMemcpy(out.data(),dy.p,sizeof(float),hipMemcpyDeviceToHost));
+        if(!std::isnan(out[0])) { std::cerr<<"NaN scale was not propagated\n"; std::exit(1); }
+    }
+}
 // Small, complete shared + two routed branches with independent scalar dots.
 // Selection is supplied by the host; this does not test router math or caches.
 static void moe_toy() {
@@ -187,12 +203,24 @@ static void moe_lightning_sparse() {
         }
         for(int i=1;i<E;++i) if(!std::isfinite(got[i]) || got[i]!=0.f) std::exit(1);
     }
+    // A separate synthetic cache sees a NaN scale and must reject the full
+    // output and poison itself, rather than letting a bad token continue.
+    auto invalid_shared=shared_up; invalid_shared[0]=0; invalid_shared[1]=0x7e;
+    auto bad_plan=plan; bad_plan.owner=&invalid_shared; bad_plan.layer=1;
+    bad_plan.shared_up={invalid_shared.data(),invalid_shared.size()};
+    nh::CachedMoe nan_cache(6); check(nan_cache.allocate());
+    check(nan_cache.stage(bad_plan));
+    if(nan_cache.run(static_cast<float*>(dx.p),static_cast<float*>(dy.p),static_cast<float*>(dsm.p),
+                     static_cast<float*>(dem.p),static_cast<float*>(deo.p),nullptr)!=hipErrorUnknown)
+        { std::cerr<<"Cached MoE did not reject nonfinite output\n"; std::exit(1); }
+    if(nan_cache.stage(bad_plan)!=hipErrorInvalidValue) std::exit(1);
 }
 int main() {
     if(nh::matvec(nullptr,nullptr,nullptr,1,32,true,false,nullptr)!=hipErrorInvalidValue) return 1;
     run(13,256,true); run(13,256,false);
     // Full observed routed-up and shared-up dimensions, synthetic weights.
     run(1856,2688,true); run(3712,2688,false);
+    nan_scale();
     moe_toy();
     moe_lightning_sparse();
     std::cout<<"Synthetic Nemotron Q4_0/Q8_0 HIP matvec vs CPU: OK; no model tested\n";

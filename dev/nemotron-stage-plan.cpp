@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <vector>
 int main(int argc,char** argv) {
     if(argc!=2) return 2;
@@ -99,6 +100,16 @@ int main(int argc,char** argv) {
         assert(cache.run(&v,&v,&v,&v,&v,nullptr)==hipErrorUnknown);
         fake_sync_result=hipSuccess;
         assert(cache.stage(plan)==hipErrorInvalidValue);
+    }
+    assert(fake_allocs==0);
+    {
+        CachedMoe cache(6); assert(cache.allocate()==hipSuccess && cache.stage(plan)==hipSuccess);
+        std::vector<float> input(2688), output(2688), sm(3712), em(1856), eo(2688);
+        // Fake launches do no GPU math, but full output readback is exercised.
+        assert(cache.run(input.data(),output.data(),sm.data(),em.data(),eo.data(),nullptr)==hipSuccess);
+        output[7]=std::numeric_limits<float>::quiet_NaN();
+        assert(cache.run(input.data(),output.data(),sm.data(),em.data(),eo.data(),nullptr)==hipErrorUnknown);
+        assert(cache.stage(plan)==hipErrorInvalidValue); // nonfinite result poisons cache
     }
     assert(fake_allocs==0);
     // Two shared slots plus twelve expert slots retain both layer sets. The

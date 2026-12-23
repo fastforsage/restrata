@@ -106,8 +106,8 @@ public:
           catch(const std::logic_error&) { poisoned_=true; return hipErrorUnknown; }
     }
     // The output and scratch buffers are distinct, valid device ranges. Any
-    // failure poisons this object: device state may be indeterminate, so no
-    // retry or reuse is permitted; release only after handling the context.
+    // failure or non-finite result poisons this object; no retry or reuse is
+    // permitted. Handle a failed device context before releasing the object.
     hipError_t run(const float* input,float* output,float* shared_mid,float* expert_mid,float* expert_out,
                    hipStream_t stream) {
         if(!ready_ || poisoned_) return hipErrorInvalidValue;
@@ -116,6 +116,15 @@ public:
                               selected_.data(),6,shared_mid,expert_mid,expert_out,stream);
         auto sync=hipStreamSynchronize(stream);
         if(err==hipSuccess) err=sync;
+        // The prototype already synchronizes each token. Copy the complete
+        // output back and reject NaN/Inf instead of silently caching a bad
+        // result. This conservative diagnostic is not a performance design.
+        if(err==hipSuccess) {
+            std::array<float,2688> checked{};
+            err=hipMemcpy(checked.data(),output,checked.size()*sizeof(float),hipMemcpyDeviceToHost);
+            if(err==hipSuccess) for(float value:checked)
+                if(!std::isfinite(value)) { err=hipErrorUnknown; break; }
+        }
         if(err!=hipSuccess) { ready_=false; poisoned_=true; }
         return err;
     }

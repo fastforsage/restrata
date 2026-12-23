@@ -15,6 +15,12 @@ __host__ __device__ inline int quant_code(const std::uint8_t* block,int j,bool q
     const unsigned v=block[2+j];
     return v<128 ? int(v) : int(v)-256;
 }
+// Preserve NaNs instead of silently turning them into zero; the caller still
+// needs an explicit device-output finite check before production use.
+__host__ __device__ inline float relu_squared(float value) {
+    if(value<0.f) value=0.f;
+    return value*value;
+}
 __global__ void matvec_kernel(const std::uint8_t* matrix,const float* input,float* output,
                               int rows,int cols,int block_bytes,bool q4,bool relu2) {
     const int row=int(blockIdx.x), tid=int(threadIdx.x);
@@ -36,7 +42,7 @@ __global__ void matvec_kernel(const std::uint8_t* matrix,const float* input,floa
     }
     if(tid==0) {
         float v=partial[0];
-        if(relu2) { v=v>0.f ? v : 0.f; v*=v; }
+        if(relu2) v=relu_squared(v);
         output[row]=v;
     }
 }
