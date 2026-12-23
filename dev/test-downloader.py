@@ -127,6 +127,8 @@ def main():
               and pres.get("medgemma2", {}).get("bytes") == 23172478016
               and pres.get("medgemma2", {}).get("sha256") == "5a524cf55b5e6af0c4536ce26bd8ba1963a71e8d3aa8e7fb96c4ffaef6d5d28f"
               and pres.get("medgemma2", {}).get("projector", {}).get("bytes") == 1194828000
+              and pres.get("leanqwen", {}).get("projector", {}).get("bytes") == 902822144
+              and pres.get("leanqwen", {}).get("projector", {}).get("experimental") is True
               and pres.get("pplx", {}).get("repo") == "perplexity-ai/pplx-computer-qwen-3-8-27b-dflash2-gguf-20260826"
               and pres.get("pplx", {}).get("file") == "qwen38-27b-Q4_K_M.gguf"
               and pres.get("pplx", {}).get("mtp") is None

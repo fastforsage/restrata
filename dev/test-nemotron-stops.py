@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Candidate stop-token guard tested with synthetic tokenizer, no real GGUF."""
+import collections
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+root=pathlib.Path(__file__).resolve().parents[1]
+if len(sys.argv)!=2: raise SystemExit('usage: test-nemotron-stops.py <PolyStrata checkout>')
+source=pathlib.Path(sys.argv[1])
+with tempfile.TemporaryDirectory() as t:
+    tmp=pathlib.Path(t); shutil.copytree(source/'terminal/serve',tmp/'terminal/serve')
+    shutil.copytree(source/'terminal/tools',tmp/'terminal/tools')
+    shutil.copytree(source/'terminal/strata_control',tmp/'terminal/strata_control')
+    shutil.copytree(source/'terminal/strata_cli',tmp/'terminal/strata_cli')
+    for patch in ('poly-granite-tokenizer.patch','poly-nemotron-stop.patch'):
+        subprocess.run(['git','apply','--check',str(root/patch)],cwd=tmp,check=True)
+        subprocess.run(['git','apply',str(root/patch)],cwd=tmp,check=True)
+    sys.path[:0]=[str(tmp/'terminal'),str(tmp/'terminal/tools')]
+    from serve.server import Service
+    class Tok:
+        pre='nemotron35'; control_tokens=[]; special_ids={}
+        def __init__(self,end): self.end=end
+        def encode(self,s,parse_special=False):
+            if s=='<|im_end|>': return [11]
+            if s=='<|endoftext|>': return self.end
+            return [20,21]
+    def get(end):
+        s=Service.__new__(Service); s.engine=SimpleNamespace(); s.template=SimpleNamespace(source='')
+        s._prompt_cache_lock=threading.Lock(); s._exact_prompt_cache=collections.OrderedDict()
+        s._render_inc_cache=collections.OrderedDict(); s._tpl_const_cache={}
+        s._sync_tail_effort_ids=lambda:None
+        s._read_tokenizer(Tok(end)); return s
+    assert get([123,124,125]).stop_ids=={11}
+    assert get([]).stop_ids=={11}
+    assert get([1]).stop_ids=={1,11}
+    assert get([1]).engine.eos_ids==frozenset((1,11))
+print('Candidate stop guard: absent or fragmented end-of-text cannot add ordinary IDs; real GGUF untested')

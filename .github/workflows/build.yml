@@ -82,6 +82,14 @@ jobs:
           python3 dev/test-granite-matvec.py
           python3 dev/test-tokenizer-registration.py
           python3 dev/test-nemotron-autoselect.py
+          python3 dev/test-nemotron-layout.py
+          python3 dev/test-nemotron-budget.py
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined dev/test-nemotron-expert-cache.cpp -o /tmp/nemotron-expert-cache
+          /tmp/nemotron-expert-cache
+          python3 dev/test-nemotron-hip-syntax.py
+          python3 dev/test-nemotron-moe-reference.py
+          python3 dev/test-nemotron-compare.py
+          python3 dev/test-nemotron-tokenizer-compare.py
           python3 dev/test-vision-download.py
           python3 dev/test-downloader.py
           python3 dev/test-patch-server.py
@@ -93,13 +101,56 @@ jobs:
 
       - name: Test experimental Mamba-2 scalar primitives
         run: |
+          trap 'echo "::error title=Failed test command::$BASH_COMMAND"' ERR
           g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-mamba2-reference.cpp -o /tmp/mamba2-reference-test
           /tmp/mamba2-reference-test
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-mamba2.cpp -o /tmp/nemotron-mamba2-test
+          /tmp/nemotron-mamba2-test
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-quant.cpp -o /tmp/nemotron-quant-test
+          /tmp/nemotron-quant-test
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-attention.cpp -o /tmp/nemotron-attention-test
+          /tmp/nemotron-attention-test
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-ranges.cpp -o /tmp/nemotron-ranges-test
+          /tmp/nemotron-ranges-test
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-block.cpp -o /tmp/nemotron-block-test
+          /tmp/nemotron-block-test
           mkdir -p /tmp/poly-mamba2
           curl -fsSL https://codeload.github.com/simplexai-labs/PolyStrata/tar.gz/88dcc0ab182b7d8c4f74eea74d8712d57bbb4d9d | tar xz -C /tmp/poly-mamba2 --strip-components=1
           python3 dev/test-granite-tokenizer.py /tmp/poly-mamba2
           python3 -c "import regex, jinja2" || python3 -m pip install --user regex jinja2
           python3 dev/test-granite-dbrx.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-tokenizer.py /tmp/poly-mamba2
+          python3 -m pip install --user tokenizers==0.22.1
+          python3 dev/test-nemotron-tokenizer-hf.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-tokenizer-compare-integration.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-tools.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-stops.py /tmp/poly-mamba2
+          # Immutable TRL copy, byte-identical to NVIDIA's published template
+          # (the user's GGUF template has not yet been compared).
+          curl -fsSL --retry 3 'https://api.github.com/repos/huggingface/trl/contents/trl/chat_templates/nemotron_3_5_lightning.jinja?ref=91e904a6731e581a79831b3b9ba2ca6ac0fd9ed2' -o /tmp/nemotron-template.json
+          python3 -c 'import base64,hashlib,json,pathlib; p=base64.b64decode(json.loads(pathlib.Path("/tmp/nemotron-template.json").read_text())["content"],validate=False); assert hashlib.sha256(p).hexdigest()=="58933db77d3099b4f78c55a38347a72e1ea05b97d6bd8f38775303dc0194e0a9"; pathlib.Path("/tmp/nemotron-template.jinja").write_bytes(p)'
+          python3 dev/test-nemotron-chat.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
+          python3 dev/test-nemotron-routes.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
+          python3 dev/test-nemotron-engine-draft.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-hip-syntax.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-layout-cli.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-weights.py /tmp/poly-mamba2
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-layout-native.cpp -o /tmp/nemotron-layout-native
+          python3 dev/test-nemotron-layout-native.py /tmp/nemotron-layout-native
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-weights-native.cpp -o /tmp/nemotron-weights-native
+          python3 dev/test-nemotron-weights-native.py /tmp/nemotron-weights-native /tmp/poly-mamba2
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-moe.cpp -o /tmp/nemotron-stream-moe
+          python3 dev/test-nemotron-stream-moe.py /tmp/nemotron-stream-moe /tmp/poly-mamba2
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-attention.cpp -o /tmp/nemotron-stream-attention
+          python3 dev/test-nemotron-stream-attention.py /tmp/nemotron-stream-attention /tmp/poly-mamba2
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-mamba.cpp -o /tmp/nemotron-stream-mamba
+          python3 dev/test-nemotron-stream-mamba.py /tmp/nemotron-stream-mamba /tmp/poly-mamba2
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-block.cpp -o /tmp/nemotron-stream-block
+          python3 dev/test-nemotron-stream-block.py /tmp/nemotron-stream-block /tmp/poly-mamba2
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-model.cpp -o /tmp/nemotron-stream-model
+          python3 dev/test-nemotron-stream-model.py /tmp/nemotron-stream-model /tmp/poly-mamba2
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-scalar-reference.cpp -o /tmp/nemotron-scalar-reference
+          python3 dev/test-nemotron-reference-cli.py /tmp/nemotron-scalar-reference
           python3 dev/test-granite-prefill.py
           python3 dev/test-granite-registry.py /tmp/poly-mamba2
           python3 dev/test-granite-tool-parity.py /tmp/poly-mamba2

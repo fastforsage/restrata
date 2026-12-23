@@ -169,6 +169,8 @@ PRESETS = {
 # Pinned upstream vision projectors. The destination is family-specific: many
 # repositories call different, incompatible files mmproj-F16.gguf.
 VISION_PROJECTORS = {
+    # Experimental pairing: the base Qwen4 vision tower, not a LeanQwen release.
+    "leanqwen": ("unsloth/Qwen4-35B-A3B-GGUF", "mmproj-BF16.gguf", 902822144, "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"),
     "inkling": ("unsloth/Inkling-2-Mini-GGUF", "mmproj-F16.gguf", 639348160, "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"),
     "medgemma2": ("ggml-org/medgemma-2-26B-A4B-it-GGUF", "mmproj-medgemma-2-26B-A4B-it-BF16.gguf", 1194828000, "f773d51c2cfb97e63503b08d4d4854eb0391c46f393ef9bff2faa35b56ffbe8b"),
     "gemma4": ("andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF", "mmproj-BF16.gguf", 1194828320, "e8c4e3fff73b2ecd5435e327a2d9a915cb3ab0c27dc8f100daae5ff6b36a8563"),
@@ -387,7 +389,8 @@ def _snapshot():
             # exists — файл уже лежит в каталоге (бейдж «скачана» в таблице пресетов)
             "presets": {k: {**v, "exists": os.path.isfile(os.path.join(MODELS_DIR, v.get("file") or "")),
                              "projector": ({"bytes": VISION_PROJECTORS[k][2],
-                                            "exists": os.path.isfile(_vision_path(k))}
+                                            "exists": os.path.isfile(_vision_path(k)),
+                                            "experimental": k == "leanqwen"}
                                            if k in VISION_PROJECTORS else None)}
                         for k, v in PRESETS.items()},
             "models_dir": MODELS_DIR,

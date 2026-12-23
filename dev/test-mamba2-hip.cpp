@@ -52,5 +52,7 @@ static void run(Mamba2Shape s) {
 }
 int main() {
     run({4,2,2,3,4}); run({4,3,1,5,1}); run({128,64,1,128,4});
+    // Nemotron Lightning's 64 heads, eight groups and 128-value states.
+    run({64,64,8,128,4});
     std::cout << "Mamba-2 HIP synthetic output and states match scalar reference\n";
 }

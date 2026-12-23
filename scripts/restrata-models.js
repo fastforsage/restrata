@@ -384,7 +384,9 @@
              + (!p.download_only && canLoad ? '<button type="button" class="st-btn dl-load" data-dl-load="' + esc(name) + '">'
              + esc(tr("models.load", "Load")) + "</button>" : "") : '<span class="m-chip">' + esc(tr("dl.notdownloaded", langOf() === "ru" ? "не скачана" : "not downloaded")) + "</span>")
         + (p.projector && p.exists ? '<button type="button" class="st-btn dl-vision" data-dl-vision="' + esc(name) + '">'
-             + esc(p.projector.exists ? tr("dl.vision.enable", "Enable images (verify mmproj)") : tr("dl.vision.download", "Download mmproj")) + '</button>' : "")
+             + esc(p.projector.experimental
+               ? (langOf() === "ru" ? "Видение экспериментально (не проверено)" : "Experimental vision (unverified)")
+               : (p.projector.exists ? tr("dl.vision.enable", "Enable images (verify mmproj)") : tr("dl.vision.download", "Download mmproj"))) + '</button>' : "")
         + '<div class="dl-t-sub">' + esc(p.file || name) + "</div></td>";
       var cells = DL_COLS.filter(function (c) { return c.key !== "name"; })
         .map(function (c) { return "<td>" + presetCell(c, p) + "</td>"; }).join("");

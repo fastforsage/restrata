@@ -15,3 +15,20 @@ c++ -std=c++17 -O2 -Wall -Wextra -Werror -I"$tmp/ggml/include" \
   "$root/dev/test-mamba2-ggml.cpp" -Wl,--start-group "$tmp"/build/src/libggml*.a \
   -Wl,--end-group -lpthread -ldl -lm -o "$tmp/test"
 "$tmp/test"
+# Also exercise the actual 64-head / 8-group Nemotron Mamba geometry with
+# synthetic inputs and weights (not the real model). Same pinned ggml oracle.
+c++ -std=c++17 -O2 -Wall -Wextra -Werror -DRESTRATA_NEMOTRON_TEST_SHAPE -I"$tmp/ggml/include" \
+  "$root/dev/test-mamba2-ggml.cpp" -Wl,--start-group "$tmp"/build/src/libggml*.a \
+  -Wl,--end-group -lpthread -ldl -lm -o "$tmp/test-nemotron"
+"$tmp/test-nemotron"
+# The same ggml build provides the quantized matvec oracle. This checks only
+# synthetic Q4_0/Q8_0 rows, not the Nemotron GGUF.
+c++ -std=c++17 -O2 -Wall -Wextra -Werror -I"$tmp/ggml/include" \
+  "$root/dev/test-nemotron-quant-ggml.cpp" -Wl,--start-group "$tmp"/build/src/libggml*.a \
+  -Wl,--end-group -lpthread -ldl -lm -o "$tmp/test-nemotron-quant"
+"$tmp/test-nemotron-quant"
+# Explicit 32-Q / 2-KV, d=128 attention operations vs ggml CPU.
+c++ -std=c++17 -O2 -Wall -Wextra -Werror -I"$tmp/ggml/include" \
+  "$root/dev/test-nemotron-attention-ggml.cpp" -Wl,--start-group "$tmp"/build/src/libggml*.a \
+  -Wl,--end-group -lpthread -ldl -lm -o "$tmp/test-nemotron-attention"
+"$tmp/test-nemotron-attention"

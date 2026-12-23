@@ -71,6 +71,9 @@ RUN set -eux; \
     git apply --check /workspace/poly-granite-tokenizer.patch; \
     git apply /workspace/poly-granite-tokenizer.patch; \
     cp /workspace/poly-granite/granite* /workspace/engine/src/poly/; \
+    cp /workspace/poly-nemotron/nemotron.cpp /workspace/poly-nemotron/nemotron.hpp /workspace/engine/src/poly/; \
+    mkdir -p /workspace/engine/src/poly/nemotron_ref; \
+    cp /workspace/poly-nemotron/layout.hpp /workspace/poly-nemotron/weights.hpp /workspace/poly-nemotron/quant_moe.hpp /workspace/poly-nemotron/stream_moe.hpp /workspace/poly-nemotron/ranges.hpp /workspace/engine/src/poly/nemotron_ref/; \
     git apply --check /workspace/poly-granite.patch; \
     git apply /workspace/poly-granite.patch
 
@@ -107,7 +110,10 @@ RUN set -eux; \
     test -x /workspace/build-poly/tune_rocblas_poly; \
     /opt/rocm/bin/hipcc -O2 -std=c++17 --offload-arch=gfx906 \
       /workspace/dev/test-mamba2-hip.cpp -o /workspace/build-poly/restrata-mamba2-hip-test; \
-    test -x /workspace/build-poly/restrata-mamba2-hip-test
+    test -x /workspace/build-poly/restrata-mamba2-hip-test; \
+    /opt/rocm/bin/hipcc -O2 -std=c++17 --offload-arch=gfx906 -I/workspace/engine/include \
+      /workspace/dev/test-nemotron-moe-hip.cpp -o /workspace/build-poly/restrata-nemotron-moe-hip-test; \
+    test -x /workspace/build-poly/restrata-nemotron-moe-hip-test
 
 # The optional picture reader is a separate encoder used by the same server.
 # Build both its portable CPU implementation and the gfx906 HIP implementation.
@@ -191,6 +197,7 @@ COPY --from=builder /stage/workspace/ /workspace/
 COPY --from=builder /workspace/build-poly/strata-poly /usr/local/bin/restrata
 COPY --from=builder /workspace/build-poly/tune_rocblas_poly /usr/local/bin/tune_rocblas_poly
 COPY --from=builder /workspace/build-poly/restrata-mamba2-hip-test /usr/local/bin/restrata-mamba2-hip-test
+COPY --from=builder /workspace/build-poly/restrata-nemotron-moe-hip-test /usr/local/bin/restrata-nemotron-moe-hip-test
 COPY --from=builder /workspace/build-vision-cpu/bin/strata-vision /usr/local/bin/strata-vision
 COPY --from=builder /workspace/build-vision-hip/bin/strata-vision-hip /usr/local/bin/strata-vision-hip
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint

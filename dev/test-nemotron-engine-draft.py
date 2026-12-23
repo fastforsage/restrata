@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Compile-only host syntax check for the deliberately disabled adapter draft.
+
+The SYCL compatibility *headers* stand in for unavailable CUDA headers; there
+is no link, HIP build, GPU runtime execution, or engine correctness test here.
+"""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+if len(sys.argv) != 2:
+    raise SystemExit('usage: test-nemotron-engine-draft.py <PolyStrata checkout>')
+engine = Path(sys.argv[1]).resolve() / 'engine'
+source = (root/'poly-nemotron/nemotron.cpp').read_text()
+patch = (root/'poly-granite.patch').read_text()
+docker = (root/'Dockerfile').read_text()
+assert 'constexpr bool kValidated = false;' in source
+assert 'if (!kValidated) throw' in source
+assert 'target_sources(strata-poly PRIVATE src/poly/nemotron.cpp)' in patch
+assert not re.search(r'make_unique\s*<\s*Nemotron\s*>', patch)
+assert 'poly-nemotron/nemotron.cpp' in docker and 'nemotron_ref/' in docker
+assert 'B.ssm_norm=f32("ssm_norm.weight",512,8)' in source
+assert 'else if(!B.moe)' in source and 'stream_moe_parallel(*weights_,il,input,' in source
+with tempfile.TemporaryDirectory() as tmp:
+    target = Path(tmp)
+    for name in ('nemotron.cpp','nemotron.hpp'):
+        shutil.copyfile(root/'poly-nemotron'/name,target/name)
+    shutil.copyfile(root/'poly-granite/granite_kernels.hpp',target/'granite_kernels.hpp')
+    # New glibc exposes rsqrtf globally; the vendored SYCL host-only shim
+    # declares a static namesake. Rename the unused helper in the *temporary*
+    # syntax-check copy only; never patch the production HIP headers.
+    compat=engine/'sycl/include/poly_compat'
+    shutil.copyfile(compat/'cuda_runtime.h',target/'cuda_runtime.h')
+    builtins=(compat/'cuda_device_builtins.h').read_text()
+    original='static inline float rsqrtf(float a)'
+    assert original in builtins
+    (target/'cuda_device_builtins.h').write_text(builtins.replace(original,'static inline float strata_test_rsqrtf(float a)'))
+    (target/'nemotron_ref').mkdir()
+    for name in ('layout.hpp','weights.hpp','quant_moe.hpp','stream_moe.hpp','ranges.hpp'):
+        shutil.copyfile(root/'poly-nemotron'/name,target/'nemotron_ref'/name)
+    includes=[target,engine/'sycl/include/poly_compat',engine/'include',engine/'sycl/include',
+              engine/'metal/include',engine/'src/poly']
+    cmd=['c++','-std=c++17','-Wall','-Wextra','-Werror','-DSTRATA_HIP_GFX906',
+         '-D__builtin_bitreverse32(x)=(x)']
+    for inc in includes: cmd+=['-I'+str(inc)]
+    proc=subprocess.run(cmd+['-fsyntax-only',str(target/'nemotron.cpp')],capture_output=True,text=True)
+    if proc.returncode:
+        # GitHub annotations make diagnostics visible even where the raw Actions
+        # log storage host cannot be reached. Never interpolate local model data.
+        print(proc.stdout, end=''); print(proc.stderr, file=sys.stderr, end='')
+        for line in proc.stderr.splitlines():
+            message=line.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+            print('::error title=Nemotron draft compiler::'+message)
+        raise SystemExit(proc.returncode)
+
+print('Nemotron disabled engine draft: host syntax and fail-closed registration checks OK; no HIP execution')

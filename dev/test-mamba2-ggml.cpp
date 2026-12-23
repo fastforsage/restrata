@@ -9,7 +9,11 @@
 using namespace restrata::reference;
 static void close(float a, float b) { if (std::abs(a-b)>2e-5f*(1+std::abs(b))) { std::cerr << a << " != " << b << '\n'; std::abort(); } }
 int main() {
+#ifdef RESTRATA_NEMOTRON_TEST_SHAPE
+    const Mamba2Shape s{64,64,8,128,4};
+#else
     const Mamba2Shape s{4,2,2,3,4};
+#endif
     const int T=5, I=s.inner(), CH=s.channels(), H=s.heads, G=s.groups, N=s.state, W=s.conv_width;
     Mamba2Weights w;
     for(int c=0;c<CH;c++) for(int k=0;k<W;k++) w.conv.push_back((float)((c*3+k)%9-4)/10);
