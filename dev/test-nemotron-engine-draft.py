@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert original in builtins
     (target/'cuda_device_builtins.h').write_text(builtins.replace(original,'static inline float strata_test_rsqrtf(float a)'))
     (target/'nemotron_ref').mkdir()
-    for name in ('layout.hpp','weights.hpp','quant_moe.hpp','stream_moe.hpp'):
+    for name in ('layout.hpp','weights.hpp','quant_moe.hpp','stream_moe.hpp','ranges.hpp'):
         shutil.copyfile(root/'poly-nemotron'/name,target/'nemotron_ref'/name)
     includes=[target,engine/'sycl/include/poly_compat',engine/'include',engine/'sycl/include',
               engine/'metal/include',engine/'src/poly']

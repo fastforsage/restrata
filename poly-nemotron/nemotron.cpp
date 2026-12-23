@@ -2,6 +2,7 @@
 // No factory registration. load_geometry() deliberately fails closed.
 #include "nemotron.hpp"
 #include "nemotron_ref/stream_moe.hpp"
+#include "nemotron_ref/ranges.hpp"
 
 #include "runtime.hpp"
 #include "strata/poly/kernels.hpp"
@@ -138,8 +139,7 @@ size_t Nemotron::card_row_bytes() const {
 }
 
 void Nemotron::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
-    if (first < 0 || n < 0 || first + n > opt_.max_context)
-        throw std::logic_error("save_rows: the rows are outside the context");
+    restrata::nemotron::validate_saved_rows(first,n,opt_.max_context);
     ck(cudaStreamSynchronize(cs(st_)), "save rows");
     const size_t code_row = (size_t) n_kv_ * head_dim_ * (q8() ? 1 : sizeof(uint16_t));
     const size_t scale_row = q8() ? (size_t) n_kv_ * (head_dim_ / 32) * sizeof(uint16_t) : 0;
@@ -166,8 +166,7 @@ void Nemotron::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
 }
 
 void Nemotron::load_card_rows(const uint8_t* src, int64_t from, int64_t count, int64_t first, int64_t n) {
-    if (from < 0 || first < from || n < 0 || first + n > from + count || first + n > opt_.max_context)
-        throw std::logic_error("load_rows: the rows are outside what was saved");
+    restrata::nemotron::validate_restored_rows(from,count,first,n,opt_.max_context);
     cover(first + n);
     ck(cudaStreamSynchronize(cs(st_)), "load rows");
     const size_t code_row = (size_t) n_kv_ * head_dim_ * (q8() ? 1 : sizeof(uint16_t));

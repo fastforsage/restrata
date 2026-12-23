@@ -20,6 +20,13 @@ int main(int argc,char** argv) {
     try { (void)model.step(131072,{7}); assert(false); } catch(const std::invalid_argument&) {}
     try { (void)model.step(0,{131072}); assert(false); } catch(const std::invalid_argument&) {}
     assert(model.position()==1);
+    try {
+        (void)model.step(1,{7},[](size_t layer,const std::vector<float>&) {
+            if(layer==2) throw std::runtime_error("trace cancelled");
+        });
+        assert(false);
+    } catch(const std::runtime_error&) {}
+    assert(model.position()==1);
     // The invalid output row fails only after the complete second token; its
     // Mamba and attention changes must not contaminate the next valid step.
     try { (void)model.step(1,{9}); assert(false); } catch(const std::runtime_error&) {}

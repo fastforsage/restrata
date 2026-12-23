@@ -1,5 +1,6 @@
 // Deliberately slow CPU-only GGUF diagnostic. Not an inference server.
 #include "../poly-nemotron/stream_model.hpp"
+#include "nemotron-output-q8.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -29,7 +30,15 @@ int main(int argc,char** argv) {
         for(int pass=0;pass<2;pass++) {
             if(pass) model.reset();
             for(size_t pos=0;pos<tokens.size();pos++) {
-                auto logits=model.step(tokens[pos],rows);
+                restrata::nemotron::StreamModel::Trace trace;
+                if(std::getenv("NEMOTRON_TRACE")) trace=[pass,pos](size_t layer,const std::vector<float>& v) {
+                    std::fprintf(stderr,"TRACE %d %zu %zu %.9g %.9g\n",pass,pos,layer,double(v[0]),double(v[1]));
+                };
+                // Diagnostic isolation of ggml's Q8_0 output-matmul input.
+                // Does not quantize the trunk's other matmul activations.
+                restrata::nemotron::StreamModel::OutputTransform output_transform;
+                if(std::getenv("NEMOTRON_OUTPUT_Q8")) output_transform=nemotron_output_q8;
+                auto logits=model.step(tokens[pos],rows,trace,output_transform);
                 for(size_t i=0;i<rows.size();i++)
                     std::printf("LOGIT %d %zu %d %d %.9g\n",pass,pos,tokens[pos],rows[i],double(logits[i]));
                 std::fflush(stdout);

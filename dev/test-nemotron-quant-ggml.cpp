@@ -1,5 +1,6 @@
 // Synthetic quantized matrix-vector parity with pinned ggml CPU, not the real weights.
 #include "../poly-nemotron/quant_moe.hpp"
+#include "nemotron-output-q8.hpp"
 #include "ggml.h"
 #include "ggml-cpu.h"
 #include <cassert>
@@ -16,6 +17,14 @@ int main() {
     std::vector<float> xq(cols);
     assert(ggml_quantize_chunk(GGML_TYPE_Q8_0,x.data(),qx.data(),0,1,cols,nullptr)==qx.size());
     ggml_get_type_traits(GGML_TYPE_Q8_0)->to_float(qx.data(),xq.data(),cols);
+    auto emulated=x; nemotron_output_q8(emulated);
+    for(int i=0;i<cols;++i) assert(emulated[i]==xq[i]);
+    std::vector<float> zeros(64,0.f); nemotron_output_q8(zeros);
+    for(float v:zeros) assert(v==0.f);
+    bool rejected=false;
+    try { std::vector<float> bad(33); nemotron_output_q8(bad); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    assert(rejected);
     for(auto type : {GGML_TYPE_Q4_0, GGML_TYPE_Q8_0}) {
         const auto stride=ggml_row_size(type,cols);
         std::vector<std::uint8_t> q(stride*rows);

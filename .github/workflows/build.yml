@@ -105,6 +105,8 @@ jobs:
           /tmp/nemotron-quant-test
           g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-attention.cpp -o /tmp/nemotron-attention-test
           /tmp/nemotron-attention-test
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-ranges.cpp -o /tmp/nemotron-ranges-test
+          /tmp/nemotron-ranges-test
           g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-block.cpp -o /tmp/nemotron-block-test
           /tmp/nemotron-block-test
           mkdir -p /tmp/poly-mamba2

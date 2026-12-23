@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <functional>
 #include <stdexcept>
 #include <vector>
 
@@ -51,7 +52,10 @@ public:
     // Computes the requested vocabulary logits in the provided order. This is
     // explicitly not a sampler or a shortcut for full logits; callers need
     // all vocabulary rows for exact greedy/top-p generation. Empty is invalid.
-    std::vector<float> step(int token,const std::vector<int>& requested_logits) {
+    using Trace = std::function<void(size_t,const std::vector<float>&)>;
+    using OutputTransform = std::function<void(std::vector<float>&)>;
+    std::vector<float> step(int token,const std::vector<int>& requested_logits, const Trace& trace = {},
+                            const OutputTransform& transform = {}) {
         if(position_>=capacity_ || requested_logits.empty())
             throw std::invalid_argument("Nemotron model: full context or empty logit request");
         for(int id:requested_logits) if(id<0 || id>=131072)
@@ -60,13 +64,17 @@ public:
         std::vector<std::unique_ptr<StreamBlock>> next;
         next.reserve(blocks_.size());
         for(const auto& b:blocks_) next.push_back(std::make_unique<StreamBlock>(*b));
-        for(auto& b:next) hidden=b->step(hidden);
+        for(size_t i=0;i<next.size();++i) {
+            hidden=next[i]->step(hidden);
+            if(trace) trace(i,hidden);
+        }
         double sum=0; for(float v:hidden) sum+=double(v)*v;
         const float inv=1.f/std::sqrt(float(sum/hidden.size())+1e-5f);
         for(size_t i=0;i<hidden.size();i++) {
             hidden[i]*=inv*output_norm_[i];
             if(!std::isfinite(hidden[i])) throw std::runtime_error("Nemotron model: nonfinite output norm");
         }
+        if(transform) transform(hidden);
         std::vector<float> logits; logits.reserve(requested_logits.size());
         for(int id:requested_logits) {
             auto row=weights_.row("output.weight",static_cast<size_t>(id));
