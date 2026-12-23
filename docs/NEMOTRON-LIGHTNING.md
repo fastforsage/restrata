@@ -54,7 +54,7 @@ The pinned frontend currently forwards `preserve_thinking` but drops NVIDIA's in
 
 ### Experimental HIP quantized matvec (not an engine)
 
-`engine-reference/nemotron_moe_hip.hpp` sketches one-row-per-block Q4_0/Q8_0 matvec with optional ReLU²; it is not integrated into the draft adapter. `dev/test-nemotron-moe-hip.cpp` compares synthetic GPU results against scalar CPU at small shapes and observed up-projection dimensions. The image build compiles it for gfx906 and carries the opt-in test executable, but compiling does not execute it: no GPU test or performance result is claimed. It does not implement expert selection, shared+routed accumulation, GPU expert residency or a complete MoE layer.
+`engine-reference/nemotron_moe_hip.hpp` sketches one-row-per-block Q4_0/Q8_0 matvec with optional ReLU², plus shared+routed accumulation for **already selected** experts; it is not integrated into the draft adapter. `dev/test-nemotron-moe-hip.cpp` is designed to compare synthetic GPU matvecs at observed up-projection dimensions and a small shared+two-expert composition against scalar CPU. A host-only HIP-shim syntax check passes; the image build compiles it for gfx906 and carries the opt-in test executable, but compiling does not execute it: no GPU test or performance result is claimed. It does not implement router selection, GPU expert residency, loading, transactional state or a complete engine MoE path.
 
 ### Draft memory and traffic model
 

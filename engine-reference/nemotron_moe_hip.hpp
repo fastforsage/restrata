@@ -5,6 +5,7 @@
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
 #include <cstddef>
+#include <cmath>
 #include <cstdint>
 namespace restrata::nemotron_hip {
 __global__ void matvec_kernel(const std::uint8_t* matrix,const float* input,float* output,
@@ -42,5 +43,41 @@ inline hipError_t matvec(const std::uint8_t* matrix,const float* input,float* ou
     hipLaunchKernelGGL(matvec_kernel,dim3(rows),dim3(256),0,stream,matrix,input,output,
                        rows,cols,q4?18:34,q4,relu2);
     return hipGetLastError();
+}
+// Adds a single selected expert to the shared branch. Launches and memory
+// transfers remain the caller's responsibility; weights were selected on host.
+__global__ void weighted_add_kernel(float* output,const float* value,int n,float weight) {
+    const int i=int(blockIdx.x*blockDim.x+threadIdx.x);
+    if(i<n) output[i]+=weight*value[i];
+}
+struct ExpertView { const std::uint8_t* up; const std::uint8_t* down; float weight; };
+// All matrices, scratch and inputs are device pointers. experts points to a
+// host array of already-selected device views; the memory and stream remain
+// valid through completion. On an error no output/state guarantee is made.
+inline hipError_t selected_moe(const float* input,float* output,int embedding,int hidden,int shared_hidden,
+                               const std::uint8_t* shared_up,const std::uint8_t* shared_down,
+                               const ExpertView* experts,int selected,float* shared_mid,float* expert_mid,
+                               float* expert_out,hipStream_t stream) {
+    if(!input || !output || !shared_up || !shared_down || !experts || !shared_mid || !expert_mid ||
+       !expert_out || embedding<1 || embedding>65536 || embedding%32 || hidden<1 || hidden>65536 ||
+       hidden%32 || shared_hidden<1 || shared_hidden>65536 || shared_hidden%32 || selected<1 || selected>128)
+        return hipErrorInvalidValue;
+    for(int i=0;i<selected;++i)
+        if(!experts[i].up || !experts[i].down || !std::isfinite(experts[i].weight) || experts[i].weight<0.f)
+            return hipErrorInvalidValue;
+    hipError_t err=matvec(shared_up,input,shared_mid,shared_hidden,embedding,false,true,stream);
+    if(err!=hipSuccess) return err;
+    err=matvec(shared_down,shared_mid,output,embedding,shared_hidden,false,false,stream);
+    if(err!=hipSuccess) return err;
+    for(int i=0;i<selected;++i) {
+        err=matvec(experts[i].up,input,expert_mid,hidden,embedding,true,true,stream);
+        if(err!=hipSuccess) return err;
+        err=matvec(experts[i].down,expert_mid,expert_out,embedding,hidden,true,false,stream);
+        if(err!=hipSuccess) return err;
+        hipLaunchKernelGGL(weighted_add_kernel,dim3((embedding+255)/256),dim3(256),0,stream,
+                           output,expert_out,embedding,experts[i].weight);
+        err=hipGetLastError(); if(err!=hipSuccess) return err;
+    }
+    return hipSuccess;
 }
 } // namespace restrata::nemotron_hip

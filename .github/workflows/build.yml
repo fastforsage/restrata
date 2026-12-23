@@ -84,6 +84,7 @@ jobs:
           python3 dev/test-nemotron-autoselect.py
           python3 dev/test-nemotron-layout.py
           python3 dev/test-nemotron-budget.py
+          python3 dev/test-nemotron-hip-syntax.py
           python3 dev/test-nemotron-moe-reference.py
           python3 dev/test-nemotron-compare.py
           python3 dev/test-nemotron-tokenizer-compare.py
