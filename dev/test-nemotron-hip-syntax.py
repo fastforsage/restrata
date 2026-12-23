@@ -9,6 +9,8 @@ with tempfile.TemporaryDirectory() as d:
     (d/'hip/hip_runtime.h').write_text(r'''
 #pragma once
 #include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #define __host__
 #define __device__
 #define __global__
@@ -17,12 +19,22 @@ inline void __syncthreads() {}
 struct dim3 { unsigned x; explicit dim3(unsigned n=1):x(n){} };
 inline dim3 blockIdx, blockDim, threadIdx;
 using hipStream_t=void*; using hipError_t=int;
-constexpr hipError_t hipSuccess=0, hipErrorInvalidValue=1;
+constexpr hipError_t hipSuccess=0, hipErrorInvalidValue=1, hipErrorOutOfMemory=2, hipErrorUnknown=3;
+inline int fake_allocs=0, fake_copies=0, fake_fail_copy=0, fake_fail_malloc=0, fake_sync=0;
+inline void* fake_last=nullptr;
 enum hipMemcpyKind { hipMemcpyHostToDevice, hipMemcpyDeviceToHost };
-inline hipError_t hipMalloc(void**,std::size_t) { return 0; }
-inline hipError_t hipFree(void*) { return 0; }
-inline hipError_t hipMemcpy(void*,const void*,std::size_t,hipMemcpyKind) { return 0; }
+inline hipError_t hipMalloc(void** p,std::size_t n) {
+    if(fake_fail_malloc) return hipErrorOutOfMemory;
+    *p=std::malloc(n); if(!*p) return hipErrorOutOfMemory;
+    fake_last=*p; ++fake_allocs; return hipSuccess;
+}
+inline hipError_t hipFree(void* p) { if(p) { std::free(p); --fake_allocs; fake_last=nullptr; } return hipSuccess; }
+inline hipError_t hipMemcpy(void* dst,const void* src,std::size_t n,hipMemcpyKind) {
+    ++fake_copies; if(fake_fail_copy && fake_copies==fake_fail_copy) return hipErrorUnknown;
+    std::memcpy(dst,src,n); return hipSuccess;
+}
 inline hipError_t hipDeviceSynchronize() { return 0; }
+inline hipError_t hipStreamSynchronize(hipStream_t) { ++fake_sync; return 0; }
 inline hipError_t hipGetLastError() { return 0; }
 inline const char* hipGetErrorString(hipError_t) { return "shim"; }
 #define hipLaunchKernelGGL(kernel,grid,block,shared,stream,...) \
@@ -37,4 +49,7 @@ inline const char* hipGetErrorString(hipError_t) { return "shim"; }
     subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-I',str(d),
                     str(root/'dev/test-nemotron-hip-contract.cpp'),'-o',str(d/'contract')],check=True)
     subprocess.run([str(d/'contract')],check=True)
-print('Nemotron HIP prototype host syntax, quant code and invalid-input contract tests OK; no HIP compilation or GPU execution')
+    subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-I',str(d),
+                    str(root/'dev/test-nemotron-stage-hip.cpp'),'-o',str(d/'stage')],check=True)
+    subprocess.run([str(d/'stage')],check=True)
+print('Nemotron HIP prototype host syntax, quant code and invalid-input and mocked staging tests OK; no HIP compilation or GPU execution')

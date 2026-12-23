@@ -1,5 +1,5 @@
 // Opt-in synthetic GPU test; no model or service. Compiled in the image only.
-#include "../engine-reference/nemotron_moe_hip.hpp"
+#include "../engine-reference/nemotron_moe_stage_hip.hpp"
 #include "../poly-nemotron/quant_moe.hpp"
 #include <cmath>
 #include <cstdint>
@@ -94,6 +94,17 @@ static void moe_toy() {
     check(hipMemcpy(got.data(),dy.p,E*sizeof(float),hipMemcpyDeviceToHost));
     for(int i=0;i<E;++i) if(!std::isfinite(got[i]) || std::abs(got[i]-want[i])>1e-3f*(1.f+std::abs(want[i]))) {
         std::cerr<<"MoE element "<<i<<" GPU="<<got[i]<<" CPU="<<want[i]<<'\n'; std::exit(1);
+    }
+    nh::HostExpert host[N];
+    for(int k=0;k<N;++k) host[k]={{ups[k].data(),ups[k].size()},
+                                   {downs[k].data(),downs[k].size()},weights[k]};
+    nh::StagedMoe staged;
+    check(staged.stage(E,H,S,{su.data(),su.size()},{sd.data(),sd.size()},host,N));
+    check(staged.run(static_cast<float*>(dx.p),static_cast<float*>(dy.p),static_cast<float*>(dsm.p),
+                     static_cast<float*>(dem.p),static_cast<float*>(deo.p),nullptr));
+    check(hipMemcpy(got.data(),dy.p,E*sizeof(float),hipMemcpyDeviceToHost));
+    for(int i=0;i<E;++i) if(!std::isfinite(got[i]) || std::abs(got[i]-want[i])>1e-3f*(1.f+std::abs(want[i]))) {
+        std::cerr<<"Staged MoE element "<<i<<" GPU="<<got[i]<<" CPU="<<want[i]<<'\n'; std::exit(1);
     }
 }
 // Six separately allocated selected experts at the observed Lightning widths.

@@ -59,7 +59,8 @@ __global__ void weighted_add_kernel(float* output,const float* value,int n,float
 struct ExpertView { const std::uint8_t* up; const std::uint8_t* down; float weight; };
 // All matrices, scratch and inputs are device pointers. experts points to a
 // host array of already-selected device views; the memory and stream remain
-// valid through completion. On an error no output/state guarantee is made.
+// valid through completion. The input, output, scratch and weight ranges must
+// be correctly sized and not overlap. On error no output guarantee is made.
 inline hipError_t selected_moe(const float* input,float* output,int embedding,int hidden,int shared_hidden,
                                const std::uint8_t* shared_up,const std::uint8_t* shared_down,
                                const ExpertView* experts,int selected,float* shared_mid,float* expert_mid,
