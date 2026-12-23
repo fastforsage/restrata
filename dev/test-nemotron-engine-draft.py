@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Compile-only host syntax check for the deliberately disabled adapter draft.
+
+The SYCL compatibility *headers* stand in for unavailable CUDA headers; there
+is no link, HIP build, GPU runtime execution, or engine correctness test here.
+"""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+if len(sys.argv) != 2:
+    raise SystemExit('usage: test-nemotron-engine-draft.py <PolyStrata checkout>')
+engine = Path(sys.argv[1]).resolve() / 'engine'
+source = (root/'poly-nemotron/nemotron.cpp').read_text()
+patch = (root/'poly-granite.patch').read_text()
+docker = (root/'Dockerfile').read_text()
+assert 'constexpr bool kValidated = false;' in source
+assert 'if (!kValidated) throw' in source
+assert 'target_sources(strata-poly PRIVATE src/poly/nemotron.cpp)' in patch
+assert not re.search(r'make_unique\s*<\s*Nemotron\s*>', patch)
+assert 'poly-nemotron/nemotron.cpp' in docker and 'nemotron_ref/' in docker
+assert 'B.ssm_norm=f32("ssm_norm.weight",512,8)' in source
+assert 'else if(!B.moe)' in source and 'stream_moe(*weights_,il,input)' in source
+with tempfile.TemporaryDirectory() as tmp:
+    target = Path(tmp)
+    for name in ('nemotron.cpp','nemotron.hpp'):
+        shutil.copyfile(root/'poly-nemotron'/name,target/name)
+    shutil.copyfile(root/'poly-granite/granite_kernels.hpp',target/'granite_kernels.hpp')
+    (target/'nemotron_ref').mkdir()
+    for name in ('layout.hpp','weights.hpp','quant_moe.hpp','stream_moe.hpp'):
+        shutil.copyfile(root/'poly-nemotron'/name,target/'nemotron_ref'/name)
+    includes=[engine/'sycl/include/poly_compat',engine/'include',engine/'sycl/include',
+              engine/'metal/include',engine/'src/poly']
+    cmd=['c++','-std=c++17','-Wall','-Wextra','-Werror','-DSTRATA_HIP_GFX906',
+         '-D__builtin_bitreverse32(x)=(x)']
+    for inc in includes: cmd+=['-I'+str(inc)]
+    subprocess.run(cmd+['-fsyntax-only',str(target/'nemotron.cpp')],check=True)
+print('Nemotron disabled engine draft: host syntax and fail-closed registration checks OK; no HIP execution')

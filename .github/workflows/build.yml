@@ -111,6 +111,7 @@ jobs:
           python3 -c "import regex, jinja2" || python3 -m pip install --user regex jinja2
           python3 dev/test-granite-dbrx.py /tmp/poly-mamba2
           python3 dev/test-nemotron-tokenizer.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-engine-draft.py /tmp/poly-mamba2
           python3 dev/test-nemotron-layout-cli.py /tmp/poly-mamba2
           python3 dev/test-nemotron-weights.py /tmp/poly-mamba2
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-layout-native.cpp -o /tmp/nemotron-layout-native
