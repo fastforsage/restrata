@@ -230,7 +230,10 @@ static void runner_fixture(const char* path) {
     restrata::nemotron::WeightsView weights(path);
     std::vector<float> input(2688,1.f), out(2688);
     auto serial=[](size_t n,const auto& fn) { for(size_t i=0;i<n;++i) fn(i); };
+    const auto cpu_start=std::chrono::steady_clock::now();
     auto want=restrata::nemotron::stream_moe_parallel(weights,1,input,serial);
+    const auto cpu_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-cpu_start).count();
+    std::cout << "[INFO] fixture CPU reference elapsed_ms=" << cpu_ms << " rows=" << want.size() << std::endl;
     if(!std::isfinite(want[0]) || std::abs(want[0])<0.01f) {
         std::cerr<<"fixture must have a nonzero expected output at row zero\n"; std::exit(1);
     }
@@ -238,12 +241,19 @@ static void runner_fixture(const char* path) {
     check(hipMemcpy(dx.p,input.data(),input.size()*sizeof(float),hipMemcpyHostToDevice));
     nh::MoeRunner runner(weights,6); check(runner.allocate());
     for(int turn=0;turn<2;++turn) {
+        const auto start=std::chrono::steady_clock::now();
         check(runner.run(1,static_cast<float*>(dx.p),static_cast<float*>(dy.p),nullptr,serial));
         check(hipMemcpy(out.data(),dy.p,out.size()*sizeof(float),hipMemcpyDeviceToHost));
-        for(size_t i=0;i<out.size();++i)
+        float max_abs=0.f;
+        for(size_t i=0;i<out.size();++i) {
             if(!std::isfinite(out[i]) || std::abs(out[i]-want[i])>0.002f*(1.f+std::abs(want[i]))) {
                 std::cerr<<"runner row "<<i<<" GPU="<<out[i]<<" CPU="<<want[i]<<'\n'; std::exit(1);
             }
+            max_abs=std::max(max_abs,std::abs(out[i]-want[i]));
+        }
+        const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
+        std::cout << "[PASS] fixture iteration=" << (turn+1) << " path=" << (turn==0?"cache-miss":"cache-hit")
+                  << " max_abs=" << max_abs << " checked_rows=" << out.size() << " elapsed_ms=" << ms << std::endl;
     }
     std::cout<<"Synthetic GGUF runner vs CPU (miss and hit): OK\n";
 }
