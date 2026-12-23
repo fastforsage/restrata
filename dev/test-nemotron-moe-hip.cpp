@@ -158,7 +158,7 @@ static void moe_lightning_sparse() {
         std::cerr<<"Full-shape sparse MoE unexpected output at "<<i<<'\n'; std::exit(1);
     }
     // Independent cache path: same synthetic matrices through a host plan,
-    // with a second staging of identical keys to exercise resident hits.
+    // using two synthetic layers followed by a repeated resident layer.
     auto positive=zero_matrix(H,E,true),negative=zero_matrix(H,E,true),down=zero_matrix(E,H,true);
     for(int j=0;j<E/32;++j) {
         auto* p=positive.data()+size_t(j)*18; p[1]=0x3c; std::fill(p+2,p+18,std::uint8_t(0x99));
@@ -171,9 +171,9 @@ static void moe_lightning_sparse() {
         const auto& up=i%2?negative:positive;
         plan.experts.push_back({{size_t(i),float(i+1)/10.f},{up.data(),up.size()},{down.data(),down.size()}});
     }
-    nh::CachedMoe cache(6); check(cache.allocate());
-    for(int turn=0;turn<2;++turn) {
-        check(cache.stage(1,plan));
+    nh::CachedMoe cache(12,2); check(cache.allocate());
+    for(int layer:{1,2,1}) {
+        check(cache.stage(layer,plan));
         check(cache.run(static_cast<float*>(dx.p),static_cast<float*>(dy.p),static_cast<float*>(dsm.p),
                         static_cast<float*>(dem.p),static_cast<float*>(deo.p),nullptr));
         check(hipMemcpy(got.data(),dy.p,E*sizeof(float),hipMemcpyDeviceToHost));

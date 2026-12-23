@@ -27,6 +27,21 @@ int main() {
     assert(c.resident()==0);
     auto again=c.begin(initial); for(auto p:again) assert(p.upload); c.finish(true);
 
+    // Synthetic worst case: 23 layers revisit exactly six fixed experts in
+    // the same order each token. 128-slot LRU thrashes at reuse distance 138;
+    // 138 slots retain this fixed selection. This is not a model benchmark.
+    for(size_t capacity:{size_t(128),size_t(138)}) {
+        ExpertCachePolicy cyclic(capacity);
+        int uploads[2]={0,0};
+        for(int token=0;token<2;++token) for(int layer=0;layer<23;++layer) {
+            std::vector<ExpertKey> keys;
+            for(int expert=0;expert<6;++expert) keys.push_back({layer,expert});
+            for(const auto& p:cyclic.begin(keys)) if(p.upload) ++uploads[token];
+            cyclic.finish(true);
+        }
+        assert(uploads[0]==138 && uploads[1]==(capacity==128?138:0));
+    }
+
     // Independently model each device slot, including failed partial uploads.
     ExpertCachePolicy random_cache(9);
     struct Slot { bool valid=false; ExpertKey key{0,0}; };
