@@ -25,7 +25,7 @@ function fakeEl(tag) {
 const byId = {};
 const src = fs.readFileSync(__dirname + "/../scripts/benchmark.js", "utf8");
 for (const m of src.matchAll(/el\("([a-z0-9-]+)"\)/g)) byId[m[1]] = fakeEl("div");
-for (const kind of ['bench-quality','bench-intelligence']) for (const suffix of ['', '-report','-copy','-stop','-status']) byId[kind + suffix] = fakeEl('div');
+for (const kind of ['bench-quality','bench-intelligence','bench-all']) for (const suffix of ['', '-report','-copy','-stop','-status']) byId[kind + suffix] = fakeEl('div');
 
 // Каждая подгрузка panel-data растит счётчики и отдаёт НОВЫЙ объект — так же,
 // как metrics-writer перезаписывает panel-data.js (p0/p1 — разные снимки, дельта
@@ -78,13 +78,21 @@ global.sessionStorage = { getItem(){ return null; }, setItem(){} };
 Object.defineProperty(global, "navigator", {
   value: { clipboard: { async writeText(t){ copied = t; } } }, configurable: true,
 });
-let diagnostic = false, qualityBodies = [], truncatedCode = false, panelUnavailable = false;
+let diagnostic = false, qualityBodies = [], truncatedCode = false, panelUnavailable = false, modelMissing = false, gpuBusy = false, gpuCancelCalls = 0;
 let releaseSecond, notifySecond;
 const holdSecond = new Promise(resolve => { releaseSecond = resolve; });
 const secondArrived = new Promise(resolve => { notifySecond = resolve; });
 global.fetch = async (path, opts) => {
   const u = String(path);
-  if (u.indexOf("/api/models") >= 0) return { ok: true, json: async () => ({ models: [{ id:"inkling-test", current:true }] }) };
+  if (u.indexOf("/api/downloads/diagnostics") >= 0) {
+    if (opts.method === "POST") {
+      if (u.endsWith('/cancel')) gpuCancelCalls++;
+      if (gpuBusy) return {ok:false,status:409};
+      return {ok:true, json:async()=>({state:"running"})};
+    }
+    return {ok:true, json:async()=>({state:"finished",log:"[PASS] Mamba\n[PASS] GGUF synthetic\n[SKIP] real model"})};
+  }
+  if (u.indexOf("/api/models") >= 0) return { ok: true, json: async () => ({ models: modelMissing ? [] : [{ id:"inkling-test", current:true }] }) };
   if (u.indexOf("/v1/chat/completions") >= 0) {
     if (diagnostic) {
       const body = JSON.parse(opts.body); qualityBodies.push(body);
@@ -155,6 +163,22 @@ global.fetch = async (path, opts) => {
   chk("diagnostic: копирование отчёта", copied === report);
   await byId["bench-intelligence"].onclick();
   chk("intelligence: отдельный отчёт без IQ", byId["bench-intelligence-report"].value.includes("не IQ"));
+
+  qualityBodies = [];
+  await byId["bench-all"].onclick();
+  const allReport = byId["bench-all-report"].value;
+  chk("all: GPU, model and reasoning in one report", allReport.includes("[PASS] GGUF synthetic") &&
+      allReport.includes("API A1") && allReport.includes("мини-тест") && allReport.includes("[SKIP] real model") && qualityBodies.length === 11);
+  await byId["bench-all-copy"].onclick();
+  chk("all: report can be copied", copied === allReport);
+
+  modelMissing = true; qualityBodies = [];
+  await byId["bench-all"].onclick();
+  chk("all: no model is reported as SKIP without requests", byId["bench-all-report"].value.includes("SKIP diagnostic") && qualityBodies.length === 0);
+  modelMissing = false; gpuBusy = true; gpuCancelCalls = 0;
+  await byId["bench-all"].onclick();
+  chk("all: busy GPU job is not cancelled by another client", byId["bench-all-report"].value.includes("GPU: ERROR") && gpuCancelCalls === 0);
+  gpuBusy = false;
 
   byId["bench-clear"].onclick();
   chk("очистка: история удалена, пустое состояние",

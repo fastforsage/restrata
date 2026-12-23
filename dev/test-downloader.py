@@ -93,6 +93,12 @@ def main():
                 break
             except Exception:
                 time.sleep(0.1)
+        # Diagnostic endpoints require auth and cannot accept a command, path or arguments.
+        assert api("GET", "/api/downloads/diagnostics", auth=False)[0] == 401
+        assert api("POST", "/api/downloads/diagnostics", {"command":"id"})[0] == 400
+        assert api("POST", "/api/downloads/diagnostics/cancel", {"path":"/tmp"})[0] == 400
+        assert api("GET", "/api/downloads/diagnostics")[1]["state"] == "idle"
+        print("✓ diagnostics require auth and reject user-selected commands")
         # Invalid or uninstalled projectors are rejected before downloads start.
         for candidate in ("../../bad", "inkling", "qwen36", "ornith-mini", "gemma4"):
             code, _ = api("POST", "/api/downloads", {"projector": candidate})

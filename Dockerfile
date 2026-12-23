@@ -203,7 +203,11 @@ COPY --from=builder /workspace/build-vision-hip/bin/strata-vision-hip /usr/local
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
 # Живые данные панели родного веба (встраивается manage.sh web-patch):
 COPY scripts/metrics-writer.py /workspace/metrics-writer.py
-COPY scripts/downloader.py scripts/patch-server-downloads.py /workspace/
+COPY scripts/downloader.py scripts/diagnostic_jobs.py scripts/patch-server-downloads.py /workspace/
+# Read-only synthetic GGUF fixture generator for the explicit web GPU diagnostic.
+COPY dev/nemotron-fixture-run.py dev/test-nemotron-layout-cli.py dev/test-nemotron-layout.py /workspace/restrata-tests/dev/
+COPY engine-reference/nemotron_layout.py /workspace/restrata-tests/engine-reference/
+RUN chmod 0755 /workspace/restrata-tests/dev/nemotron-fixture-run.py
 # Header-only architecture inspection; this does not enable Granite inference.
 COPY engine-reference/granite_layout.py /workspace/granite-layout.py
 # Наблюдатель старта: печатает в docker logs итоговое время до готовности /health

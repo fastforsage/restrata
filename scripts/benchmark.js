@@ -157,7 +157,7 @@
   }
 
   function setBusy(on) {
-    ["bench-short", "bench-long", "bench-quality", "bench-intelligence"].forEach(function (id) {
+    ["bench-short", "bench-long", "bench-quality", "bench-intelligence", "bench-all"].forEach(function (id) {
       var b = el(id);
       if (b) b.disabled = !!on;
     });
@@ -351,6 +351,72 @@
     } catch (e) { qualityText(prefix + "-status", "Ошибка: " + (e && e.message || e)); }
     finally { diagnosticController = null; if (stop) stop.disabled = true; busy = false; setBusy(false); }
   }
+  var allController = null, allOwnsGpuJob = false;
+  async function gpuDiagnostic(method, cancel) {
+    var r = await fetch("/api/downloads/diagnostics" + (cancel ? "/cancel" : ""), {
+      method:method, headers:{Authorization:"Bearer " + apiKey(), "Content-Type":"application/json"},
+      body:method === "POST" ? "{}" : undefined
+    });
+    if (!r.ok) throw new Error("GPU diagnostics HTTP " + r.status);
+    return r.json();
+  }
+  async function runAll() {
+    if (busy) return;
+    var out = el("bench-all-report"), copy = el("bench-all-copy"), stop = el("bench-all-stop");
+    var sections = ["ReStrata — полная диагностика", "Начало (UTC): " + new Date().toISOString()];
+    function show() { if (out) out.value = sections.join("\n\n"); if (copy) copy.disabled = false; }
+    busy = true; setBusy(true); allController = new AbortController(); allOwnsGpuJob = false;
+    if (stop) stop.disabled = false;
+    show();
+    try {
+      sections[1] += "\nПамять до (снимок, не пик): " + await qualityMemory(); show();
+      qualityText("bench-all-status", "Синтетические GPU-тесты…");
+      try {
+        await gpuDiagnostic("POST", false); allOwnsGpuJob = true;
+        if (allController.signal.aborted) await gpuDiagnostic("POST", true);
+        var gpu;
+        do {
+          gpu = await gpuDiagnostic("GET", false);
+          sections[2] = "GPU:\n" + gpu.log; show();
+          if (gpu.state === "running") await new Promise(function(resolve) { setTimeout(resolve, 700); });
+        } while (gpu.state === "running");
+        allOwnsGpuJob = false;
+        if (gpu.state !== "finished") sections.push("GPU: " + gpu.state);
+      } catch (e) {
+        sections[2] = "GPU: ERROR — " + (e.message || e);
+        if (allOwnsGpuJob) {
+          try { await gpuDiagnostic("POST", true); sections[2] += "\nЗапрошена остановка GPU-теста."; }
+          catch (_) { sections[2] += "\nОстановка не подтверждена; действует серверный таймаут."; }
+          allOwnsGpuJob = false;
+        }
+        show();
+      }
+      if (!allController.signal.aborted) {
+        for (var mode of ["diagnostic", "intelligence"]) {
+          if (allController.signal.aborted) break;
+          var idx = sections.length;
+          qualityText("bench-all-status", mode === "diagnostic" ? "Проверка API модели…" : "Мини-тест рассуждения…");
+          try {
+            var report = await window.RestrataDiagnostics.run(mode, {
+              probe:qualityProbe, currentModel:qualityModel, signal:allController.signal,
+              progress:function(n, total, name) { qualityText("bench-all-status", n + "/" + total + ": " + name); },
+              onUpdate:function(partial) { sections[idx] = window.RestrataDiagnostics.format(partial); show(); }
+            });
+            sections[idx] = window.RestrataDiagnostics.format(report); show();
+            if (report.changed || report.cancelled) break;
+          } catch(e) { sections[idx] = "SKIP " + mode + ": " + (e.message || e); show(); }
+        }
+      }
+      sections.push("Память после (снимок, не пик): " + await qualityMemory());
+      sections.push(allController.signal.aborted ? "ОСТАНОВЛЕНО" : "Завершено (UTC): " + new Date().toISOString());
+      show(); qualityText("bench-all-status", allController.signal.aborted ? "Остановлено" : "Готово. Проверьте отчёт и статусы SKIP/ERROR.");
+    } finally { allController = null; allOwnsGpuJob = false; if (stop) stop.disabled = true; busy = false; setBusy(false); }
+  }
+  function stopAll() {
+    if (allController) allController.abort();
+    if (allOwnsGpuJob) gpuDiagnostic("POST", true).catch(function(e) { qualityText("bench-all-status", "Не удалось остановить GPU-тест: " + e.message); });
+  }
+
   async function copyReport(prefix) {
     var out = el(prefix + "-report");
     if (!out || !out.value) return;
@@ -379,6 +445,10 @@
     ["bench-quality-stop", "bench-intelligence-stop"].forEach(function (id) {
       var b = el(id); if (b) b.onclick = function () { if (diagnosticController) diagnosticController.abort(); };
     });
+    var all = el("bench-all"), allStop = el("bench-all-stop"), allCopy = el("bench-all-copy");
+    if (all) all.onclick = runAll;
+    if (allStop) allStop.onclick = stopAll;
+    if (allCopy) allCopy.onclick = function () { return copyReport("bench-all"); };
     bShort.onclick = function () { run("short"); };
     bLong.onclick = function () { run("long"); };
     bCopy.onclick = copyAll;

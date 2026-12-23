@@ -15,6 +15,7 @@
 # но отмена — это отказ от файла: .part удаляется (в т.ч. при ошибке места во время записи).
 # =============================================================================
 import hashlib
+import importlib.util
 import glob
 import json
 import os
@@ -28,6 +29,11 @@ import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+# Load the adjacent module also when this file is imported by the offline tests.
+_diag_spec = importlib.util.spec_from_file_location("restrata_diagnostic_jobs", os.path.join(os.path.dirname(__file__), "diagnostic_jobs.py"))
+_diag_module = importlib.util.module_from_spec(_diag_spec)
+_diag_spec.loader.exec_module(_diag_module)
+DIAGNOSTICS = _diag_module.DiagnosticJobs()
 
 MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
 PORT = int(os.environ.get("DOWNLOADER_PORT", "8091"))
@@ -611,6 +617,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             self._json(401, {"error": {"message": "нужен API-ключ"}})
             return
+        if self.path.split("?")[0] == "/api/downloads/diagnostics":
+            self._json(200, DIAGNOSTICS.snapshot())
+            return
         if self.path.split("?")[0] == "/api/downloads":
             self._json(200, _snapshot())
             return
@@ -627,6 +636,13 @@ class Handler(BaseHTTPRequestHandler):
             spec = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, json.JSONDecodeError):
             self._json(400, {"error": {"message": "bad JSON"}})
+            return
+        if path in ("/api/downloads/diagnostics", "/api/downloads/diagnostics/cancel"):
+            if spec != {}:
+                self._json(400, {"error": {"message": "diagnostics accepts no parameters"}})
+                return
+            ok = DIAGNOSTICS.stop() if path.endswith("/cancel") else DIAGNOSTICS.start()
+            self._json(200 if ok else 409, DIAGNOSTICS.snapshot())
             return
         if path == "/api/downloads/cancel":
             with LOCK:

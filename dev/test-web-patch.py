@@ -356,11 +356,12 @@ eval(fs.readFileSync(process.argv[1], "utf8"));
         print("✓ fix-up: диагностика добавлена в существующую вкладку без дублей")
     else:
         print("✗ fix-up: диагностика не добавлена или дублируется"); bad += 1
-    old_diag = html3.replace(P.BENCH_INTELLIGENCE, "", 1).replace(
+    old_diag = html3.replace(P.BENCH_ALL, "", 1).replace(P.BENCH_INTELLIGENCE, "", 1).replace(
         '          <button class="st-btn" id="bench-quality-stop" type="button" disabled>Остановить</button>\n', "", 1)
     migrated = P.patch_index(old_diag, [])
     migrated_twice = P.patch_index(migrated, [])
-    if (migrated_twice.count('id="bench-intelligence-card"') != 1 or
+    if (migrated_twice.count('id="bench-all-card"') != 1 or
+            migrated_twice.count('id="bench-intelligence-card"') != 1 or
             migrated_twice.count('id="bench-quality-stop"') != 1):
         print("✗ diagnostic upgrade must add exactly one card and stop button"); bad += 1
     else:

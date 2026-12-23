@@ -94,6 +94,7 @@ jobs:
           python3 dev/test-nemotron-tokenizer-compare.py
           python3 dev/test-vision-download.py
           python3 dev/test-downloader.py
+          python3 dev/test-diagnostic-jobs.py
           python3 dev/test-patch-server.py
           node dev/smoke-panel.js
           node dev/test-model-diagnostics.js
@@ -134,6 +135,7 @@ jobs:
           python3 dev/test-nemotron-chat.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
           python3 dev/test-nemotron-routes.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
           python3 dev/test-nemotron-engine-draft.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-fixture-run.py /tmp/poly-mamba2
           python3 dev/test-nemotron-hip-syntax.py /tmp/poly-mamba2
           python3 dev/test-nemotron-layout-cli.py /tmp/poly-mamba2
           python3 dev/test-nemotron-weights.py /tmp/poly-mamba2
@@ -247,9 +249,14 @@ jobs:
             test -L /usr/local/bin/strata-poly
             test -x /usr/local/bin/tune_rocblas_poly
             test -f /workspace/downloader.py
+            test -f /workspace/diagnostic_jobs.py
+            test -x /workspace/restrata-tests/dev/nemotron-fixture-run.py
+            test -f /workspace/restrata-tests/engine-reference/nemotron_layout.py
+            test -f /workspace/terminal/tools/gguf_reader.py
             test -f /workspace/patch-server-downloads.py
             test -f /workspace/terminal/serve/web/model-diagnostics.js
             grep -q 'bench-intelligence' /workspace/terminal/serve/web/index.html
+            grep -q 'bench-all' /workspace/terminal/serve/web/index.html
             grep -q 'dl-card' /workspace/terminal/serve/web/index.html
             python3 -c '"'"'import importlib.util; s=importlib.util.spec_from_file_location("dl", "/workspace/downloader.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.PRESETS["gemma4"]["repo"].startswith("andyjack/")'"'"'
             LD_LIBRARY_PATH=/opt/rocm/lib ldd /usr/local/bin/restrata

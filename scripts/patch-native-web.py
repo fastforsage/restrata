@@ -290,6 +290,20 @@ BENCH_QUALITY = (
     '        </div>\n'
 )
 
+BENCH_ALL = (
+    '        <div class="st-card" id="bench-all-card">\n'
+    '          <h3>Полная диагностика</h3>\n'
+    '          <p class="muted small">Синтетические GPU-тесты и проверки текущей модели. '
+    'Нагружает GPU и может замедлить работающую модель. Временный разреженный файл имеет логический размер 18,9 ГБ. '
+    'Без выгрузки модели; неподдержанные проверки отмечаются SKIP.</p>\n'
+    '          <button class="st-btn st-btn--primary" id="bench-all" type="button">Запустить все проверки</button> '
+    '          <button class="st-btn" id="bench-all-stop" type="button" disabled>Остановить</button> '
+    '          <button class="st-btn" id="bench-all-copy" type="button" disabled>Копировать отчёт</button>\n'
+    '          <p class="muted small" id="bench-all-status" aria-live="polite"></p>\n'
+    '          <textarea id="bench-all-report" readonly rows="18" style="width:100%;box-sizing:border-box" aria-label="Полный отчёт"></textarea>\n'
+    '        </div>\n'
+)
+
 BENCH_INTELLIGENCE = (
     '        <div class="st-card" id="bench-intelligence-card">\n'
     '          <h3>Мини-тест рассуждения</h3>\n'
@@ -510,6 +524,13 @@ def patch_index(html: str, done: list[str]) -> str:
             _step(done, "index.html: диагностика модели в Benchmark")
         else:
             _skip(done, "диагностика модели (не найден bench-status)")
+    if 'id="view-benchmark"' in html and 'id="bench-all-card"' not in html:
+        anchor = '        <p class="muted small" id="bench-status" hidden></p>'
+        if anchor in html:
+            html = html.replace(anchor, BENCH_ALL + anchor, 1)
+            _step(done, "index.html: полная диагностика в Benchmark")
+        else:
+            _skip(done, "полная диагностика (не найден bench-status)")
     # установки после PR #38: карточка скачивания была скрыта до успешного
     # опроса — показываем её всегда (сообщение о недоступности — в dl-msg)
     if 'id="dl-card" hidden' in html:
