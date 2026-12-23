@@ -64,6 +64,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert dl._vision_path('inkling') != dl._vision_path('gemma4')
     assert dl._vision_path('ornith') == dl._vision_path('ornith-mini')
     assert 'granite4' not in dl.VISION_PROJECTORS and 'flint' not in dl.VISION_PROJECTORS
+    assert dl.VISION_PROJECTORS['medgemma2'] == ('ggml-org/medgemma-2-26B-A4B-it-GGUF', 'mmproj-medgemma-2-26B-A4B-it-BF16.gguf', 1194828000, 'f773d51c2cfb97e63503b08d4d4854eb0391c46f393ef9bff2faa35b56ffbe8b')
+    assert dl._vision_path('medgemma2') != dl._vision_path('gemma4')
     assert dl.VISION_PROJECTORS['gemma4'] == ('andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF', 'mmproj-BF16.gguf', 1194828320, 'e8c4e3fff73b2ecd5435e327a2d9a915cb3ab0c27dc8f100daae5ff6b36a8563')
     assert 'qwen36' not in dl.PRESETS and 'ornith-mini' not in dl.PRESETS
     # The Huihui projector must attach only to the exact Huihui GGUF config.
@@ -79,4 +81,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert saved['vision']['model'] == str(gemma)
     assert saved['vision']['mmproj'] == dl._vision_path('gemma4')
     assert 'vision' not in json.loads(other_cfg.read_text())
+    med = Path(dl.MODELS_DIR) / dl.PRESETS['medgemma2']['file']
+    med.write_bytes(b'fake medgemma GGUF')
+    med_cfg = Path(dl.WORK_DIR) / 'strata-medgemma.json'
+    med_cfg.write_text(json.dumps({'args': ['--model', str(med)]}))
+    before = gemma_cfg.read_bytes()
+    with patch.object(dl, '_ensure_model_config'):
+        dl._attach_vision('medgemma2', dl._vision_path('medgemma2'))
+    assert json.loads(med_cfg.read_text())['vision']['mmproj'] == dl._vision_path('medgemma2')
+    assert gemma_cfg.read_bytes() == before
+
 print('Vision projector isolation, verification and configuration tests passed')

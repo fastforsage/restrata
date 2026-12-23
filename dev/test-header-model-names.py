@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
     checks = '''
 const assert = require('assert');
 for (const [m, expected] of [
+  [{id:'medgemma-2-26b-a4b-it-q6_k'}, 'MedGemma 2'],
   [{id:'huihui-gemma-4-26b-a4b-it-abliterated-q4_k_m'}, 'Gemma 4'],
   [{id:'leanqwen-35b-a3b-q4_k_m'}, 'LeanQwen (Qwen4)'],
   [{id:'qwen38-27b-q4_k_m'}, 'PPLX'],

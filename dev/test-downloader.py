@@ -108,7 +108,7 @@ def main():
         code, d = api("GET", "/api/downloads")
         pres = d.get("presets", {})
         o, k = pres.get("ornith", {}), pres.get("kat", {})
-        ok = (code == 200 and len(pres) == 13 and not d["busy"]
+        ok = (code == 200 and len(pres) == 14 and not d["busy"]
               and d.get("disk_free_gb", 0) > 0 and d.get("disk_total_gb", 0) > d["disk_free_gb"]
               and o.get("exists") is True and k.get("exists") is False
               and o.get("title") == "Ornith-1.5 APEX-MTP-I Quality" and o.get("quant") == "4–6 bit"
@@ -122,6 +122,11 @@ def main():
               and pres.get("gemma4", {}).get("base") == "Gemma426B-A4B"
               and pres.get("gemma4", {}).get("repo") == "andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF"
               and pres.get("gemma4", {}).get("file") == "Huihui-gemma-4-26B-A4B-it-abliterated-Q4_K_M.gguf"
+              and pres.get("medgemma2", {}).get("repo") == "ggml-org/medgemma-2-26B-A4B-it-GGUF"
+              and pres.get("medgemma2", {}).get("file") == "medgemma-2-26B-A4B-it-Q6_K.gguf"
+              and pres.get("medgemma2", {}).get("bytes") == 23172478016
+              and pres.get("medgemma2", {}).get("sha256") == "5a524cf55b5e6af0c4536ce26bd8ba1963a71e8d3aa8e7fb96c4ffaef6d5d28f"
+              and pres.get("medgemma2", {}).get("projector", {}).get("bytes") == 1194828000
               and pres.get("pplx", {}).get("repo") == "perplexity-ai/pplx-computer-qwen-3-8-27b-dflash2-gguf-20260826"
               and pres.get("pplx", {}).get("file") == "qwen38-27b-Q4_K_M.gguf"
               and pres.get("pplx", {}).get("mtp") is None
@@ -145,7 +150,7 @@ def main():
               and pres.get("leanqwen", {}).get("bytes") == 36107027744
               and pres.get("leanqwen", {}).get("sha256") == "ff21b58a1aa1c375bbf9a564a4800023114d8d0b3728af99925a241ef9832ca4"
               and pres.get("leanqwen", {}).get("ru") is None)
-        print("✓ статус: 13 пресетов + мета/base/exists, диск free/total" if ok
+        print("✓ статус: 14 пресетов + мета/base/exists, диск free/total" if ok
               else f"✗ статус: {code} {str(d)[:200]}")
         bad += not ok
         # 2b) проверка места ДО старта: заведомо непомещающийся файл → 507, слот не занят

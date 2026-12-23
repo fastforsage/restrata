@@ -709,6 +709,7 @@ HEADER_MODEL_FUNCTION = r'''function restrataHeaderModelName(m) {
   const text = [m.path, m.id, m.display_name].filter(Boolean).join(" ").toLowerCase();
   if (text.includes("flint")) return "Flint 1.1";
   if (text.includes("granite")) return "Granite 4";
+  if (text.includes("medgemma")) return "MedGemma 2";
   if (text.includes("gemma")) return "Gemma 4";
   if (text.includes("inkling")) return "Inkling 2 Mini";
   if (text.includes("leanqwen")) return "LeanQwen (Qwen4)";

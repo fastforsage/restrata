@@ -76,6 +76,19 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(json.loads(cfg.read_text()), original)
         self.assertFalse((self.root / 'custom-tokenizer').exists())
 
+    def test_medgemma_already_present_is_discovered_without_touching_other_config(self):
+        dl.MODELS_DIR = str(self.root)
+        self.addCleanup(setattr, dl, 'MODELS_DIR', '/models')
+        model = Path(dl.MODELS_DIR) / dl.PRESETS['medgemma2']['file']
+        model.write_bytes(b'GGUF')
+        template = Path(dl.WORK_DIR) / 'strata-template.json'
+        before = template.read_bytes()
+        dl._ensure_present_configs()
+        self.wait()
+        config = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json"
+        self.assertEqual(json.loads(config.read_text())['args'][1], str(model))
+        self.assertEqual(before, template.read_bytes())
+
     def test_granite_registration_has_scoped_safe_config(self):
         self.fake_tool()
         granite = self.root / dl.PRESETS['granite4']['file']
@@ -98,7 +111,7 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(json.loads(path.read_text())['custom'], 'keep')
 
     def test_flint_and_gemma_receive_separate_safe_configs(self):
-        for preset, kv in [('flint', 'q8_0'), ('gemma4', 'fp16'), ('pplx', 'fp16')]:
+        for preset, kv in [('flint', 'q8_0'), ('gemma4', 'fp16'), ('medgemma2', 'fp16'), ('pplx', 'fp16')]:
             model = self.root / dl.PRESETS[preset]['file']
             model.write_bytes(b'GGUF')
             dl._ensure_model_config(str(model))

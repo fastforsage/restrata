@@ -100,6 +100,13 @@ PRESETS = {
                "base": "Gemma426B-A4B",
                "title": "Gemma 4 26B-A4B (abliterated)", "quant": "Q4_K_M", "ctx": 131072,
                "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
+    "medgemma2": {"repo": "ggml-org/medgemma-2-26B-A4B-it-GGUF",
+                  "file": "medgemma-2-26B-A4B-it-Q6_K.gguf", "bytes": 23172478016,
+                  "sha256": "5a524cf55b5e6af0c4536ce26bd8ba1963a71e8d3aa8e7fb96c4ffaef6d5d28f",
+                  "min_disk_gb": 26, "size": "23.2 GB",
+                  "note": "Экспериментально: Gemma 4 MoE; запуск, изображения и MI50 не проверены. Не для прямых клинических решений.",
+                  "base": "MedGemma 2 26B-A4B", "title": "MedGemma 2 26B-A4B", "quant": "Q6_K",
+                  "ctx": 8192, "speed": None, "ru": None, "mtp": False, "purpose": "medical"},
     "pplx": {"repo": "perplexity-ai/pplx-computer-qwen-3-8-27b-dflash2-gguf-20260826",
              "file": "qwen38-27b-Q4_K_M.gguf",
              "bytes": None, "sha256": None,
@@ -163,6 +170,7 @@ PRESETS = {
 # repositories call different, incompatible files mmproj-F16.gguf.
 VISION_PROJECTORS = {
     "inkling": ("unsloth/Inkling-2-Mini-GGUF", "mmproj-F16.gguf", 639348160, "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"),
+    "medgemma2": ("ggml-org/medgemma-2-26B-A4B-it-GGUF", "mmproj-medgemma-2-26B-A4B-it-BF16.gguf", 1194828000, "f773d51c2cfb97e63503b08d4d4854eb0391c46f393ef9bff2faa35b56ffbe8b"),
     "gemma4": ("andyjack/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF", "mmproj-BF16.gguf", 1194828320, "e8c4e3fff73b2ecd5435e327a2d9a915cb3ab0c27dc8f100daae5ff6b36a8563"),
     "ornith": ("mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "mmproj.gguf", 899283200, "e277123529451fbcff6d880ad5bd7ada999f9d5e6339ba3639d06c5cef4763b1"),
     "qwen36": ("unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "mmproj-F16.gguf", 899283584, "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160"),
@@ -278,7 +286,7 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
             else:
                 # Each experimental architecture gets conservative independent
                 # settings instead of inheriting another model's 128K/tuning flags.
-                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "pplx", "granite4")}
+                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "medgemma2", "pplx", "granite4")}
                 safe_model = safe_files.get(os.path.basename(dest))
                 if safe_model:
                     cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
@@ -286,7 +294,7 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                            "host": "0.0.0.0", "port": int(os.environ.get("STRATA_PORT", "8085")),
                            "args": ["--model", dest, "--max-context", "131072" if safe_model == "gemma4" else "8192",
                                     "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
-                                    "--kv", "fp16" if safe_model in ("gemma4", "pplx", "granite4") else "q8_0"],
+                                    "--kv", "fp16" if safe_model in ("gemma4", "medgemma2", "pplx", "granite4") else "q8_0"],
                            "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}
                     if safe_model == "granite4":
                         cfg["args"] += ["--window", "1", "--no-draft"]
