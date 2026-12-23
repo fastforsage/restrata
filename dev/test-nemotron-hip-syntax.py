@@ -9,11 +9,13 @@ with tempfile.TemporaryDirectory() as d:
     (d/'hip/hip_runtime.h').write_text(r'''
 #pragma once
 #include <cstddef>
+#define __host__
+#define __device__
 #define __global__
 #define __shared__
 inline void __syncthreads() {}
 struct dim3 { unsigned x; explicit dim3(unsigned n=1):x(n){} };
-extern dim3 blockIdx, blockDim, threadIdx;
+inline dim3 blockIdx, blockDim, threadIdx;
 using hipStream_t=void*; using hipError_t=int;
 constexpr hipError_t hipSuccess=0, hipErrorInvalidValue=1;
 enum hipMemcpyKind { hipMemcpyHostToDevice, hipMemcpyDeviceToHost };
@@ -29,4 +31,7 @@ inline const char* hipGetErrorString(hipError_t) { return "shim"; }
     (d/'hip/hip_fp16.h').write_text('''#pragma once\nstruct __half { unsigned short bits; };\ninline float __half2float(const __half&) { return 0.f; }\n''')
     subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsyntax-only','-I',str(d),
                     str(root/'dev/test-nemotron-moe-hip.cpp')],check=True)
-print('Nemotron HIP prototype host syntax OK; no HIP compilation, GPU or numerical execution')
+    subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-I',str(d),
+                    str(root/'dev/test-nemotron-quant-code.cpp'),'-o',str(d/'codes')],check=True)
+    subprocess.run([str(d/'codes')],check=True)
+print('Nemotron HIP prototype host syntax and quant code tests OK; no HIP compilation or GPU execution')

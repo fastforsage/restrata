@@ -8,6 +8,13 @@
 #include <cmath>
 #include <cstdint>
 namespace restrata::nemotron_hip {
+// A GGML block has two fp16 scale bytes followed by 16 Q4 packed bytes
+// or 32 signed Q8 bytes. Q4 low and high nibbles encode two half-blocks.
+__host__ __device__ inline int quant_code(const std::uint8_t* block,int j,bool q4) {
+    if(q4) return int(j<16 ? (block[2+j]&15) : (block[2+j-16]>>4))-8;
+    const unsigned v=block[2+j];
+    return v<128 ? int(v) : int(v)-256;
+}
 __global__ void matvec_kernel(const std::uint8_t* matrix,const float* input,float* output,
                               int rows,int cols,int block_bytes,bool q4,bool relu2) {
     const int row=int(blockIdx.x), tid=int(threadIdx.x);
@@ -18,8 +25,7 @@ __global__ void matvec_kernel(const std::uint8_t* matrix,const float* input,floa
         const std::uint8_t* b=base+size_t(i/32)*block_bytes;
         const float scale=__half2float(*reinterpret_cast<const __half*>(b));
         const int j=i%32;
-        const int q=q4 ? int(j<16 ? (b[2+j]&15) : (b[2+j-16]>>4))-8
-                       : int(static_cast<std::int8_t>(b[2+j]));
+        const int q=quant_code(b,j,q4);
         sum+=scale*float(q)*input[i];
     }
     __shared__ float partial[256];

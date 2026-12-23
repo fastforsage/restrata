@@ -3,6 +3,7 @@
 #pragma once
 #include "layout.hpp"
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -41,6 +42,16 @@ public:
         const size_t block=t.type==0?1:32, bytes=t.type==0?4:t.type==2?18:34;
         const size_t stride=static_cast<size_t>(t.shape[0]/block)*bytes;
         return {file_.tensor_data(t)+logical*stride,stride};
+    }
+    // Contiguous full matrix or one expert slice, intended for diagnostic
+    // staging. It shares the same lifetime and immutable-file requirement as
+    // row(). Shape and extents have already passed strict layout validation.
+    RowView matrix(const std::string& name, int expert=-1) const {
+        const auto& t=tensor(name);
+        const auto first=row(name,0,expert);
+        const size_t rows=static_cast<size_t>(t.shape[1]);
+        if(rows>std::numeric_limits<size_t>::max()/first.bytes) throw std::runtime_error("Nemotron weights: matrix size overflow");
+        return {first.data,rows*first.bytes};
     }
     // Read only bounded small F32 tensors, preserving GGUF storage order.
     std::vector<float> f32(const std::string& name) const {

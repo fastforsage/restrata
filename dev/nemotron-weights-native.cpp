@@ -15,6 +15,15 @@ int main(int argc,char** argv) {
     std::vector<float> x(2688,1.f);
     assert(restrata::nemotron::q4_dot(a.data,x.data(),x.size())==2688.f);
     assert(restrata::nemotron::q4_dot(b.data,x.data(),x.size())==-2688.f);
+    auto m=w.matrix(name,7), n=w.matrix(name,8);
+    assert(m.bytes==size_t(1856)*1512 && n.bytes==m.bytes);
+    assert(a.data==m.data+3*1512 && b.data==n.data+3*1512 && n.data==m.data+m.bytes);
+    auto attention=w.matrix("blk.5.attn_k.weight");
+    assert(attention.bytes==size_t(256)*2856);
+    assert(w.row("blk.5.attn_k.weight",2).data==attention.data+2*2856);
+    must_fail([&]{w.matrix(name);}); must_fail([&]{w.matrix(name,-2);});
+    must_fail([&]{w.matrix(name,128);}); must_fail([&]{w.matrix("blk.5.attn_k.weight",0);});
+    must_fail([&]{w.matrix("output_norm.weight");});
     auto q=w.row("blk.5.attn_k.weight",2);
     assert(q.bytes==2856 && restrata::nemotron::q8_dot(q.data,x.data(),x.size())==2688.f);
     auto vec=w.f32("blk.0.ssm_a");
