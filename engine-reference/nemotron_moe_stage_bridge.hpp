@@ -5,7 +5,7 @@
 #include "../poly-nemotron/stream_moe.hpp"
 namespace restrata::nemotron_hip {
 inline hipError_t stage_plan(StagedMoe& staging,const restrata::nemotron::MoePlan& plan) {
-    if(plan.experts.size()!=6) { staging.discard(); return hipErrorInvalidValue; }
+    if(!plan.owner || plan.layer<0 || plan.layer>=52 || plan.experts.size()!=6) { staging.discard(); return hipErrorInvalidValue; }
     std::array<HostExpert,6> host{};
     for(size_t i=0;i<host.size();++i) {
         const auto& e=plan.experts[i];

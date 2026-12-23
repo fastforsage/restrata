@@ -165,7 +165,7 @@ static void moe_lightning_sparse() {
         auto* n=negative.data()+size_t(j)*18; n[1]=0x3c; std::fill(n+2,n+18,std::uint8_t(0x77));
     }
     down[1]=0x3c; down[2]=0x89; std::fill(down.begin()+3,down.begin()+18,std::uint8_t(0x88));
-    restrata::nemotron::MoePlan plan{{shared_up.data(),shared_up.size()},
+    restrata::nemotron::MoePlan plan{1,&shared_up,{shared_up.data(),shared_up.size()},
                                     {shared_down.data(),shared_down.size()},{}};
     for(int i=0;i<N;++i) {
         const auto& up=i%2?negative:positive;
@@ -173,11 +173,12 @@ static void moe_lightning_sparse() {
     }
     nh::CachedMoe cache(12,2); check(cache.allocate());
     for(int turn=0;turn<3;++turn) {
-        const int layer=turn==1?2:1;
+        const int layer=turn==1?3:1;
         // Third turn hits the resident matrix but changes its routing weight.
         if(turn==2) plan.experts[0].selection.weight=0.f;
         const float expected=1.f+weight_sum-(turn==2?0.1f:0.f);
-        check(cache.stage(layer,plan));
+        plan.layer=layer; // same synthetic payload intentionally used for both layers
+        check(cache.stage(plan));
         check(cache.run(static_cast<float*>(dx.p),static_cast<float*>(dy.p),static_cast<float*>(dsm.p),
                         static_cast<float*>(dem.p),static_cast<float*>(deo.p),nullptr));
         check(hipMemcpy(got.data(),dy.p,E*sizeof(float),hipMemcpyDeviceToHost));

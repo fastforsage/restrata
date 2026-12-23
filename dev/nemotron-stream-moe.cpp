@@ -12,7 +12,7 @@ int main(int argc,char** argv) {
     auto plan=restrata::nemotron::plan_moe(w,1,x,[](size_t n,const auto& fn) {
         for(size_t i=0;i<n;++i) fn(i);
     });
-    assert(plan.experts.size()==6);
+    assert(plan.layer==1 && plan.owner==&w && plan.experts.size()==6);
     assert(plan.shared_up.bytes==size_t(3712)*2856 && plan.shared_down.bytes==size_t(2688)*3944);
     float sum=0.f;
     for(size_t k=0;k<6;++k) {

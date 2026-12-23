@@ -11,6 +11,9 @@ int main(int argc,char** argv) {
     auto plan=restrata::nemotron::plan_moe(w,1,x,[](size_t n,const auto& fn) {
         for(size_t i=0;i<n;++i) fn(i);
     });
+    assert(plan.layer==1 && plan.owner==&w);
+    auto plan2=plan; plan2.layer=3;
+    auto plan3=plan; plan3.layer=6;
     restrata::nemotron_hip::StagedMoe stage;
     assert(restrata::nemotron_hip::stage_plan(stage,plan)==hipSuccess);
     size_t expected=plan.shared_up.bytes+plan.shared_down.bytes;
@@ -22,7 +25,15 @@ int main(int argc,char** argv) {
     same(plan.shared_up); same(plan.shared_down);
     for(auto& e:plan.experts) { same(e.up); same(e.down); }
     assert(off==expected);
-    auto invalid=plan; invalid.experts.pop_back();
+    auto invalid=plan; invalid.owner=nullptr;
+    assert(restrata::nemotron_hip::stage_plan(stage,invalid)==hipErrorInvalidValue);
+    assert(stage.bytes()==0 && fake_allocs==0);
+    assert(restrata::nemotron_hip::stage_plan(stage,plan)==hipSuccess);
+    invalid=plan; invalid.layer=-1;
+    assert(restrata::nemotron_hip::stage_plan(stage,invalid)==hipErrorInvalidValue);
+    assert(stage.bytes()==0 && fake_allocs==0);
+    assert(restrata::nemotron_hip::stage_plan(stage,plan)==hipSuccess);
+    invalid=plan; invalid.experts.pop_back();
     assert(restrata::nemotron_hip::stage_plan(stage,invalid)==hipErrorInvalidValue);
     // Invalid plans discard the prior stage to prevent accidental stale use.
     assert(stage.bytes()==0 && fake_allocs==0);
@@ -37,7 +48,7 @@ int main(int argc,char** argv) {
         fake_fail_malloc=1; assert(cache.allocate()==hipErrorOutOfMemory); fake_fail_malloc=0;
         assert(cache.allocate()==hipSuccess && cache.bytes()==expected && fake_allocs==1);
         assert(cache.allocate()==hipErrorInvalidValue && fake_allocs==1);
-        fake_copies=0; assert(cache.stage(1,plan)==hipSuccess && fake_copies==14);
+        fake_copies=0; assert(cache.stage(plan)==hipSuccess && fake_copies==14);
         const auto* device=static_cast<const std::uint8_t*>(fake_last);
         size_t offset=0;
         auto check_copied=[&](const auto& view) {
@@ -46,10 +57,15 @@ int main(int argc,char** argv) {
         check_copied(plan.shared_up); check_copied(plan.shared_down);
         for(const auto& expert:plan.experts) { check_copied(expert.up); check_copied(expert.down); }
         assert(offset==expected);
-        fake_copies=0; assert(cache.stage(1,plan)==hipSuccess && fake_copies==0);
+        fake_copies=0; assert(cache.stage(plan)==hipSuccess && fake_copies==0);
+        auto wrong_owner=plan; wrong_owner.owner=&cache;
+        assert(cache.stage(wrong_owner)==hipErrorInvalidValue && fake_copies==0);
+        wrong_owner.owner=nullptr;
+        assert(cache.stage(wrong_owner)==hipErrorInvalidValue && fake_copies==0);
+        assert(cache.stage(plan)==hipSuccess && fake_copies==0);
         auto changed=plan; changed.experts[0].selection.index=0;
         changed.experts[0].up=w.matrix("blk.1.ffn_up_exps.weight",0);
-        fake_copies=0; assert(cache.stage(1,changed)==hipSuccess && fake_copies==2);
+        fake_copies=0; assert(cache.stage(changed)==hipSuccess && fake_copies==2);
         // The oldest slot was replaced; all later requested hits stayed put.
         offset=plan.shared_up.bytes+plan.shared_down.bytes;
         check_copied(changed.experts[0].up); check_copied(changed.experts[0].down);
@@ -57,32 +73,32 @@ int main(int argc,char** argv) {
             check_copied(plan.experts[i].up); check_copied(plan.experts[i].down);
         }
         assert(offset==expected);
-        fake_copies=0; assert(cache.stage(2,plan)==hipSuccess && fake_copies==14);
+        fake_copies=0; assert(cache.stage(plan2)==hipSuccess && fake_copies==14);
         auto bad=plan; bad.experts[0].selection.weight=-1;
-        assert(cache.stage(1,bad)==hipErrorInvalidValue);
+        assert(cache.stage(bad)==hipErrorInvalidValue);
         bad=plan; bad.experts[0].selection.index=bad.experts[1].selection.index;
-        assert(cache.stage(1,bad)==hipErrorInvalidValue);
+        assert(cache.stage(bad)==hipErrorInvalidValue);
         bad=plan; bad.experts[0].selection.index=128;
-        assert(cache.stage(1,bad)==hipErrorInvalidValue);
+        assert(cache.stage(bad)==hipErrorInvalidValue);
         float v=0; assert(cache.run(&v,&v,&v,&v,&v,nullptr)==hipErrorInvalidValue);
-        assert(cache.stage(1,plan)==hipSuccess);
+        assert(cache.stage(plan)==hipSuccess);
         fake_copies=0; fake_fail_copy=3;
-        assert(cache.stage(2,plan)==hipErrorUnknown);
+        assert(cache.stage(plan2)==hipErrorUnknown);
         fake_fail_copy=0;
         // A partial overwrite poisons the object; it must not be reused.
-        assert(cache.stage(1,plan)==hipErrorInvalidValue);
+        assert(cache.stage(plan)==hipErrorInvalidValue);
         assert(cache.run(&v,&v,&v,&v,&v,nullptr)==hipErrorInvalidValue);
     }
     assert(fake_allocs==0);
     {
         CachedMoe cache(6); assert(cache.allocate()==hipSuccess);
-        assert(cache.stage(1,plan)==hipSuccess);
+        assert(cache.stage(plan)==hipSuccess);
         float v=0;
         // Fake launch does not execute GPU work. A failed sync poisons reuse.
         fake_sync_result=hipErrorUnknown;
         assert(cache.run(&v,&v,&v,&v,&v,nullptr)==hipErrorUnknown);
         fake_sync_result=hipSuccess;
-        assert(cache.stage(1,plan)==hipErrorInvalidValue);
+        assert(cache.stage(plan)==hipErrorInvalidValue);
     }
     assert(fake_allocs==0);
     // Two shared slots plus twelve expert slots retain both layer sets. The
@@ -90,13 +106,13 @@ int main(int argc,char** argv) {
     {
         CachedMoe cache(12,2); assert(cache.allocate()==hipSuccess);
         assert(cache.bytes()==2*expected);
-        fake_copies=0; assert(cache.stage(1,plan)==hipSuccess && fake_copies==14);
-        fake_copies=0; assert(cache.stage(2,plan)==hipSuccess && fake_copies==14);
-        fake_copies=0; assert(cache.stage(1,plan)==hipSuccess && fake_copies==0);
-        fake_copies=0; assert(cache.stage(2,plan)==hipSuccess && fake_copies==0);
+        fake_copies=0; assert(cache.stage(plan)==hipSuccess && fake_copies==14);
+        fake_copies=0; assert(cache.stage(plan2)==hipSuccess && fake_copies==14);
+        fake_copies=0; assert(cache.stage(plan)==hipSuccess && fake_copies==0);
+        fake_copies=0; assert(cache.stage(plan2)==hipSuccess && fake_copies==0);
         // Third layer evicts least-recently-used shared and expert entries.
-        fake_copies=0; assert(cache.stage(3,plan)==hipSuccess && fake_copies==14);
-        fake_copies=0; assert(cache.stage(2,plan)==hipSuccess && fake_copies==0);
+        fake_copies=0; assert(cache.stage(plan3)==hipSuccess && fake_copies==14);
+        fake_copies=0; assert(cache.stage(plan2)==hipSuccess && fake_copies==0);
     }
     assert(fake_allocs==0);
     std::cout<<"Synthetic GGUF route and mocked staging: OK; no GPU tested\n";

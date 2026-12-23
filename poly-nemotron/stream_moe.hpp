@@ -23,7 +23,12 @@ inline float read_f32_le(const std::uint8_t* b) {
 // own the file, allocate GPU memory, copy bytes, or synchronize a stream.
 // The file must not be changed/truncated and w must outlive every view/copy.
 struct ExpertSlice { Selected selection; RowView up, down; };
-struct MoePlan { RowView shared_up, shared_down; std::vector<ExpertSlice> experts; };
+struct MoePlan {
+    int layer;
+    const void* owner; // identity only; WeightsView must outlive the cache and all borrowed views
+    RowView shared_up, shared_down;
+    std::vector<ExpertSlice> experts;
+};
 
 // Runner must call each index once and join before returning, matching
 // Engine::on_threads. Exceptions cannot escape its worker callback.
@@ -48,7 +53,7 @@ inline MoePlan plan_moe(const WeightsView& w, int layer, const std::vector<float
     });
     if(failure) std::rethrow_exception(failure);
     const auto selected=route(logits,bias,used);
-    MoePlan plan{w.matrix(p+"ffn_up_shexp.weight"),w.matrix(p+"ffn_down_shexp.weight"),{}};
+    MoePlan plan{layer,&w,w.matrix(p+"ffn_up_shexp.weight"),w.matrix(p+"ffn_down_shexp.weight"),{}};
     if(plan.shared_up.bytes!=shared*(embedding/32)*34 || plan.shared_down.bytes!=embedding*(shared/32)*34)
         throw std::runtime_error("Nemotron MoE: bad shared matrix size");
     plan.experts.reserve(used);

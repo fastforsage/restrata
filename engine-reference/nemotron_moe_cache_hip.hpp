@@ -2,6 +2,8 @@
 // engine backend. Requires the caller to select the same HIP device throughout.
 // A cache belongs to one immutable GGUF/WeightsView for its entire lifetime;
 // layer/expert keys are not sufficient to distinguish different model files.
+// The cache compares the WeightsView identity, which must remain alive for the
+// cache lifetime; pointer reuse after destruction cannot be detected.
 #pragma once
 #include "nemotron_expert_cache.hpp"
 #include "nemotron_moe_stage_bridge.hpp"
@@ -18,6 +20,7 @@ class CachedMoe {
     size_t capacity_, shared_capacity_;
     restrata::nemotron::ExpertCachePolicy policy_;
     std::uint8_t* buffer_=nullptr;
+    const void* owner_=nullptr; // identity only; never dereferenced
     bool ready_=false, poisoned_=false;
     std::array<int,23> shared_layers_{};  // -1 is empty
     std::array<size_t,23> shared_order_{}; // least to most recent
@@ -46,9 +49,11 @@ public:
     // synchronous. A failed/partial copy invalidates every placement and the
     // shared matrices and poisons the cache; a failed HIP context must be
     // handled by the caller before freeing this object or creating another.
-    hipError_t stage(int layer,const restrata::nemotron::MoePlan& plan) {
+    hipError_t stage(const restrata::nemotron::MoePlan& plan) {
         ready_=false;
-        if(!buffer_ || poisoned_ || layer<0 || layer>=52 || plan.experts.size()!=6 ||
+        const int layer=plan.layer;
+        if(!buffer_ || poisoned_ || !plan.owner || (owner_ && owner_!=plan.owner) ||
+           layer<0 || layer>=52 || plan.experts.size()!=6 ||
            !plan.shared_up.data || plan.shared_up.bytes!=kSharedUp ||
            !plan.shared_down.data || plan.shared_down.bytes!=kSharedDown) return hipErrorInvalidValue;
         std::vector<restrata::nemotron::ExpertKey> keys;
@@ -94,7 +99,7 @@ public:
             auto it=std::find(first,last,shared_slot);
             if(it==last) { poisoned_=true; return hipErrorUnknown; }
             std::rotate(it,it+1,last);
-            active_shared_=shared_slot; ready_=true;
+            owner_=plan.owner; active_shared_=shared_slot; ready_=true;
             return hipSuccess;
         } catch(const std::bad_alloc&) { return hipErrorOutOfMemory; }
           catch(const std::invalid_argument&) { return hipErrorInvalidValue; }
