@@ -43,8 +43,12 @@ inline const char* hipGetErrorString(hipError_t) { return "shim"; }
     do { (void)(grid); (void)(block); (void)(shared); (void)(stream); if (false) kernel(__VA_ARGS__); } while(0)
 ''')
     (d/'hip/hip_fp16.h').write_text('''#pragma once\nstruct __half { unsigned short bits; };\ninline float __half2float(const __half&) { return 0.f; }\n''')
-    subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsyntax-only','-I',str(d),
-                    str(root/'dev/test-nemotron-moe-hip.cpp')],check=True)
+    # The full GPU test includes the GGUF-backed cache bridge and therefore
+    # requires PolyStrata headers; the other standalone tests do not.
+    if len(sys.argv)>1:
+        poly=Path(sys.argv[1]).resolve()
+        subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsyntax-only','-I',str(d),
+                        '-I',str(poly/'engine/include'),str(root/'dev/test-nemotron-moe-hip.cpp')],check=True)
     subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-I',str(d),
                     str(root/'dev/test-nemotron-quant-code.cpp'),'-o',str(d/'codes')],check=True)
     subprocess.run([str(d/'codes')],check=True)
@@ -58,7 +62,7 @@ inline const char* hipGetErrorString(hipError_t) { return "shim"; }
         if len(sys.argv)!=2: raise SystemExit('usage: test-nemotron-hip-syntax.py [PolyStrata checkout]')
         poly=Path(sys.argv[1]).resolve()
         subprocess.run(['c++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-pthread',
-                        '-I',str(d),'-I',str(poly/'engine/include'),
+                        '-fsanitize=undefined','-fno-sanitize-recover=all','-I',str(d),'-I',str(poly/'engine/include'),
                         str(root/'dev/nemotron-stage-plan.cpp'),'-o',str(d/'plan')],check=True)
         subprocess.run([sys.executable,str(root/'dev/test-nemotron-stage-plan.py'),str(d/'plan'),str(poly)],check=True)
 print('Nemotron HIP prototype host syntax, quant code and invalid-input and mocked staging tests OK; no HIP compilation or GPU execution')

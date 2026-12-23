@@ -1,5 +1,5 @@
 // Opt-in synthetic GPU test; no model or service. Compiled in the image only.
-#include "../engine-reference/nemotron_moe_stage_hip.hpp"
+#include "../engine-reference/nemotron_moe_cache_hip.hpp"
 #include "../poly-nemotron/quant_moe.hpp"
 #include <cmath>
 #include <cstdint>
@@ -156,6 +156,31 @@ static void moe_lightning_sparse() {
     }
     for(int i=1;i<E;++i) if(!std::isfinite(got[i]) || got[i]!=0.f) {
         std::cerr<<"Full-shape sparse MoE unexpected output at "<<i<<'\n'; std::exit(1);
+    }
+    // Independent cache path: same synthetic matrices through a host plan,
+    // with a second staging of identical keys to exercise resident hits.
+    auto positive=zero_matrix(H,E,true),negative=zero_matrix(H,E,true),down=zero_matrix(E,H,true);
+    for(int j=0;j<E/32;++j) {
+        auto* p=positive.data()+size_t(j)*18; p[1]=0x3c; std::fill(p+2,p+18,std::uint8_t(0x99));
+        auto* n=negative.data()+size_t(j)*18; n[1]=0x3c; std::fill(n+2,n+18,std::uint8_t(0x77));
+    }
+    down[1]=0x3c; down[2]=0x89; std::fill(down.begin()+3,down.begin()+18,std::uint8_t(0x88));
+    restrata::nemotron::MoePlan plan{{shared_up.data(),shared_up.size()},
+                                    {shared_down.data(),shared_down.size()},{}};
+    for(int i=0;i<N;++i) {
+        const auto& up=i%2?negative:positive;
+        plan.experts.push_back({{size_t(i),float(i+1)/10.f},{up.data(),up.size()},{down.data(),down.size()}});
+    }
+    nh::CachedMoe cache(6); check(cache.allocate());
+    for(int turn=0;turn<2;++turn) {
+        check(cache.stage(1,plan));
+        check(cache.run(static_cast<float*>(dx.p),static_cast<float*>(dy.p),static_cast<float*>(dsm.p),
+                        static_cast<float*>(dem.p),static_cast<float*>(deo.p),nullptr));
+        check(hipMemcpy(got.data(),dy.p,E*sizeof(float),hipMemcpyDeviceToHost));
+        if(!std::isfinite(got[0]) || std::abs(got[0]-(1.f+weight_sum))>0.002f) {
+            std::cerr<<"Cached sparse MoE GPU="<<got[0]<<" expected="<<(1.f+weight_sum)<<'\n'; std::exit(1);
+        }
+        for(int i=1;i<E;++i) if(!std::isfinite(got[i]) || got[i]!=0.f) std::exit(1);
     }
 }
 int main() {

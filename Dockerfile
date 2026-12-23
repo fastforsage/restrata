@@ -111,7 +111,7 @@ RUN set -eux; \
     /opt/rocm/bin/hipcc -O2 -std=c++17 --offload-arch=gfx906 \
       /workspace/dev/test-mamba2-hip.cpp -o /workspace/build-poly/restrata-mamba2-hip-test; \
     test -x /workspace/build-poly/restrata-mamba2-hip-test; \
-    /opt/rocm/bin/hipcc -O2 -std=c++17 --offload-arch=gfx906 \
+    /opt/rocm/bin/hipcc -O2 -std=c++17 --offload-arch=gfx906 -I/workspace/engine/include \
       /workspace/dev/test-nemotron-moe-hip.cpp -o /workspace/build-poly/restrata-nemotron-moe-hip-test; \
     test -x /workspace/build-poly/restrata-nemotron-moe-hip-test
 
