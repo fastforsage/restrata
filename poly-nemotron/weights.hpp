@@ -5,6 +5,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace restrata::nemotron {
@@ -12,13 +13,18 @@ struct RowView { const std::uint8_t* data; size_t bytes; };
 class WeightsView {
     strata::GgufFile file_;
     NativeLayout layout_;
+    std::unordered_map<std::string,const strata::TensorInfo*> tensors_;
     const strata::TensorInfo& tensor(const std::string& name) const {
-        const auto* t=file_.find(name);
-        if(!t) throw std::runtime_error("Nemotron weights: unknown tensor "+name);
-        return *t;
+        const auto it=tensors_.find(name);
+        if(it==tensors_.end()) throw std::runtime_error("Nemotron weights: unknown tensor "+name);
+        return *it->second;
     }
 public:
-    explicit WeightsView(const std::string& path) : file_(path), layout_(validate_layout(file_)) {}
+    explicit WeightsView(const std::string& path) : file_(path), layout_(validate_layout(file_)) {
+        tensors_.reserve(file_.tensors().size());
+        for(const auto& t:file_.tensors())
+            if(!tensors_.emplace(t.name,&t).second) throw std::runtime_error("Nemotron weights: duplicate tensor "+t.name);
+    }
     // Views become invalid when this object is destroyed. As with the upstream
     // mmap reader, modifying/truncating the file concurrently is unsafe.
     const NativeLayout& layout() const { return layout_; }

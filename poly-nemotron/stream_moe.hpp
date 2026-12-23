@@ -30,6 +30,9 @@ inline std::vector<float> stream_moe_parallel(const WeightsView& w, int layer, c
     for(float v:x) if(!std::isfinite(v)) throw std::invalid_argument("Nemotron MoE: nonfinite input");
     const auto p="blk."+std::to_string(layer)+".";
     auto bias=w.f32(p+"exp_probs_b.bias");
+    const auto router_name=p+"ffn_gate_inp.weight", shared_up=p+"ffn_up_shexp.weight",
+               shared_down=p+"ffn_down_shexp.weight", expert_up=p+"ffn_up_exps.weight",
+               expert_down=p+"ffn_down_exps.weight";
     auto parallel=[&](size_t n, const auto& body) {
         std::exception_ptr failure;
         std::mutex lock;
@@ -41,7 +44,7 @@ inline std::vector<float> stream_moe_parallel(const WeightsView& w, int layer, c
     };
     std::vector<float> logits(n_experts);
     parallel(n_experts,[&](size_t e) {
-        const auto row=w.row(p+"ffn_gate_inp.weight",e);
+        const auto row=w.row(router_name,e);
         if(row.bytes!=embedding*4) throw std::runtime_error("Nemotron MoE: bad router row");
         for(size_t j=0;j<embedding;j++) logits[e]+=read_f32_le(row.data+4*j)*x[j];
     });
@@ -49,12 +52,12 @@ inline std::vector<float> stream_moe_parallel(const WeightsView& w, int layer, c
     // Q8_0 shared branch is independent and is not multiplied by routed scale.
     std::vector<float> mid_shared(shared), result(embedding);
     parallel(shared,[&](size_t i) {
-        auto row=w.row(p+"ffn_up_shexp.weight",i);
+        auto row=w.row(shared_up,i);
         mid_shared[i]=q8_dot(row.data,x.data(),embedding);
     });
     relu_squared(mid_shared);
     parallel(embedding,[&](size_t i) {
-        auto row=w.row(p+"ffn_down_shexp.weight",i);
+        auto row=w.row(shared_down,i);
         result[i]=q8_dot(row.data,mid_shared.data(),shared);
     });
     // The ordinary CPU reference performs up -> ReLU² -> down for each picked
@@ -62,12 +65,12 @@ inline std::vector<float> stream_moe_parallel(const WeightsView& w, int layer, c
     std::vector<float> mid(hidden);
     for(const auto& selection:chosen) {
         parallel(hidden,[&](size_t i) {
-            auto row=w.row(p+"ffn_up_exps.weight",i,static_cast<int>(selection.index));
+            auto row=w.row(expert_up,i,static_cast<int>(selection.index));
             mid[i]=q4_dot(row.data,x.data(),embedding);
         });
         relu_squared(mid);
         parallel(embedding,[&](size_t i) {
-            auto row=w.row(p+"ffn_down_exps.weight",i,static_cast<int>(selection.index));
+            auto row=w.row(expert_down,i,static_cast<int>(selection.index));
             result[i]+=selection.weight*q4_dot(row.data,mid.data(),hidden);
         });
     }
