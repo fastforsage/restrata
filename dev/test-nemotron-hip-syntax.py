@@ -22,11 +22,13 @@ inline dim3 blockIdx, blockDim, threadIdx;
 using hipStream_t=void*; using hipError_t=int;
 constexpr hipError_t hipSuccess=0, hipErrorInvalidValue=1, hipErrorOutOfMemory=2, hipErrorUnknown=3;
 inline int fake_allocs=0, fake_copies=0, fake_fail_copy=0, fake_fail_malloc=0, fake_sync=0;
+inline int fake_malloc_calls=0, fake_fail_malloc_at=0;
 inline hipError_t fake_launch_error=hipSuccess, fake_sync_result=hipSuccess;
 inline void* fake_last=nullptr;
 enum hipMemcpyKind { hipMemcpyHostToDevice, hipMemcpyDeviceToHost };
 inline hipError_t hipMalloc(void** p,std::size_t n) {
-    if(fake_fail_malloc) return hipErrorOutOfMemory;
+    ++fake_malloc_calls;
+    if(fake_fail_malloc || (fake_fail_malloc_at && fake_malloc_calls==fake_fail_malloc_at)) return hipErrorOutOfMemory;
     *p=std::malloc(n); if(!*p) return hipErrorOutOfMemory;
     fake_last=*p; ++fake_allocs; return hipSuccess;
 }
@@ -62,7 +64,7 @@ inline const char* hipGetErrorString(hipError_t) { return "shim"; }
         if len(sys.argv)!=2: raise SystemExit('usage: test-nemotron-hip-syntax.py [PolyStrata checkout]')
         poly=Path(sys.argv[1]).resolve()
         subprocess.run(['c++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-pthread',
-                        '-fsanitize=undefined','-fno-sanitize-recover=all','-I',str(d),'-I',str(poly/'engine/include'),
+                        '-fsanitize=undefined','-fno-sanitize-recover=all','-I',str(d),'-I',str(root/'engine-reference'),'-I',str(poly/'engine/include'),
                         str(root/'dev/nemotron-stage-plan.cpp'),'-o',str(d/'plan')],check=True)
         subprocess.run([sys.executable,str(root/'dev/test-nemotron-stage-plan.py'),str(d/'plan'),str(poly)],check=True)
 print('Nemotron HIP prototype host syntax, quant code and invalid-input and mocked staging tests OK; no HIP compilation or GPU execution')

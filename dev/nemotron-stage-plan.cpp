@@ -1,5 +1,6 @@
 // Synthetic full-shape GGUF -> routing plan -> mocked HIP staging; no GPU.
-#include "../engine-reference/nemotron_moe_cache_hip.hpp"
+#include "../engine-reference/nemotron_moe_runner_hip.hpp"
+#include "../poly-nemotron/nemotron_gpu.cu"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -13,6 +14,10 @@ int main(int argc,char** argv) {
         for(size_t i=0;i<n;++i) fn(i);
     });
     assert(plan.layer==1 && plan.owner==&w);
+    auto reference=restrata::nemotron::stream_moe_parallel(w,1,x,[](size_t n,const auto& fn) {
+        for(size_t i=0;i<n;++i) fn(i);
+    });
+    assert(reference.size()==2688 && std::isfinite(reference[0]) && reference[0]>1.f);
     auto plan2=plan; plan2.layer=3;
     auto plan3=plan; plan3.layer=6;
     restrata::nemotron_hip::StagedMoe stage;
@@ -38,6 +43,35 @@ int main(int argc,char** argv) {
     assert(restrata::nemotron_hip::stage_plan(stage,invalid)==hipErrorInvalidValue);
     // Invalid plans discard the prior stage to prevent accidental stale use.
     assert(stage.bytes()==0 && fake_allocs==0);
+    // Guard against mutable plans that keep valid byte lengths while changing
+    // their keys or backing views: cache hits would otherwise return stale data.
+    {
+        using restrata::nemotron_hip::CachedMoe;
+        CachedMoe cache(6); assert(cache.allocate()==hipSuccess);
+        fake_copies=0; assert(cache.stage_checked(w,plan)==hipSuccess && fake_copies==14);
+        auto wrong=plan; wrong.layer=3;
+        assert(cache.stage_checked(w,wrong)==hipErrorInvalidValue && fake_copies==14);
+        float v=0; assert(cache.run(&v,&v,&v,&v,&v,nullptr)==hipErrorInvalidValue);
+        wrong=plan; wrong.experts[0].selection.index=0;
+        assert(cache.stage_checked(w,wrong)==hipErrorInvalidValue && fake_copies==14);
+        wrong=plan; wrong.experts[0].up=wrong.experts[1].up;
+        assert(cache.stage_checked(w,wrong)==hipErrorInvalidValue && fake_copies==14);
+        wrong=plan; wrong.shared_down=w.matrix("blk.3.ffn_down_shexp.weight");
+        assert(cache.stage_checked(w,wrong)==hipErrorInvalidValue && fake_copies==14);
+        wrong=plan; wrong.layer=5; // attention, not MoE
+        assert(cache.stage_checked(w,wrong)==hipErrorInvalidValue && fake_copies==14);
+        restrata::nemotron::WeightsView other(argv[1]);
+        assert(cache.stage_checked(other,plan)==hipErrorInvalidValue && fake_copies==14);
+        assert(cache.stage_checked(w,plan)==hipSuccess && fake_copies==14);
+        auto actual3=restrata::nemotron::plan_moe(w,3,x,[](size_t n,const auto& fn) {
+            for(size_t i=0;i<n;++i) fn(i);
+        });
+        assert(cache.stage_checked(w,actual3)==hipSuccess && fake_copies==28);
+        assert(cache.stage_checked(w,plan)==hipSuccess && fake_copies==42);
+        wrong=plan; wrong.experts[0].selection.weight=std::numeric_limits<float>::infinity();
+        assert(cache.stage_checked(w,wrong)==hipErrorInvalidValue && fake_copies==42);
+    }
+    assert(fake_allocs==0);
     using restrata::nemotron_hip::CachedMoe;
     for(size_t capacity:{size_t(0),size_t(5),size_t(513)}) {
         bool rejected=false;
@@ -134,6 +168,69 @@ int main(int argc,char** argv) {
         // Third layer evicts least-recently-used shared and expert entries.
         fake_copies=0; assert(cache.stage(plan3)==hipSuccess && fake_copies==14);
         fake_copies=0; assert(cache.stage(plan2)==hipSuccess && fake_copies==0);
+    }
+    assert(fake_allocs==0);
+    // Full runner orchestration on host shim: copy normalized input, route,
+    // validate borrowed slices, stage misses, execute and read back output.
+    // Shim launches perform no computation: numerical GPU parity is separate.
+    {
+        using restrata::nemotron_hip::MoeRunner;
+        auto serial=[](size_t n,const auto& fn) { for(size_t i=0;i<n;++i) fn(i); };
+        std::vector<float> in(2688,1.f), out(2688);
+        MoeRunner runner(w,6);
+        assert(runner.allocate()==hipSuccess && fake_allocs==2);
+        assert(runner.allocate()==hipErrorInvalidValue);
+        fake_copies=0;
+        assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipSuccess && fake_copies==16);
+        assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipSuccess && fake_copies==18);
+        in[3]=std::numeric_limits<float>::quiet_NaN();
+        assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipErrorInvalidValue);
+        in[3]=1.f;
+        assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipErrorInvalidValue);
+    }
+    assert(fake_allocs==0);
+    {
+        using restrata::nemotron_hip::MoeRunner;
+        auto serial=[](size_t n,const auto& fn) { for(size_t i=0;i<n;++i) fn(i); };
+        std::vector<float> in(2688,1.f), out(2688);
+        MoeRunner runner(w,6); assert(runner.allocate()==hipSuccess);
+        fake_copies=0; fake_fail_copy=2; // first staged weight copy after input readback
+        assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipErrorUnknown);
+        fake_fail_copy=0;
+        assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipErrorInvalidValue);
+    }
+    assert(fake_allocs==0);
+    {
+        using restrata::nemotron_hip::MoeRunner;
+        auto serial=[](size_t n,const auto& fn) { for(size_t i=0;i<n;++i) fn(i); };
+        std::vector<float> in(2688,1.f), out(2688);
+        MoeRunner runner(w,6); assert(runner.allocate()==hipSuccess);
+        fake_sync_result=hipErrorUnknown;
+        assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipErrorUnknown);
+        fake_sync_result=hipSuccess;
+        assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipErrorInvalidValue);
+    }
+    assert(fake_allocs==0);
+    {
+        using restrata::nemotron_hip::MoeRunner;
+        MoeRunner runner(w,6);
+        fake_malloc_calls=0; fake_fail_malloc_at=2;
+        assert(runner.allocate()==hipErrorOutOfMemory && fake_allocs==1);
+        fake_fail_malloc_at=0;
+        assert(runner.allocate()==hipErrorInvalidValue); // one-shot after partial allocation
+    }
+    assert(fake_allocs==0);
+    // Same exported bridge the disabled engine draft calls; host shim only.
+    {
+        std::vector<float> in(2688,1.f), out(2688);
+        void* runner=nullptr;
+        assert(strata::poly::nemotron_gpu_create(w,nullptr)==hipErrorInvalidValue);
+        assert(strata::poly::nemotron_gpu_run(nullptr,1,in.data(),out.data(),nullptr)==hipErrorInvalidValue);
+        assert(strata::poly::nemotron_gpu_create(w,&runner)==hipSuccess && runner && fake_allocs==2);
+        fake_copies=0;
+        assert(strata::poly::nemotron_gpu_run(runner,1,in.data(),out.data(),nullptr)==hipSuccess && fake_copies==16);
+        assert(strata::poly::nemotron_gpu_run(runner,1,in.data(),out.data(),nullptr)==hipSuccess && fake_copies==18);
+        strata::poly::nemotron_gpu_destroy(runner);
     }
     assert(fake_allocs==0);
     std::cout<<"Synthetic GGUF route and mocked staging: OK; no GPU tested\n";

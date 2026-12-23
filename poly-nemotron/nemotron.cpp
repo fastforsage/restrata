@@ -8,6 +8,7 @@
 #include "strata/poly/kernels.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "granite_kernels.hpp"
+#include "nemotron_gpu.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +25,10 @@ constexpr size_t kScoreFloats = size_t(16) << 20;  // the attention's scores of 
 
 }  // namespace
 
+Nemotron::~Nemotron() { nemotron_gpu_destroy(moe_runner_); }
+
 void Nemotron::begin_pass() {
+    nemotron_gpu_destroy(moe_runner_); moe_runner_=nullptr;
     blocks_.assign(layers_.size(), Block{});
     n_conv_ = n_attn_ = 0;
 }
@@ -245,15 +249,15 @@ void Nemotron::layer_head(Layer& L,int il,int n) {
     Block& B=blocks_[size_t(il)];
     kernels::native_add_rms_norm_q8_1(r_,nullptr,fp(L.attn_norm),xn_,xq_,n_embd_,n,rms_eps_,sum_threads(n_embd_),st_);
     if(B.moe) {
-        std::vector<float> input(size_t(n_embd_),0.f);
-        ck(cudaMemcpyAsync(input.data(),xn_,input.size()*sizeof(float),cudaMemcpyDeviceToHost,cs(st_)),"Nemotron MoE input");
-        ck(cudaStreamSynchronize(cs(st_)),"Nemotron MoE input sync");
-        auto output=restrata::nemotron::stream_moe_parallel(*weights_,il,input,
-            [this](size_t count,const auto& fn) {
-                on_threads(static_cast<int>(count),[&](int index) { fn(static_cast<size_t>(index)); });
-            });
-        // Synchronous copy is required: output is a temporary host vector.
-        ck(cudaMemcpy(ao_,output.data(),output.size()*sizeof(float),cudaMemcpyHostToDevice),"Nemotron MoE output");
+        // Still unreachable: load_geometry remains fail-closed and no engine
+        // factory registers this class. The runner reads xn_ on this stream,
+        // routes on CPU, validates the weight slices, then stages the experts.
+        if(!moe_runner_) {
+            const int error=nemotron_gpu_create(*weights_,&moe_runner_);
+            if(error) ck(static_cast<cudaError_t>(error),"Nemotron MoE allocate");
+        }
+        const int error=nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_);
+        if(error) ck(static_cast<cudaError_t>(error),"Nemotron MoE run");
     } else if(B.attn) attn(B,pos_,n); else conv(B,n);
     axpy(ao_,1.f,r_,n*n_embd_,true,st_);
 }

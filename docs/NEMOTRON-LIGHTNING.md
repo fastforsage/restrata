@@ -100,3 +100,9 @@ The local CPU oracle `dev/nemotron-llama-reference.cpp` was built against PolySt
 - The diagnostic paths are not registered for inference in `strata-poly`. Remaining work includes weight loading, residual/RMS and layer dispatcher, recurrent/KV lifecycle in the actual service, device kernels and integration, the actual tokenizer/template, whole-network numerical parity, and only then explicit opt-in GPU testing. No performance, context length, correctness or model readiness claim follows from synthetic tests.
 
 The compile-only draft snapshot range guards now check negative lengths and signed overflow before copying KV rows. Boundary/overflow cases are CPU-unit-tested; device copies and restore lifecycle remain untested.
+
+## Disabled-draft GPU MoE bridge
+
+The draft now contains a minimal six-slot, one-shared-slot synchronous HIP runner (`nemotron_moe_runner_hip.hpp`, `nemotron_gpu.cu`). It reads the actual device input back for CPU routing, validates every borrowed matrix slice against the live GGUF view, and uses the checked cache path. The engine remains unregistered and `load_geometry` still fails closed. Its 54,878,208-byte cache and 33,024-byte scratch allocation are outside the generic engine budget. The view and immutable mapped file must outlive the runner; `stage_checked` does not authenticate file data, verify routing math or protect against pointer reuse after destruction. Failures poison the runner; GPU-context recovery and token-state rollback are unproven.
+
+The HIP test program optionally accepts `--fixture <generated.gguf>` for a synthetic nonzero MoE CPU/GPU comparison on first and repeated routes; `dev/test-nemotron-stage-plan.py` can generate and pass this fixture as its optional third argument. The host-only shim checks orchestration, allocations, failures and exact copies but does not execute any kernels. No actual HIP build or GPU run of this revision has yet been observed.

@@ -56,7 +56,7 @@
          if (qwen4) return std::make_unique<Qwen4>();
 --- a/engine/cmake/strata_poly.cmake
 +++ b/engine/cmake/strata_poly.cmake
-@@ -394,6 +394,11 @@
+@@ -394,6 +394,14 @@
                              src/poly/gemma4.cpp src/poly/deepseek4.cpp src/poly/lfm2moe.cpp src/poly/flint.cpp
                              src/poly/kolibri1.cpp src/poly/laguna.cpp src/poly/qwen4.cpp src/poly/inkling2.cpp src/poly/inkling2_pictures.cpp src/poly/cpu_experts.cpp
                              src/poly/spill.cpp src/core/conversation_memory.cpp)
@@ -64,6 +64,9 @@
 +    set_source_files_properties(src/poly/granite_kernels.cu PROPERTIES LANGUAGE HIP)
 +    target_sources(strata-poly PRIVATE src/poly/granite.cpp src/poly/granite_kernels.cu)
 +    target_sources(strata-poly PRIVATE src/poly/nemotron.cpp) # compile-only, no registration
++    set_source_files_properties(src/poly/nemotron_gpu.cu PROPERTIES LANGUAGE HIP)
++    target_sources(strata-poly PRIVATE src/poly/nemotron_gpu.cu)
++    target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../engine-reference)
 +  endif()
    target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
    # the driver's virtual memory calls: the attention caches grow with the conversation; on HIP they are HIP's

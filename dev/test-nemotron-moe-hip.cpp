@@ -1,5 +1,5 @@
 // Opt-in synthetic GPU test; no model or service. Compiled in the image only.
-#include "../engine-reference/nemotron_moe_cache_hip.hpp"
+#include "../engine-reference/nemotron_moe_runner_hip.hpp"
 #include "../poly-nemotron/quant_moe.hpp"
 #include <cmath>
 #include <cstdint>
@@ -215,7 +215,33 @@ static void moe_lightning_sparse() {
         { std::cerr<<"Cached MoE did not reject nonfinite output\n"; std::exit(1); }
     if(nan_cache.stage(bad_plan)!=hipErrorInvalidValue) std::exit(1);
 }
-int main() {
+// Optional fixture-only integration check: a sparse, generated GGUF is
+// required. It tests routing + cache + kernels, not complete-model inference.
+static void runner_fixture(const char* path) {
+    restrata::nemotron::WeightsView weights(path);
+    std::vector<float> input(2688,1.f), out(2688);
+    auto serial=[](size_t n,const auto& fn) { for(size_t i=0;i<n;++i) fn(i); };
+    auto want=restrata::nemotron::stream_moe_parallel(weights,1,input,serial);
+    if(!std::isfinite(want[0]) || std::abs(want[0])<0.01f) {
+        std::cerr<<"fixture must have a nonzero expected output at row zero\n"; std::exit(1);
+    }
+    Device dx(input.size()*sizeof(float)),dy(out.size()*sizeof(float));
+    check(hipMemcpy(dx.p,input.data(),input.size()*sizeof(float),hipMemcpyHostToDevice));
+    nh::MoeRunner runner(weights,6); check(runner.allocate());
+    for(int turn=0;turn<2;++turn) {
+        check(runner.run(1,static_cast<float*>(dx.p),static_cast<float*>(dy.p),nullptr,serial));
+        check(hipMemcpy(out.data(),dy.p,out.size()*sizeof(float),hipMemcpyDeviceToHost));
+        for(size_t i=0;i<out.size();++i)
+            if(!std::isfinite(out[i]) || std::abs(out[i]-want[i])>0.002f*(1.f+std::abs(want[i]))) {
+                std::cerr<<"runner row "<<i<<" GPU="<<out[i]<<" CPU="<<want[i]<<'\n'; std::exit(1);
+            }
+    }
+    std::cout<<"Synthetic GGUF runner vs CPU (miss and hit): OK\n";
+}
+int main(int argc,char** argv) {
+    if(argc!=1 && (argc!=3 || std::string(argv[1])!="--fixture")) {
+        std::cerr<<"usage: "<<argv[0]<<" [--fixture synthetic.gguf]\n"; return 2;
+    }
     if(nh::matvec(nullptr,nullptr,nullptr,1,32,true,false,nullptr)!=hipErrorInvalidValue) return 1;
     run(13,256,true); run(13,256,false);
     // Full observed routed-up and shared-up dimensions, synthetic weights.
@@ -223,5 +249,6 @@ int main() {
     nan_scale();
     moe_toy();
     moe_lightning_sparse();
-    std::cout<<"Synthetic Nemotron Q4_0/Q8_0 HIP matvec vs CPU: OK; no model tested\n";
+    if(argc==3) runner_fixture(argv[2]);
+    std::cout<<"Synthetic Nemotron Q4_0/Q8_0 HIP matvec vs CPU: OK; no real model tested\n";
 }

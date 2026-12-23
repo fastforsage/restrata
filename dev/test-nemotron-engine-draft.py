@@ -24,10 +24,12 @@ assert 'target_sources(strata-poly PRIVATE src/poly/nemotron.cpp)' in patch
 assert not re.search(r'make_unique\s*<\s*Nemotron\s*>', patch)
 assert 'poly-nemotron/nemotron.cpp' in docker and 'nemotron_ref/' in docker
 assert 'B.ssm_norm=f32("ssm_norm.weight",512,8)' in source
-assert 'else if(!B.moe)' in source and 'stream_moe_parallel(*weights_,il,input,' in source
+assert 'else if(!B.moe)' in source and 'nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_)' in source
+assert 'nemotron_gpu_destroy(moe_runner_)' in source
+assert 'target_sources(strata-poly PRIVATE src/poly/nemotron_gpu.cu)' in patch
 with tempfile.TemporaryDirectory() as tmp:
     target = Path(tmp)
-    for name in ('nemotron.cpp','nemotron.hpp'):
+    for name in ('nemotron.cpp','nemotron.hpp','nemotron_gpu.hpp'):
         shutil.copyfile(root/'poly-nemotron'/name,target/name)
     shutil.copyfile(root/'poly-granite/granite_kernels.hpp',target/'granite_kernels.hpp')
     # New glibc exposes rsqrtf globally; the vendored SYCL host-only shim

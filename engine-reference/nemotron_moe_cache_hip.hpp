@@ -105,6 +105,18 @@ public:
           catch(const std::invalid_argument&) { return hipErrorInvalidValue; }
           catch(const std::logic_error&) { poisoned_=true; return hipErrorUnknown; }
     }
+    // Preferred boundary for GGUF-backed callers: do not dereference the
+    // plan's identity pointer; validate against the explicit live view. The
+    // unchecked stage() remains for synthetic/custom-buffer diagnostics.
+    hipError_t stage_checked(const restrata::nemotron::WeightsView& w,
+                             const restrata::nemotron::MoePlan& plan) {
+        ready_=false;
+        try {
+            if(!restrata::nemotron::plan_matches_weights(plan,w)) return hipErrorInvalidValue;
+            return stage(plan);
+        } catch(const std::bad_alloc&) { return hipErrorOutOfMemory; }
+          catch(const std::exception&) { return hipErrorInvalidValue; }
+    }
     // The output and scratch buffers are distinct, valid device ranges. Any
     // failure or non-finite result poisons this object; no retry or reuse is
     // permitted. Handle a failed device context before releasing the object.

@@ -1,0 +1,62 @@
+// Experimental, synchronous single-token GGUF -> host routing -> cached HIP
+// MoE bridge. Not registered with the engine; correctness and performance on
+// real weights/GPU remain unverified.
+#pragma once
+#include "nemotron_moe_cache_hip.hpp"
+#include <array>
+#include <new>
+
+namespace restrata::nemotron_hip {
+// The immutable WeightsView and its mapped file must outlive this object.
+// Use one thread, one HIP device and one stream, and keep the input/output
+// device ranges distinct and valid. The caller owns device context failures;
+// no operation on this runner may follow an error. The runner's lifetime must
+// end before its model view is destroyed.
+class MoeRunner {
+    static constexpr size_t kEmbedding=2688, kHidden=1856, kShared=3712;
+    const restrata::nemotron::WeightsView& weights_;
+    CachedMoe cache_;
+    float* scratch_=nullptr;
+    bool ready_=false, failed_=false;
+public:
+    MoeRunner(const restrata::nemotron::WeightsView& weights,size_t expert_slots,size_t shared_slots=1)
+        : weights_(weights),cache_(expert_slots,shared_slots) {}
+    ~MoeRunner() { if(scratch_) hipFree(scratch_); }
+    MoeRunner(const MoeRunner&)=delete;
+    MoeRunner& operator=(const MoeRunner&)=delete;
+    // Allocation is one-shot: after any failure the object cannot be reused.
+    hipError_t allocate() {
+        if(ready_ || failed_) return hipErrorInvalidValue;
+        auto err=cache_.allocate();
+        if(err!=hipSuccess) { failed_=true; return err; }
+        void* p=nullptr;
+        err=hipMalloc(&p,(kShared+kHidden+kEmbedding)*sizeof(float));
+        if(err!=hipSuccess) { failed_=true; return err; }
+        scratch_=static_cast<float*>(p); ready_=true;
+        return hipSuccess;
+    }
+    // read the exact normalized input used by the GPU, then route on CPU.
+    // run_threads must invoke every requested index once and join workers;
+    // it must not throw or return while any callback is still executing.
+    template<class Runner>
+    hipError_t run(int layer,const float* input,float* output,hipStream_t stream,Runner run_threads) {
+        if(!ready_ || failed_) return hipErrorInvalidValue;
+        if(!input || !output || input==output) { failed_=true; return hipErrorInvalidValue; }
+        try {
+            auto err=hipStreamSynchronize(stream);
+            if(err!=hipSuccess) { failed_=true; return err; }
+            std::vector<float> host(kEmbedding);
+            err=hipMemcpy(host.data(),input,kEmbedding*sizeof(float),hipMemcpyDeviceToHost);
+            if(err!=hipSuccess) { failed_=true; return err; }
+            auto plan=restrata::nemotron::plan_moe(weights_,layer,host,run_threads);
+            err=cache_.stage_checked(weights_,plan);
+            if(err==hipSuccess)
+                err=cache_.run(input,output,scratch_,scratch_+kShared,scratch_+kShared+kHidden,stream);
+            if(err!=hipSuccess) failed_=true;
+            return err;
+        } catch(const std::bad_alloc&) { failed_=true; return hipErrorOutOfMemory; }
+          catch(const std::exception&) { failed_=true; return hipErrorInvalidValue; }
+          catch(...) { failed_=true; return hipErrorUnknown; }
+    }
+};
+} // namespace restrata::nemotron_hip
