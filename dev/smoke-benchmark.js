@@ -79,6 +79,9 @@ Object.defineProperty(global, "navigator", {
   value: { clipboard: { async writeText(t){ copied = t; } } }, configurable: true,
 });
 let diagnostic = false, qualityBodies = [], truncatedCode = false, panelUnavailable = false, modelMissing = false, gpuBusy = false, gpuCancelCalls = 0;
+let releaseGpu, notifyGpu, holdGpu = false, gpuCancelled = false;
+const gpuStartHeld = new Promise(resolve => { notifyGpu = resolve; });
+const releaseGpuStart = new Promise(resolve => { releaseGpu = resolve; });
 let releaseSecond, notifySecond;
 const holdSecond = new Promise(resolve => { releaseSecond = resolve; });
 const secondArrived = new Promise(resolve => { notifySecond = resolve; });
@@ -86,11 +89,12 @@ global.fetch = async (path, opts) => {
   const u = String(path);
   if (u.indexOf("/api/downloads/diagnostics") >= 0) {
     if (opts.method === "POST") {
-      if (u.endsWith('/cancel')) gpuCancelCalls++;
+      if (u.endsWith('/cancel')) { gpuCancelCalls++; gpuCancelled = true; }
       if (gpuBusy) return {ok:false,status:409};
+      if (holdGpu && !u.endsWith('/cancel')) { notifyGpu(); await releaseGpuStart; }
       return {ok:true, json:async()=>({state:"running"})};
     }
-    return {ok:true, json:async()=>({state:"finished",log:"[PASS] Mamba\n[PASS] GGUF synthetic\n[SKIP] real model"})};
+    return {ok:true, json:async()=>({state:gpuCancelled ? "cancelled" : "finished",log:"[PASS] Mamba\n[PASS] GGUF synthetic\n[SKIP] real model"})};
   }
   if (u.indexOf("/api/models") >= 0) return { ok: true, json: async () => ({ models: modelMissing ? [] : [{ id:"inkling-test", current:true }] }) };
   if (u.indexOf("/v1/chat/completions") >= 0) {
@@ -179,6 +183,13 @@ global.fetch = async (path, opts) => {
   await byId["bench-all"].onclick();
   chk("all: busy GPU job is not cancelled by another client", byId["bench-all-report"].value.includes("GPU: ERROR") && gpuCancelCalls === 0);
   gpuBusy = false;
+  qualityBodies = []; holdGpu = true; gpuCancelCalls = 0; gpuCancelled = false;
+  const allPending = byId["bench-all"].onclick();
+  await gpuStartHeld;
+  byId["bench-all-stop"].onclick(); releaseGpu(); await allPending;
+  chk("all: stopping during GPU start cancels job and prevents API probes", gpuCancelCalls === 1 &&
+      qualityBodies.length === 0 && byId["bench-all-report"].value.includes("ОСТАНОВЛЕНО"));
+  holdGpu = false;
 
   byId["bench-clear"].onclick();
   chk("очистка: история удалена, пустое состояние",

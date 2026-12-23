@@ -27,6 +27,11 @@ on:
         required: false
         type: boolean
         default: true
+      publish_diagnostic:
+        description: 'Publish arena branch as an isolated webdiag-SHA tag (never latest)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
@@ -95,6 +100,7 @@ jobs:
           python3 dev/test-vision-download.py
           python3 dev/test-downloader.py
           python3 dev/test-diagnostic-jobs.py
+          python3 dev/test-workflow-publish.py
           python3 dev/test-patch-server.py
           node dev/smoke-panel.js
           node dev/test-model-diagnostics.js
@@ -172,21 +178,28 @@ jobs:
           HAS_DOCKERHUB_CREDS: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
           DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
           DISPATCH_PUSH: ${{ inputs.push_image }}
+          DISPATCH_DIAGNOSTIC: ${{ inputs.publish_diagnostic }}
         run: |
           should_push="false"
+          diagnostic="false"
           if [ "${HAS_DOCKERHUB_CREDS}" = "true" ]; then
             if [ "${GITHUB_EVENT_NAME}" = "push" ] && { [ "${GITHUB_REF_NAME}" = "main" ] || [ "${GITHUB_REF_NAME}" = "master" ]; }; then
               should_push="true"
             elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${DISPATCH_PUSH}" != "false" ]; then
               if [ "${GITHUB_REF_NAME}" = "main" ] || [ "${GITHUB_REF_NAME}" = "master" ]; then
                 should_push="true"
+              elif [ "${DISPATCH_DIAGNOSTIC}" = "true" ]; then
+                case "${GITHUB_REF_NAME}" in arena/*) should_push="true"; diagnostic="true";; esac
               fi
             fi
           fi
           short_sha="$(git rev-parse --short=7 HEAD)"
           echo "should_push=${should_push}" >> "${GITHUB_OUTPUT}"
           echo "short_sha=${short_sha}" >> "${GITHUB_OUTPUT}"
-          if [ "${should_push}" = "true" ]; then
+          if [ "${should_push}" = "true" ] && [ "${diagnostic}" = "true" ]; then
+            echo "primary_tag=${DOCKERHUB_USER}/restrata-gfx906:webdiag-${short_sha}" >> "${GITHUB_OUTPUT}"
+            echo "sha_tag=" >> "${GITHUB_OUTPUT}"
+          elif [ "${should_push}" = "true" ]; then
             echo "primary_tag=${DOCKERHUB_USER}/restrata-gfx906:latest" >> "${GITHUB_OUTPUT}"
             echo "sha_tag=${DOCKERHUB_USER}/restrata-gfx906:sha-${short_sha}" >> "${GITHUB_OUTPUT}"
           else
