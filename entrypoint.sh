@@ -41,7 +41,7 @@ def find_gguf(root: pathlib.Path) -> pathlib.Path | None:
     usable = []
     for p in files:
         low = p.name.lower()
-        if "mmproj" in low or "draft" in low:
+        if "mmproj" in low or "draft" in low or low == "nvidia-nemotron-3.5-lightning-30b-a3b-q4_0.gguf":
             continue
         m = re.search(r"-(\d{5})-of-(\d{5})\.gguf\Z", low)
         if m and int(m.group(1)) != 1:

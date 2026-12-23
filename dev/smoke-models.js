@@ -76,6 +76,7 @@ let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, p
   leanqwen: { repo: "headroomlabs/LeanQwen-35B-A3B-GGUF", file: "LeanQwen-35B-A3B-Q4_K_M.gguf", size:"36.1 GB", min_disk_gb:39, bytes:36107027744,
     note:"Экспериментально: русский язык и работа на MI50 не проверены", title:"LeanQwen 35B A3B", base:"Qwen4-35B-A3B", quant:"Q4_K_M", ctx:null, speed:null, ru:null, mtp:null, purpose:"coder-agent", exists:false },
   flint: { title: "Flint v1.1", file: "flint-v1.1-Q4_K_M.gguf", exists: true },
+  nemotron: { title: "Nemotron 3.5 Lightning", file: "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf", exists: true, download_only: true },
   unused: { title: "Unused", file: "unused.gguf", exists: false },
   granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Экспериментально", exists: true, download_only: false },
   ornith: { repo: "o/r", file: "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf", size: "23.7 GB", note: "4-6 bit + MTP", bytes: 23718411808, min_disk_gb: 25,
@@ -169,6 +170,10 @@ global.fetch = async (u, opts) => {
     && chips.includes("Ornith-1.5 APEX-MTP-I Quality") && chips.includes("Qwen3.6-35B-A3B")
     && chips.includes("Базовая модель")
     && !chips.includes("Kwaipilot");
+  const nemotronRow = (chips.match(/<tr data-preset="nemotron"[^>]*>[\s\S]*?<\/tr>/) || [""])[0];
+  const nemotronOk = nemotronRow.includes("Nemotron 3.5 Lightning") && nemotronRow.includes("Download only") && !nemotronRow.includes("data-dl-load");
+  console.log(nemotronOk ? "✓" : "✗", "Nemotron visible as download-only without load button");
+  if (!nemotronOk) bad++;
   console.log(chipsOk ? "✓" : "✗", "таблица пресетов: ячейки ctx/speed/ru/purpose + бейдж «скачана»");
   if (!chipsOk) bad++;
   const removedHidden = ["ornith-compact", "ornith-mini", "qwen36", "tiel", "minicpmv", "groot"]

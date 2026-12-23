@@ -108,6 +108,16 @@ PRESETS = {
              "base": "Qwen3.8-27B (PPLX27B)", "title": "PPLX 27B", "quant": "Q4_K_M",
              "ctx": None, "speed": None, "ru": None, "mtp": None,
              "purpose": "universal"},
+    # Download only until a separately verified nemotron_h_moe backend exists.
+    "nemotron": {"repo": "ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
+                 "file": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf",
+                 "bytes": 18898091616,
+                 "sha256": "b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b",
+                 "min_disk_gb": 21, "size": "18.9 GB",
+                 "note": "Только скачивание: движок Nemotron ещё не реализован; запуск и MI50 не проверены.",
+                 "base": "NVIDIA Nemotron 3.5 Lightning 30B-A3B", "title": "Nemotron 3.5 Lightning",
+                 "quant": "Q4_0", "ctx": None, "speed": None, "ru": None,
+                 "mtp": False, "purpose": "coder-agent", "download_only": True},
     "flint": {"repo": "Xylolabs/flint-v1.1-GGUF",
               "file": "flint-v1.1-Q4_K_M.gguf", "bytes": 24166841600,
               "sha256": "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe",
@@ -254,6 +264,10 @@ def _extract_tokenizer(dest: str, out_dir: str) -> None:
 
 def _ensure_model_config(dest: str, display: str | None = None) -> None:
     """Register GGUF once; retry missing tokenizer even for an existing config."""
+    # Never manufacture an executable config for a download-only artifact,
+    # including a custom download of the same filename or later polling.
+    if any(p.get("download_only") and p.get("file") == os.path.basename(dest) for p in PRESETS.values()):
+        return
     slug = _slug_of(dest)
     cfg_path = os.path.join(WORK_DIR, f"strata-{slug}.json")
     with CONFIG_LOCK:

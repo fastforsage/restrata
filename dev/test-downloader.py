@@ -108,7 +108,7 @@ def main():
         code, d = api("GET", "/api/downloads")
         pres = d.get("presets", {})
         o, k = pres.get("ornith", {}), pres.get("kat", {})
-        ok = (code == 200 and len(pres) == 12 and not d["busy"]
+        ok = (code == 200 and len(pres) == 13 and not d["busy"]
               and d.get("disk_free_gb", 0) > 0 and d.get("disk_total_gb", 0) > d["disk_free_gb"]
               and o.get("exists") is True and k.get("exists") is False
               and o.get("title") == "Ornith-1.5 APEX-MTP-I Quality" and o.get("quant") == "4–6 bit"
@@ -126,6 +126,11 @@ def main():
               and pres.get("pplx", {}).get("file") == "qwen38-27b-Q4_K_M.gguf"
               and pres.get("pplx", {}).get("mtp") is None
               and pres.get("pplx", {}).get("purpose") == "universal"
+              and pres.get("nemotron", {}).get("repo") == "ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+              and pres.get("nemotron", {}).get("file") == "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf"
+              and pres.get("nemotron", {}).get("bytes") == 18898091616
+              and pres.get("nemotron", {}).get("sha256") == "b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b"
+              and pres.get("nemotron", {}).get("download_only") is True
               and pres.get("flint", {}).get("purpose") == "coder-agent"
               and pres.get("flint", {}).get("quant") == "Q4_K_M"
               and pres.get("flint", {}).get("repo") == "Xylolabs/flint-v1.1-GGUF"
@@ -140,7 +145,7 @@ def main():
               and pres.get("leanqwen", {}).get("bytes") == 36107027744
               and pres.get("leanqwen", {}).get("sha256") == "ff21b58a1aa1c375bbf9a564a4800023114d8d0b3728af99925a241ef9832ca4"
               and pres.get("leanqwen", {}).get("ru") is None)
-        print("✓ статус: 12 пресетов + мета/base/exists, диск free/total" if ok
+        print("✓ статус: 13 пресетов + мета/base/exists, диск free/total" if ok
               else f"✗ статус: {code} {str(d)[:200]}")
         bad += not ok
         # 2b) проверка места ДО старта: заведомо непомещающийся файл → 507, слот не занят
