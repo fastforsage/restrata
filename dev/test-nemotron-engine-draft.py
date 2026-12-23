@@ -30,10 +30,19 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in ('nemotron.cpp','nemotron.hpp'):
         shutil.copyfile(root/'poly-nemotron'/name,target/name)
     shutil.copyfile(root/'poly-granite/granite_kernels.hpp',target/'granite_kernels.hpp')
+    # New glibc exposes rsqrtf globally; the vendored SYCL host-only shim
+    # declares a static namesake. Rename the unused helper in the *temporary*
+    # syntax-check copy only; never patch the production HIP headers.
+    compat=engine/'sycl/include/poly_compat'
+    shutil.copyfile(compat/'cuda_runtime.h',target/'cuda_runtime.h')
+    builtins=(compat/'cuda_device_builtins.h').read_text()
+    original='static inline float rsqrtf(float a)'
+    assert original in builtins
+    (target/'cuda_device_builtins.h').write_text(builtins.replace(original,'static inline float strata_test_rsqrtf(float a)'))
     (target/'nemotron_ref').mkdir()
     for name in ('layout.hpp','weights.hpp','quant_moe.hpp','stream_moe.hpp'):
         shutil.copyfile(root/'poly-nemotron'/name,target/'nemotron_ref'/name)
-    includes=[engine/'sycl/include/poly_compat',engine/'include',engine/'sycl/include',
+    includes=[target,engine/'sycl/include/poly_compat',engine/'include',engine/'sycl/include',
               engine/'metal/include',engine/'src/poly']
     cmd=['c++','-std=c++17','-Wall','-Wextra','-Werror','-DSTRATA_HIP_GFX906',
          '-D__builtin_bitreverse32(x)=(x)']
