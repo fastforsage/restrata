@@ -61,6 +61,21 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(cfg['args'][1], str(self.model))
         self.assertEqual(cfg['args'][3], str(Path(dl.PACKS_DIR) / self.slug / 'expert-profile.txt'))
 
+    def test_nemotron_download_only_never_registers_or_mutates_config(self):
+        self.fake_tool()
+        model = self.root / dl.PRESETS['nemotron']['file']
+        model.write_bytes(b'GGUF')
+        cfg = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json"
+        dl._ensure_model_config(str(model))
+        self.wait()
+        self.assertFalse(cfg.exists())
+        original = {'custom': 'keep', 'tokenizer': str(self.root / 'custom-tokenizer')}
+        cfg.write_text(json.dumps(original))
+        dl._ensure_model_config(str(model))
+        self.wait()
+        self.assertEqual(json.loads(cfg.read_text()), original)
+        self.assertFalse((self.root / 'custom-tokenizer').exists())
+
     def test_granite_registration_has_scoped_safe_config(self):
         self.fake_tool()
         granite = self.root / dl.PRESETS['granite4']['file']

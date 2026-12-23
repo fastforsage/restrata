@@ -353,8 +353,8 @@
     var box = document.getElementById("dl-presets");
     if (!box) return;
     // Curated download table only; existing installed models remain untouched.
-    // The seven approved presets remain selectable even before download.
-    var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "granite4", "flint", "pplx"];
+    // The approved presets remain selectable even before download.
+    var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "granite4", "flint", "pplx", "nemotron"];
     var names = Object.keys(presets || {}).filter(function (name) {
       return allowed.indexOf(name) >= 0 && presets[name];
     });
@@ -380,7 +380,7 @@
       var nameCell = '<td class="dl-t-name"><strong>' + esc(p.title || name) + "</strong>"
         + (p.download_only ? '<span class="m-chip">' + esc(tr("dl.downloadonly", "Download only")) + '</span>' : "")
         + (p.exists ? '<span class="m-chip dl-exists">' + esc(tr("dl.downloaded", "downloaded")) + "</span>"
-             + '<span class="m-chip dl-model-status">' + esc(state) + "</span>"
+             + (p.download_only ? "" : '<span class="m-chip dl-model-status">' + esc(state) + "</span>")
              + (!p.download_only && canLoad ? '<button type="button" class="st-btn dl-load" data-dl-load="' + esc(name) + '">'
              + esc(tr("models.load", "Load")) + "</button>" : "") : '<span class="m-chip">' + esc(tr("dl.notdownloaded", langOf() === "ru" ? "не скачана" : "not downloaded")) + "</span>")
         + (p.projector && p.exists ? '<button type="button" class="st-btn dl-vision" data-dl-vision="' + esc(name) + '">'
@@ -469,7 +469,10 @@
     }
     st.textContent = bits.join(" · ");
     if (job.state === "finished") {
-      dlMsg(job.projector ? tr("dl.vision.ready", "Projector ready. If this model is loaded, switch away and back or restart the service to activate images.") : tr("dl.appear", "Готово — модель появится в списке выше через пару секунд."), "");
+      var donePreset = job.preset && DL_PRESETS && DL_PRESETS[job.preset];
+      dlMsg(job.projector ? tr("dl.vision.ready", "Projector ready. If this model is loaded, switch away and back or restart the service to activate images.") :
+        donePreset && donePreset.download_only ? tr("dl.downloadonly.ready", "Downloaded. The inference engine is not yet supported.") :
+        tr("dl.appear", "Готово — модель появится в списке выше через пару секунд."), "");
       setTimeout(function () { dlBusy = false; poll(); renderJob(null); }, 2500);
     } else if (job.state === "error" || job.state === "cancelled") {
       dlMsg(job.state === "error" ? tr("dl.failed", "failed") + (job.error ? " — " + job.error : "") : tr("dl.cancelled", "cancelled"), "err");
