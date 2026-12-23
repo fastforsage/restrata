@@ -95,6 +95,7 @@ jobs:
 
       - name: Test experimental Mamba-2 scalar primitives
         run: |
+          trap 'echo "::error title=Failed test command::$BASH_COMMAND"' ERR
           g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-mamba2-reference.cpp -o /tmp/mamba2-reference-test
           /tmp/mamba2-reference-test
           g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-mamba2.cpp -o /tmp/nemotron-mamba2-test
@@ -126,6 +127,8 @@ jobs:
           python3 dev/test-nemotron-stream-mamba.py /tmp/nemotron-stream-mamba /tmp/poly-mamba2
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-block.cpp -o /tmp/nemotron-stream-block
           python3 dev/test-nemotron-stream-block.py /tmp/nemotron-stream-block /tmp/poly-mamba2
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-model.cpp -o /tmp/nemotron-stream-model
+          python3 dev/test-nemotron-stream-model.py /tmp/nemotron-stream-model /tmp/poly-mamba2
           python3 dev/test-granite-prefill.py
           python3 dev/test-granite-registry.py /tmp/poly-mamba2
           python3 dev/test-granite-tool-parity.py /tmp/poly-mamba2
