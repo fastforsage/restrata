@@ -3,7 +3,7 @@
 
 Examples / thresholds are intentionally not presets for model acceptance.
 The same model, token sequence, row list, precision and environment must be
-verified independently. Comparing selected rows is NOT full-logit parity.
+verified independently. Coverage depends on the rows actually supplied; no model acceptance is implied.
 """
 import argparse
 import math
@@ -46,7 +46,7 @@ def main():
         print(f'rows={len(left)} max_abs={max_abs:.9g} mismatches={len(bad)}')
         for key,a,b,diff in bad[:10]:
             print(f'mismatch pass={key[0]} pos={key[1]} token={key[2]} row={key[3]} ref={a:.9g} candidate={b:.9g} abs={diff:.9g}')
-        print('Selected rows only; not full-logit, generation or model acceptance.')
+        print('Coverage depends on supplied rows; not generation or model acceptance.')
         return 1 if bad else 0
     except (OSError,ValueError) as exc:
         print(f'comparison error: {exc}',file=sys.stderr)

@@ -1,0 +1,25 @@
+--- a/terminal/serve/frontend.py
++++ b/terminal/serve/frontend.py
+@@ -143,6 +143,13 @@
+         messages = _filter_empty_turns(messages)
+         if getattr(self, "compact_think", False):
+             messages = _split_inline_think(messages)
++        # Nemotron uses the inverse of the generic history-preservation flag.
++        # Only templates declaring the native option get this mapping; an
++        # explicit native option always wins.
++        if ("truncate_history_thinking" in self.source and
++                "truncate_history_thinking" not in kwargs and
++                isinstance(kwargs.get("preserve_thinking"), bool)):
++            kwargs = {**kwargs, "truncate_history_thinking": not kwargs["preserve_thinking"]}
+         if self._is_hy4 and kwargs:
+             from serve import hy4_dialect
+             kwargs = hy4_dialect.template_kwargs(kwargs)
+@@ -903,6 +910,8 @@
+     # #25: earlier turns keep their thinking (Qwen3.6's template), as llama.cpp's --chat-template-kwargs passes it
+     if isinstance(ctk.get("preserve_thinking"), bool):
+         kwargs["preserve_thinking"] = ctk["preserve_thinking"]
++    if isinstance(ctk.get("truncate_history_thinking"), bool):
++        kwargs["truncate_history_thinking"] = ctk["truncate_history_thinking"]
+     if granite and "documents" in ctk:
+         if not isinstance(ctk["documents"], list) or not all(isinstance(d, dict) for d in ctk["documents"]):
+             raise ValueError("chat_template_kwargs.documents must be a list of objects")

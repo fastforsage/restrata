@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+import importlib.util
+from pathlib import Path
+import subprocess
+import sys
+p=Path(__file__).resolve().parents[1]/'engine-reference/nemotron_budget.py'
+s=importlib.util.spec_from_file_location('budget',p); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+a=m.budget(1); b=m.budget(4096)
+assert b['gpu_fp16_kv_bytes']-a['gpu_fp16_kv_bytes']==4095*6*2*256*2
+assert a['gpu_recurrent_bytes']==23*4*(6144*3+4096*128)
+assert sum(a['cpu_moe_logical_breakdown_bytes'].values())==a['cpu_moe_logical_weight_bytes_per_token']
+assert b['gpu_partial_subtotal_bytes']==sum(b[x] for x in ('gpu_raw_weights_bytes','gpu_recurrent_bytes','gpu_fp16_kv_bytes'))
+for value in (0,-1,262145,True,3.5):
+    try: m.budget(value)
+    except ValueError: pass
+    else: raise AssertionError(value)
+assert subprocess.run([sys.executable,str(p),'--context','0'],capture_output=True).returncode!=0
+print('Nemotron analytical budget arithmetic: OK; allocations and performance untested')

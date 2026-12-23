@@ -1,10 +1,22 @@
 --- a/terminal/tools/strata_tokenizer.py
 +++ b/terminal/tools/strata_tokenizer.py
-@@ -197,12 +197,12 @@
+@@ -196,14 +196,25 @@
+
  # DBRX uses llama.cpp's LLAMA_VOCAB_PRE_TYPE_DBRX: same split as GLM4,
  # but unlike GLM4 it uses normal BPE merges (not IGNORE_MERGES).
 -PRE_PATTERNS = {"dbrx": GLM4_PATTERN, "glm4": GLM4_PATTERN, "glm5": GLM4_PATTERN,   # every other name: QWEN35_PATTERN, as before
-+PRE_PATTERNS = {"pixtral": GLM4_PATTERN, "dbrx": GLM4_PATTERN, "glm4": GLM4_PATTERN, "glm5": GLM4_PATTERN,   # every other name: QWEN35_PATTERN, as before
++# NVIDIA Nemotron 3.5 Lightning tokenizer.json: isolated split followed by
++# byte-level encoding without an additional regex. This is NOT llama3/pixtral.
++NEMOTRON35_PATTERN = (
++    r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+"
++    r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*"
++    r"|\p{N}"
++    r"| ?[^\s\p{L}\p{N}]+[\r\n/]*"
++    r"|\s*[\r\n]+"
++    r"|\s+(?!\S)"
++    r"|\s+"
++)
++PRE_PATTERNS = {"nemotron35": NEMOTRON35_PATTERN, "dbrx": GLM4_PATTERN, "glm4": GLM4_PATTERN, "glm5": GLM4_PATTERN,   # every other name: QWEN35_PATTERN, as before
                  "gemma4": GEMMA4_PATTERN, "lfm2": GLM4_PATTERN, "kolibri1": QWEN2_PATTERN,
                  "qwen2": QWEN2_PATTERN, "qwen4": QWEN35_PATTERN, "inkling2": GPT4O_PATTERN}
  PRE_SEQUENCES = {"joyai-llm": DEEPSEEK3_SEQUENCE, "deepseek-v3": DEEPSEEK3_SEQUENCE, "flint": FLINT_SEQUENCE,
@@ -12,15 +24,37 @@
  # Qwen4 (Qwen4-35B-A3B, llama.cpp PR #33626): QWEN35_PATTERN with ignore_merges=True (tiktoken-encoded vocabulary
  # where ~201 entries cannot be reached via BPE merge chains alone).
 -IGNORE_MERGES = ("glm4", "glm5", "lfm2", "inkling2", "qwen4")
-+IGNORE_MERGES = ("pixtral", "glm4", "glm5", "lfm2", "inkling2", "qwen4")
++IGNORE_MERGES = ("nemotron35", "glm4", "glm5", "lfm2", "inkling2", "qwen4")
  RAW = ("gemma4",)                      # vocabularies of UTF-8 pieces
  MODELS = {"gpt2": None, "gemma4": "gemma4"}   # tokenizer.ggml.model -> the pre-tokenizer it implies, if any
-@@ -852,6 +852,8 @@
+
+@@ -402,9 +413,18 @@
+             raise ValueError("expected a BPE tokenizer (model 'gpt2' or 'gemma4'), got %r" % model)
+         special = {k: int(md[k]) for k in md
+                    if k.startswith("tokenizer.ggml.") and k.endswith("_token_id")}
++        pre = MODELS[model] or md.get("tokenizer.ggml.pre", "qwen35")
++        # This GGUF reports pixtral although NVIDIA's tokenizer.json defines a
++        # different split. Keep all other pixtral models fail-closed.
++        if (md.get("general.architecture") == "nemotron_h_moe" and pre == "pixtral" and
++                md.get("nemotron_h_moe.block_count") == 52 and
++                md.get("nemotron_h_moe.embedding_length") == 2688 and
++                md.get("nemotron_h_moe.expert_count") == 128 and
++                md.get("nemotron_h_moe.expert_used_count") == 6 and
++                len(md["tokenizer.ggml.tokens"]) == 131072):
++            pre = "nemotron35"
+         return cls(list(md["tokenizer.ggml.tokens"]), list(md["tokenizer.ggml.merges"]),
+-                   list(md.get("tokenizer.ggml.token_type") or []) or None,
+-                   MODELS[model] or md.get("tokenizer.ggml.pre", "qwen35"), special)
++                   list(md.get("tokenizer.ggml.token_type") or []) or None, pre, special)
+
+     @classmethod
+     def from_dir(cls, path) -> "Tokenizer":
+@@ -852,6 +872,8 @@
                                if tk.pre_sequence
                                else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_GPT4O), with tokenizer.json's "
                                "ignore_merges" if tk.pre_pattern == GPT4O_PATTERN
-+                              else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_LLAMA3, ignore_merges)"
-+                              if tk.pre == "pixtral"
++                              else "NVIDIA Nemotron 3.5 Lightning tokenizer.json (candidate, ignore_merges)"
++                              if tk.pre == "nemotron35"
                                else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_DBRX)"
                                if tk.pre == "dbrx"
                                else "llama.cpp src/llama-vocab.cpp (LLAMA_VOCAB_PRE_TYPE_QWEN35, ignore_merges)"

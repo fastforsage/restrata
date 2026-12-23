@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <string>
 
 static bool parse(const char* p,size_t limit,std::vector<int>& out) {
     if(!p || !*p) return false;
@@ -34,12 +35,14 @@ static bool trace_block(ggml_tensor* t,bool ask,void* data) {
     return true;
 }
 int main(int argc,char** argv) {
-    if(argc!=4 && argc!=5) { std::fprintf(stderr,"usage: %s MODEL.gguf TOKENS_CSV LOGIT_ROWS_CSV [--batch]\n",argv[0]); return 2; }
+    if(argc!=4 && argc!=5) { std::fprintf(stderr,"usage: %s MODEL.gguf TOKENS_CSV LOGIT_ROWS_CSV|all [--batch]\n",argv[0]); return 2; }
     const bool batch_mode=argc==5;
     if(batch_mode && std::strcmp(argv[4],"--batch")!=0) { std::fprintf(stderr,"invalid option\n"); return 2; }
     if(batch_mode && std::getenv("NEMOTRON_TRACE")) { std::fprintf(stderr,"trace supports sequential decoding only\n"); return 2; }
     std::vector<int> tokens,rows;
-    if(!parse(argv[2],8,tokens) || !parse(argv[3],32,rows)) {
+    const bool all=std::string(argv[3])=="all";
+    if(all) { rows.reserve(131072); for(int i=0;i<131072;++i) rows.push_back(i); }
+    if(!parse(argv[2],8,tokens) || (!all && !parse(argv[3],32,rows))) {
         std::fprintf(stderr,"invalid tokens or rows (1..8 tokens, 1..32 rows, IDs 0..131071)\n"); return 2;
     }
     llama_backend_init();

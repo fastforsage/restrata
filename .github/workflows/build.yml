@@ -83,6 +83,7 @@ jobs:
           python3 dev/test-tokenizer-registration.py
           python3 dev/test-nemotron-autoselect.py
           python3 dev/test-nemotron-layout.py
+          python3 dev/test-nemotron-budget.py
           python3 dev/test-nemotron-moe-reference.py
           python3 dev/test-nemotron-compare.py
           python3 dev/test-vision-download.py
@@ -115,7 +116,15 @@ jobs:
           python3 -c "import regex, jinja2" || python3 -m pip install --user regex jinja2
           python3 dev/test-granite-dbrx.py /tmp/poly-mamba2
           python3 dev/test-nemotron-tokenizer.py /tmp/poly-mamba2
+          python3 -m pip install --user tokenizers==0.22.1
+          python3 dev/test-nemotron-tokenizer-hf.py /tmp/poly-mamba2
           python3 dev/test-nemotron-tools.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-stops.py /tmp/poly-mamba2
+          # Immutable TRL copy, byte-identical to NVIDIA's published template
+          # (the user's GGUF template has not yet been compared).
+          curl -fsSL --retry 3 'https://api.github.com/repos/huggingface/trl/contents/trl/chat_templates/nemotron_3_5_lightning.jinja?ref=91e904a6731e581a79831b3b9ba2ca6ac0fd9ed2' -o /tmp/nemotron-template.json
+          python3 -c 'import base64,hashlib,json,pathlib; p=base64.b64decode(json.loads(pathlib.Path("/tmp/nemotron-template.json").read_text())["content"],validate=False); assert hashlib.sha256(p).hexdigest()=="58933db77d3099b4f78c55a38347a72e1ea05b97d6bd8f38775303dc0194e0a9"; pathlib.Path("/tmp/nemotron-template.jinja").write_bytes(p)'
+          python3 dev/test-nemotron-chat.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
           python3 dev/test-nemotron-engine-draft.py /tmp/poly-mamba2
           python3 dev/test-nemotron-layout-cli.py /tmp/poly-mamba2
           python3 dev/test-nemotron-weights.py /tmp/poly-mamba2

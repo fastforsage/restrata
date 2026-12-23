@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <exception>
 #include <vector>
+#include <string>
 static bool parse(const char* p,size_t limit,std::vector<int>& out) {
     if(!p || !*p) return false;
     while(*p) {
@@ -19,9 +20,11 @@ static bool parse(const char* p,size_t limit,std::vector<int>& out) {
     return false;
 }
 int main(int argc,char** argv) {
-    if(argc!=4) { std::fprintf(stderr,"usage: %s MODEL.gguf TOKENS_CSV LOGIT_ROWS_CSV\n",argv[0]); return 2; }
+    if(argc!=4) { std::fprintf(stderr,"usage: %s MODEL.gguf TOKENS_CSV LOGIT_ROWS_CSV|all\n",argv[0]); return 2; }
     std::vector<int> tokens,rows;
-    if(!parse(argv[2],8,tokens) || !parse(argv[3],32,rows)) {
+    const bool all=std::string(argv[3])=="all";
+    if(all) { rows.reserve(131072); for(int i=0;i<131072;++i) rows.push_back(i); }
+    if(!parse(argv[2],8,tokens) || (!all && !parse(argv[3],32,rows))) {
         std::fprintf(stderr,"invalid tokens or rows (1..8 tokens, 1..32 rows, IDs 0..131071)\n"); return 2;
     }
     try {

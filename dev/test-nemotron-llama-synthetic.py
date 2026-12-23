@@ -15,8 +15,8 @@ import sys
 import tempfile
 
 root=Path(__file__).resolve().parents[1]
-if len(sys.argv) not in (4,5) or (len(sys.argv)==5 and sys.argv[4]!="--rich"):
-    raise SystemExit('usage: test-nemotron-llama-synthetic.py <llama oracle> <scalar oracle> <PolyStrata checkout> [--rich]')
+if len(sys.argv) not in (4,5) or (len(sys.argv)==5 and sys.argv[4] not in ("--rich","--rich-full")):
+    raise SystemExit('usage: test-nemotron-llama-synthetic.py <llama oracle> <scalar oracle> <PolyStrata checkout> [--rich|--rich-full]')
 llama,scalar=(str(Path(x).resolve()) for x in sys.argv[1:3])
 sys.path.insert(0,str(Path(sys.argv[3])/'terminal/tools'))
 from gguf_reader import GGUFFile
@@ -117,18 +117,20 @@ def create(path, rich=False):
             write('output.weight',9*stride,q8a)
             write('output.weight',10*stride,q8b)
 
-rich='--rich' in sys.argv[4:]
+full='--rich-full' in sys.argv[4:]
+rich=full or '--rich' in sys.argv[4:]
 with tempfile.TemporaryDirectory() as tmp:
     tmp=Path(tmp); model=tmp/'synthetic.gguf'; create(model, rich=rich)
-    tokens='0,1,0' if rich else '0,1'
-    rows='7,8,9,10' if rich else '7,8'
+    tokens='0' if full else '0,1,0' if rich else '0,1'
+    rows='all' if full else '7,8,9,10' if rich else '7,8'
     output=[]; traces={}
     for binary,name in ((llama,'llama'),(scalar,'scalar')):
         r=subprocess.run([binary,str(model),tokens, rows],capture_output=True,text=True,timeout=180,
-                         env={**os.environ, **({"NEMOTRON_TRACE":"1", "NEMOTRON_OUTPUT_Q8":"1"} if rich else {})})
+                         env={**os.environ, **({"NEMOTRON_OUTPUT_Q8":"1"} if rich else {}),
+                              **({"NEMOTRON_TRACE":"1"} if rich and not full else {})})
         if r.returncode:
             raise RuntimeError(f'{name} failed ({r.returncode}):\n{r.stderr[-4000:]}')
-        if rich:
+        if rich and not full:
             traces[name]={}
             for line in r.stderr.splitlines():
                 parts=line.split()
@@ -137,8 +139,9 @@ with tempfile.TemporaryDirectory() as tmp:
                     if key in traces[name]: raise RuntimeError(f'duplicate trace {name} {key}')
                     traces[name][key]=tuple(map(float,parts[4:6]))
         path=tmp/(name+'.txt'); path.write_text(r.stdout); output.append(path)
-        print(name, r.stdout.strip())
-    if rich:
+        print(name, f'{len(r.stdout.splitlines())} full-vocabulary logits' if full else r.stdout.strip(),flush=True)
+        if full and len(r.stdout.splitlines())!=2*131072: raise RuntimeError(f'{name}: missing full logits')
+    if rich and not full:
         if set(traces['llama'])!=set(traces['scalar']) or len(traces['scalar'])!=52*3*2:
             raise RuntimeError(f"trace shape mismatch: {len(traces['llama'])}, {len(traces['scalar'])}")
         for name, values in traces.items():
@@ -159,7 +162,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 delta=max(abs(a-b) for a,b in zip(ref,got))
                 if layer<3 or layer in (5,12,19,26,33,42,51):
                     print(layer, f'{delta:.8g}', ref, got)
-    if rich:
+    if rich and not full:
         # Batched prefill is a separate llama.cpp execution path; do not trace
         # per-token block outputs there, as a graph tensor contains many rows.
         env={k:v for k,v in os.environ.items() if k not in ('NEMOTRON_TRACE','NEMOTRON_OUTPUT_Q8')}
@@ -174,4 +177,4 @@ with tempfile.TemporaryDirectory() as tmp:
     # acceptance threshold for real weights. Print differences even when below it.
     subprocess.run([sys.executable,str(root/'scripts/compare-nemotron-logits.py'),
                     str(output[0]),str(output[1]),'--atol','0.03','--rtol','0.001'],check=True)
-print('Synthetic selected-logit comparison only; real model and GPU NOT tested')
+print('Synthetic sparse fixture only; real model and GPU NOT tested')
