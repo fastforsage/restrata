@@ -24,7 +24,7 @@ assert 'target_sources(strata-poly PRIVATE src/poly/nemotron.cpp)' in patch
 assert not re.search(r'make_unique\s*<\s*Nemotron\s*>', patch)
 assert 'poly-nemotron/nemotron.cpp' in docker and 'nemotron_ref/' in docker
 assert 'B.ssm_norm=f32("ssm_norm.weight",512,8)' in source
-assert 'else if(!B.moe)' in source and 'stream_moe(*weights_,il,input)' in source
+assert 'else if(!B.moe)' in source and 'stream_moe_parallel(*weights_,il,input,' in source
 with tempfile.TemporaryDirectory() as tmp:
     target = Path(tmp)
     for name in ('nemotron.cpp','nemotron.hpp'):
@@ -38,5 +38,14 @@ with tempfile.TemporaryDirectory() as tmp:
     cmd=['c++','-std=c++17','-Wall','-Wextra','-Werror','-DSTRATA_HIP_GFX906',
          '-D__builtin_bitreverse32(x)=(x)']
     for inc in includes: cmd+=['-I'+str(inc)]
-    subprocess.run(cmd+['-fsyntax-only',str(target/'nemotron.cpp')],check=True)
+    proc=subprocess.run(cmd+['-fsyntax-only',str(target/'nemotron.cpp')],capture_output=True,text=True)
+    if proc.returncode:
+        # GitHub annotations make diagnostics visible even where the raw Actions
+        # log storage host cannot be reached. Never interpolate local model data.
+        print(proc.stdout, end=''); print(proc.stderr, file=sys.stderr, end='')
+        for line in proc.stderr.splitlines():
+            message=line.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+            print('::error title=Nemotron draft compiler::'+message)
+        raise SystemExit(proc.returncode)
+
 print('Nemotron disabled engine draft: host syntax and fail-closed registration checks OK; no HIP execution')

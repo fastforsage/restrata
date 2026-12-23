@@ -119,15 +119,15 @@ jobs:
           python3 dev/test-nemotron-layout-native.py /tmp/nemotron-layout-native
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-weights-native.cpp -o /tmp/nemotron-weights-native
           python3 dev/test-nemotron-weights-native.py /tmp/nemotron-weights-native /tmp/poly-mamba2
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-moe.cpp -o /tmp/nemotron-stream-moe
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-moe.cpp -o /tmp/nemotron-stream-moe
           python3 dev/test-nemotron-stream-moe.py /tmp/nemotron-stream-moe /tmp/poly-mamba2
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-attention.cpp -o /tmp/nemotron-stream-attention
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-attention.cpp -o /tmp/nemotron-stream-attention
           python3 dev/test-nemotron-stream-attention.py /tmp/nemotron-stream-attention /tmp/poly-mamba2
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-mamba.cpp -o /tmp/nemotron-stream-mamba
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-mamba.cpp -o /tmp/nemotron-stream-mamba
           python3 dev/test-nemotron-stream-mamba.py /tmp/nemotron-stream-mamba /tmp/poly-mamba2
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-block.cpp -o /tmp/nemotron-stream-block
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-block.cpp -o /tmp/nemotron-stream-block
           python3 dev/test-nemotron-stream-block.py /tmp/nemotron-stream-block /tmp/poly-mamba2
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-model.cpp -o /tmp/nemotron-stream-model
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I/tmp/poly-mamba2/engine/include dev/nemotron-stream-model.cpp -o /tmp/nemotron-stream-model
           python3 dev/test-nemotron-stream-model.py /tmp/nemotron-stream-model /tmp/poly-mamba2
           python3 dev/test-granite-prefill.py
           python3 dev/test-granite-registry.py /tmp/poly-mamba2

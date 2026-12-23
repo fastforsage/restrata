@@ -249,7 +249,10 @@ void Nemotron::layer_head(Layer& L,int il,int n) {
         std::vector<float> input(size_t(n_embd_),0.f);
         ck(cudaMemcpyAsync(input.data(),xn_,input.size()*sizeof(float),cudaMemcpyDeviceToHost,cs(st_)),"Nemotron MoE input");
         ck(cudaStreamSynchronize(cs(st_)),"Nemotron MoE input sync");
-        auto output=restrata::nemotron::stream_moe(*weights_,il,input);
+        auto output=restrata::nemotron::stream_moe_parallel(*weights_,il,input,
+            [this](size_t count,const auto& fn) {
+                on_threads(static_cast<int>(count),[&](int index) { fn(static_cast<size_t>(index)); });
+            });
         // Synchronous copy is required: output is a temporary host vector.
         ck(cudaMemcpy(ao_,output.data(),output.size()*sizeof(float),cudaMemcpyHostToDevice),"Nemotron MoE output");
     } else if(B.attn) attn(B,pos_,n); else conv(B,n);
