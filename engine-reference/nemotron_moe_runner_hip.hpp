@@ -5,6 +5,7 @@
 #include "nemotron_moe_cache_hip.hpp"
 #include <array>
 #include <new>
+#include <cstdio>
 
 namespace restrata::nemotron_hip {
 // The immutable WeightsView and its mapped file must outlive this object.
@@ -18,6 +19,7 @@ class MoeRunner {
     CachedMoe cache_;
     float* scratch_=nullptr;
     bool ready_=false, failed_=false;
+    size_t completed_=0;
 public:
     MoeRunner(const restrata::nemotron::WeightsView& weights,size_t expert_slots,size_t shared_slots=1)
         : weights_(weights),cache_(expert_slots,shared_slots) {}
@@ -53,6 +55,11 @@ public:
             if(err==hipSuccess)
                 err=cache_.run(input,output,scratch_,scratch_+kShared,scratch_+kShared+kHidden,stream);
             if(err!=hipSuccess) failed_=true;
+            else if(layer==51 && ++completed_%16==0) {
+                // Cumulative stages include prefill and decode since load.
+                std::fprintf(stderr,"[nemotron] cache_stats tokens=%zu hits=%zu misses=%zu shared_hits=%zu shared_misses=%zu uploaded_bytes=%zu\n",
+                             completed_,cache_.hits(),cache_.misses(),cache_.shared_hits(),cache_.shared_misses(),cache_.uploaded());
+            }
             return err;
         } catch(const std::bad_alloc&) { failed_=true; return hipErrorOutOfMemory; }
           catch(const std::exception&) { failed_=true; return hipErrorInvalidValue; }

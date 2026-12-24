@@ -26,7 +26,8 @@ constexpr hipError_t hipSuccess=0, hipErrorInvalidValue=1, hipErrorOutOfMemory=2
 struct hipDeviceProp_t { char name[256]{}; };
 inline int hipGetDevice(int* id) { *id=0; return 0; }
 inline int hipGetDeviceProperties(hipDeviceProp_t*,int) { return 0; }
-inline int hipMemGetInfo(std::size_t* free_bytes,std::size_t* total_bytes) { *free_bytes=*total_bytes=0; return 0; }
+inline std::size_t fake_free_bytes=std::size_t(3637)<<20;
+inline int hipMemGetInfo(std::size_t* free_bytes,std::size_t* total_bytes) { *free_bytes=*total_bytes=fake_free_bytes; return 0; }
 inline int fake_allocs=0, fake_copies=0, fake_fail_copy=0, fake_fail_malloc=0, fake_sync=0;
 inline int fake_malloc_calls=0, fake_fail_malloc_at=0;
 inline hipError_t fake_launch_error=hipSuccess, fake_sync_result=hipSuccess;

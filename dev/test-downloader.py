@@ -95,6 +95,8 @@ def main():
                 time.sleep(0.1)
         # Diagnostic endpoints require auth and cannot accept a command, path or arguments.
         assert api("GET", "/api/downloads/diagnostics", auth=False)[0] == 401
+        assert api("GET", "/api/downloads/diagnostics/nemotron-cache", auth=False)[0] == 401
+        assert isinstance(api("GET", "/api/downloads/diagnostics/nemotron-cache")[1]["available"], bool)
         assert api("POST", "/api/downloads/diagnostics", {"command":"id"})[0] == 400
         assert api("POST", "/api/downloads/diagnostics/cancel", {"path":"/tmp"})[0] == 400
         assert api("GET", "/api/downloads/diagnostics")[1]["state"] == "idle"

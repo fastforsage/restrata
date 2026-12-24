@@ -27,7 +27,7 @@ assert 'poly-nemotron-tokenizer.patch' in docker and 'poly-nemotron-registry.pat
 assert '"nemotron_h_moe": "nemotron_h_moe"' in (root/'poly-nemotron-registry.patch').read_text()
 assert 'B.ssm_norm=f32("ssm_norm.weight",512,8)' in source
 for unsupported in ('opt_.basinkv', 'opt_.kv_resident!=0', 'opt_.kv_block_cache!=0',
-                    'opt_.kv_stage_above!=0', 'opt_.vram_pool', 'opt_.all_logits', 'opt_.max_context>2048'):
+                    'opt_.kv_stage_above!=0', 'opt_.vram_pool', 'opt_.all_logits', 'opt_.max_context>8192'):
     assert unsupported in source, unsupported
 assert 'else if(!B.moe)' in source and 'nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_)' in source
 assert 'nemotron_gpu_destroy(moe_runner_)' in source

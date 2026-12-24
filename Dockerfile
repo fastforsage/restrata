@@ -72,6 +72,10 @@ RUN set -eux; \
     git apply /workspace/poly-granite-tokenizer.patch; \
     git apply --check /workspace/poly-nemotron-tokenizer.patch; \
     git apply /workspace/poly-nemotron-tokenizer.patch; \
+    git apply --check /workspace/poly-nemotron-chat.patch; \
+    git apply /workspace/poly-nemotron-chat.patch; \
+    git apply --check /workspace/poly-nemotron-stop.patch; \
+    git apply /workspace/poly-nemotron-stop.patch; \
     git apply --check /workspace/poly-nemotron-registry.patch; \
     git apply /workspace/poly-nemotron-registry.patch; \
     cp /workspace/poly-granite/granite* /workspace/engine/src/poly/; \

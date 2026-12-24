@@ -10,6 +10,7 @@
   var tool = {type:'function', function:{name:'lookup_weather', description:'Find the weather for a city',
     parameters:{type:'object', properties:{city:{type:'string'}}, required:['city'], additionalProperties:false}}};
   function text(prompt, max) { return {messages:[{role:'user',content:prompt}], maxTokens:max || 128}; }
+  function quick(prompt) { return Object.assign(text(prompt), {chatTemplateKwargs:{enable_thinking:false}}); }
   function content(result) { return typeof result.content === 'string' ? result.content.trim() : ''; }
   function complete(r) { return r && r.finish !== 'length' && (content(r) !== '' || (r.tool_calls || []).length > 0); }
   function details(r) { return {content:r.content, tool_calls:r.tool_calls || [], finish:r.finish || null, stream_done:!!r.stream_done,
@@ -37,12 +38,12 @@
     var marker = 'COBALT-7429', filler = [];
     for (var i = 0; i < 80; i++) filler.push('Record ' + i + ': routine equipment check, no secret code.');
     var steps = mode === 'diagnostic' ? [
-      {name:'API A1', test:text(A)}, {name:'API B', test:text(B)}, {name:'API A2', test:text(A)},
-      {name:'Контекст / retrieval', test:text('The archive code is ' + marker + '.\n' + filler.join('\n') + '\nWhat is the archive code? Reply with the code only.')},
-      {name:'Tool call (без выполнения)', test:{messages:[{role:'user', content:'Use lookup_weather for Paris. Do not guess the weather.'}], tools:[tool], maxTokens:256}},
+      {name:'API A1', test:quick(A)}, {name:'API B', test:quick(B)}, {name:'API A2', test:quick(A)},
+      {name:'Контекст / retrieval', test:quick('The archive code is ' + marker + '.\n' + filler.join('\n') + '\nWhat is the archive code? Reply with the code only.')},
+      {name:'Tool call (без выполнения)', test:{messages:[{role:'user', content:'Use lookup_weather for Paris. Do not guess the weather.'}], tools:[tool], maxTokens:256, chatTemplateKwargs:{enable_thinking:false}}},
       {name:'Tool result (фиксированный ответ)', toolReply:true},
-      {name:'Streaming', test:Object.assign(text('Reply with exactly one word: HELLO'), {stream:true})}
-    ] : intelligence.map(function (t) { return {name:t.name, test:text(t.prompt), expected:t.expected}; });
+      {name:'Streaming', test:Object.assign(quick('Reply with exactly one word: HELLO'), {stream:true})}
+    ] : intelligence.map(function (t) { return {name:t.name, test:text(t.prompt, 512), expected:t.expected}; });
     var out = {version:1, mode:mode, model:model, started:new Date().toISOString(), rows:[], cancelled:false};
     function update() {
       if (mode === 'diagnostic' && out.rows.length >= 3) {
@@ -67,7 +68,7 @@
         }
         steps[n].test = {messages:[{role:'user', content:'Use lookup_weather for Paris. Do not guess the weather.'},
           {role:'assistant', content:null, tool_calls:[call]},
-          {role:'tool', tool_call_id:call.id, content:'PARIS_WEATHER: sunny'}], tools:[tool], maxTokens:128};
+          {role:'tool', tool_call_id:call.id, content:'PARIS_WEATHER: sunny'}], tools:[tool], maxTokens:128, chatTemplateKwargs:{enable_thinking:false}};
       }
       try {
         var r = await options.probe(steps[n].test, model, options.signal);
@@ -96,6 +97,7 @@
   function format(report) {
     var lines = ['ReStrata — ' + (report.mode === 'diagnostic' ? 'диагностика модели' : 'мини-тест рассуждения'),
       'Модель: ' + report.model, 'Начало (UTC): ' + report.started,
+      report.mode === 'diagnostic' ? 'Функциональные запросы: enable_thinking=false (если template поддерживает).' : 'Рассуждение: настройки модели по умолчанию, лимит 512 токенов на ответ.',
       report.finished ? 'Завершено (UTC): ' + report.finished : 'ПРОМЕЖУТОЧНЫЙ ОТЧЁТ: проверка выполняется.'];
     if (report.mode === 'diagnostic') {
       lines.push('A/B/A: ' + (report.repeat || (report.finished ? 'INCONCLUSIVE' : 'ОЖИДАЕТ')) + ' (сравнение текста, не логитов и не состояния).');
@@ -112,6 +114,7 @@
       if (row.result) {
         var r = row.result;
         lines.push('Время запроса: ' + Number(r.seconds || 0).toFixed(2) + ' с; usage: ' + JSON.stringify(r.usage) + '; finish: ' + r.finish);
+        if (r.seconds > 0 && r.usage && Number.isFinite(r.usage.completion_tokens)) lines.push('Общий темп: ' + (r.usage.completion_tokens / r.seconds).toFixed(2) + ' completion токенов/с (включает prefill и накладные расходы; не чистый decode).');
         var value = JSON.stringify({content:r.content, tool_calls:r.tool_calls, reasoning_content:r.reasoning_content}, null, 2);
         lines.push('Ответ: ' + (value.length > 12000 ? value.slice(0,12000) + '\n[обрезано]' : value));
       }

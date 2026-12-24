@@ -49,6 +49,7 @@ int main(int argc,char** argv) {
         using restrata::nemotron_hip::CachedMoe;
         CachedMoe cache(6); assert(cache.allocate()==hipSuccess);
         fake_copies=0; assert(cache.stage_checked(w,plan)==hipSuccess && fake_copies==14);
+        assert(cache.hits()==0 && cache.misses()==6 && cache.shared_misses()==1 && cache.shared_hits()==0 && cache.uploaded()==expected);
         auto wrong=plan; wrong.layer=3;
         assert(cache.stage_checked(w,wrong)==hipErrorInvalidValue && fake_copies==14);
         float v=0; assert(cache.run(&v,&v,&v,&v,&v,nullptr)==hipErrorInvalidValue);
@@ -63,6 +64,7 @@ int main(int argc,char** argv) {
         restrata::nemotron::WeightsView other(argv[1]);
         assert(cache.stage_checked(other,plan)==hipErrorInvalidValue && fake_copies==14);
         assert(cache.stage_checked(w,plan)==hipSuccess && fake_copies==14);
+        assert(cache.hits()==6 && cache.misses()==6 && cache.shared_hits()==1 && cache.uploaded()==expected);
         auto actual3=restrata::nemotron::plan_moe(w,3,x,[](size_t n,const auto& fn) {
             for(size_t i=0;i<n;++i) fn(i);
         });
@@ -224,9 +226,15 @@ int main(int argc,char** argv) {
     {
         std::vector<float> in(2688,1.f), out(2688);
         void* runner=nullptr;
-        assert(strata::poly::nemotron_gpu_create(w,nullptr)==hipErrorInvalidValue);
+        assert(strata::poly::nemotron_gpu_create(w,nullptr,1536)==hipErrorInvalidValue);
+        fake_free_bytes=size_t(3645)<<20;
+        fake_malloc_calls=0; fake_fail_malloc_at=1;
+        assert(strata::poly::nemotron_gpu_create(w,&runner,1536)==hipSuccess && runner && fake_allocs==2);
+        strata::poly::nemotron_gpu_destroy(runner); runner=nullptr;
+        fake_fail_malloc_at=0; fake_free_bytes=size_t(3637)<<20;
+        assert(fake_allocs==0);
         assert(strata::poly::nemotron_gpu_run(nullptr,1,in.data(),out.data(),nullptr)==hipErrorInvalidValue);
-        assert(strata::poly::nemotron_gpu_create(w,&runner)==hipSuccess && runner && fake_allocs==2);
+        assert(strata::poly::nemotron_gpu_create(w,&runner,1536)==hipSuccess && runner && fake_allocs==2);
         fake_copies=0;
         assert(strata::poly::nemotron_gpu_run(runner,1,in.data(),out.data(),nullptr)==hipSuccess && fake_copies==16);
         assert(strata::poly::nemotron_gpu_run(runner,1,in.data(),out.data(),nullptr)==hipSuccess && fake_copies==18);

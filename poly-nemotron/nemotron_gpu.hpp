@@ -4,7 +4,7 @@
 #include <cstddef>
 namespace restrata::nemotron { class WeightsView; }
 namespace strata::poly {
-int nemotron_gpu_create(const restrata::nemotron::WeightsView& weights,void** result);
+int nemotron_gpu_create(const restrata::nemotron::WeightsView& weights,void** result, size_t reserve_mib);
 int nemotron_gpu_run(void* runner,int layer,const float* input,float* output,void* stream);
 void nemotron_gpu_destroy(void* runner) noexcept;
 }

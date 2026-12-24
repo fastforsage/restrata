@@ -50,6 +50,7 @@ CHUNK = 1024 * 1024
 WORK_DIR = os.environ.get("WORK_DIR", "/work")
 PACKS_DIR = os.environ.get("PACKS_DIR", "/data/packs")
 TOKENIZER_TOOL = os.environ.get("TOKENIZER_TOOL", "/workspace/terminal/tools/strata_tokenizer.py")
+NEMOTRON_CACHE_LOG = "/data/nvidia-nemotron-3.5-lightning-30b-a3b-q4_0.log"
 
 # Пресеты — зеркало download-model.sh (repo/file/bytes/sha256/min_disk).
 PRESETS = {
@@ -291,6 +292,20 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
             if os.path.isfile(cfg_path):
                 with open(cfg_path, encoding="utf-8-sig") as f:
                     cfg = json.load(f)
+                # Migrate only the exact experimental defaults created by the
+                # previous image; never override a user's customized context.
+                old_args = ["--model", dest, "--max-context", "512", "--vram-reserve-mib", "1536",
+                            "--conversation-cache-mib", "0", "--kv", "fp16", "--window", "1",
+                            "--no-draft", "--no-graphs", "--prompt-batch", "1"]
+                if (os.path.basename(dest) == PRESETS["nemotron"]["file"] and
+                    cfg.get("exe") == "/usr/local/bin/strata-poly" and cfg.get("args") == old_args and
+                    cfg.get("env") == {"STRATA_ROUTE_TAIL_SKIP": "0", "RESTRATA_EXPERIMENTAL_NEMOTRON": "1"}):
+                    cfg["args"][3] = "8192"
+                    tmp = cfg_path + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(cfg, f, ensure_ascii=False, indent=2)
+                    os.replace(tmp, cfg_path)
+                    print(f"[downloader] Nemotron default context updated to 8192: {cfg_path}", flush=True)
             else:
                 # Each experimental architecture gets conservative independent
                 # settings instead of inheriting another model's 128K/tuning flags.
@@ -300,7 +315,7 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                     cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
                            "cwd": "/workspace/terminal", "lib_dirs": ["/opt/rocm/lib"],
                            "host": "0.0.0.0", "port": int(os.environ.get("STRATA_PORT", "8085")),
-                           "args": ["--model", dest, "--max-context", "131072" if safe_model == "gemma4" else "512" if safe_model == "nemotron" else "8192",
+                           "args": ["--model", dest, "--max-context", "131072" if safe_model == "gemma4" else "8192",
                                     "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
                                     "--kv", "fp16" if safe_model in ("gemma4", "medgemma2", "pplx", "granite4", "nemotron") else "q8_0"],
                            "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}
@@ -616,9 +631,35 @@ class Handler(BaseHTTPRequestHandler):
         self._cors()
         self.end_headers()
 
+    @staticmethod
+    def _nemotron_cache_snapshot():
+        # Only fixed-format engine counters from the preset's fixed log path;
+        # never expose arbitrary model output or a client-selected filename.
+        try:
+            with open(NEMOTRON_CACHE_LOG, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell()-65536))
+                lines = f.read(65536).decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return {"available": False, "note": "default Nemotron engine log unavailable"}
+        pattern = re.compile(r"\[nemotron\] cache_stats tokens=(\d+) hits=(\d+) misses=(\d+) shared_hits=(\d+) shared_misses=(\d+) uploaded_bytes=(\d+)")
+        latest = None
+        for line in lines:
+            match = pattern.fullmatch(line)
+            if match:
+                latest = dict(zip(("tokens", "hits", "misses", "shared_hits", "shared_misses", "uploaded_bytes"),
+                                  (int(x) for x in match.groups())))
+        if latest is None:
+            return {"available": False, "note": "no counters in log tail; written every 16 completed tokens"}
+        return {"available": True, "cumulative": latest,
+                "note": "log snapshot may be stale; counts include prefill and decode since engine load"}
+
     def do_GET(self):
         if not self._authed():
             self._json(401, {"error": {"message": "нужен API-ключ"}})
+            return
+        if self.path.split("?")[0] == "/api/downloads/diagnostics/nemotron-cache":
+            self._json(200, self._nemotron_cache_snapshot())
             return
         if self.path.split("?")[0] == "/api/downloads/diagnostics":
             self._json(200, DIAGNOSTICS.snapshot())

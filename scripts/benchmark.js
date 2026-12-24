@@ -276,6 +276,7 @@
     var body = { messages: test.messages, temperature: 0, max_tokens: test.maxTokens || 600 };
     if (model) body.model = model;
     if (test.tools) { body.tools = test.tools; body.tool_choice = "auto"; }
+    if (test.chatTemplateKwargs) body.chat_template_kwargs = test.chatTemplateKwargs;
     if (test.stream) body.stream = true;
     var started = performance.now();
     var ctl = new AbortController();
@@ -287,11 +288,11 @@
       if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0, 600));
       if (test.stream) {
         if (!r.body || !r.body.getReader) throw new Error("streaming response body unavailable");
-        var reader = r.body.getReader(), decoder = new TextDecoder(), buffer = "", full = "", finish = null, doneMarker = false;
+        var reader = r.body.getReader(), decoder = new TextDecoder(), buffer = "", full = "", reasoning = "", usage = {}, finish = null, doneMarker = false;
         while (true) {
           var chunk = await reader.read();
           buffer += decoder.decode(chunk.value || new Uint8Array(), {stream:!chunk.done});
-          if (buffer.length > 1000000 || full.length > 100000) throw new Error("stream too large");
+          if (buffer.length > 1000000 || full.length > 100000 || reasoning.length > 100000) throw new Error("stream too large");
           var lines = buffer.split(/\r?\n/); buffer = lines.pop();
           for (var i = 0; i < lines.length; i++) {
             var line = lines[i]; if (!line.startsWith("data:")) continue;
@@ -300,12 +301,14 @@
             if (!payload) continue;
             var event = JSON.parse(payload), c = event.choices && event.choices[0];
             if (c && c.delta && typeof c.delta.content === "string") full += c.delta.content;
+            if (c && c.delta && typeof c.delta.reasoning_content === "string") reasoning += c.delta.reasoning_content;
+            if (event.usage) usage = event.usage;
             if (c && c.finish_reason) finish = c.finish_reason;
           }
           if (chunk.done) break;
         }
         if (!doneMarker) throw new Error("stream ended without [DONE]");
-        return {seconds:(performance.now() - started) / 1000, usage:{}, finish:finish, content:full, tool_calls:[], stream_done:true};
+        return {seconds:(performance.now() - started) / 1000, usage:usage, finish:finish, content:full, reasoning:reasoning || null, tool_calls:[], stream_done:true};
       }
       var text = await r.text();
       var data = JSON.parse(text), choice = data.choices && data.choices[0];
@@ -327,6 +330,29 @@
       ram_available_gib: host.ram_avail_gib == null ? null : host.ram_avail_gib,
       vmlck_gib: st.vmlck_gib == null ? null : st.vmlck_gib,
       vmswap_gib: st.vmswap_gib == null ? null : st.vmswap_gib});
+  }
+  async function nemotronTemplateInfo() {
+    try {
+      var r = await fetch("/props", {cache:"no-store", headers:{Authorization:"Bearer " + apiKey()}});
+      if (!r.ok) return "props HTTP " + r.status;
+      var d = await r.json(), source = d.chat_template;
+      var result = {context:d.default_generation_settings && d.default_generation_settings.n_ctx,
+        has_template:typeof source === "string" && source.length > 0,
+        enable_thinking:typeof source === "string" && source.includes("enable_thinking"),
+        truncate_history_thinking:typeof source === "string" && source.includes("truncate_history_thinking")};
+      if (result.has_template && window.crypto && window.crypto.subtle && typeof TextEncoder !== "undefined") {
+        var hash = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+        result.sha256 = Array.from(new Uint8Array(hash)).map(function(b){return b.toString(16).padStart(2,"0");}).join("");
+        result.matches_pinned_reference = result.sha256 === "58933db77d3099b4f78c55a38347a72e1ea05b97d6bd8f38775303dc0194e0a9";
+      } else result.sha256 = "unavailable";
+      return JSON.stringify(result);
+    } catch(e) { return "unavailable: " + (e.message || e); }
+  }
+  async function nemotronCacheInfo() {
+    try {
+      var r=await fetch("/api/downloads/diagnostics/nemotron-cache", {cache:"no-store", headers:{Authorization:"Bearer " + apiKey()}});
+      return r.ok ? JSON.stringify(await r.json()) : "HTTP " + r.status;
+    } catch(e) { return "unavailable: " + (e.message || e); }
   }
   var diagnosticController = null;
   async function runDiagnostic(mode) {
@@ -400,6 +426,7 @@
         show();
       }
       if (!allController.signal.aborted) {
+        if (await qualityModel(true)) { sections.push("Chat template и контекст: " + await nemotronTemplateInfo()); show(); }
         for (var mode of ["diagnostic", "intelligence"]) {
           if (allController.signal.aborted) break;
           var idx = sections.length;
@@ -420,6 +447,7 @@
           }
         }
       }
+      if (await qualityModel(true)) sections.push("Nemotron cache (снимок счётчиков): " + await nemotronCacheInfo());
       sections.push("Память после (снимок, не пик): " + await qualityMemory());
       sections.push(allController.signal.aborted ? "ОСТАНОВЛЕНО" : "Завершено (UTC): " + new Date().toISOString());
       show(); qualityText("bench-all-status", allController.signal.aborted ? "Остановлено" : "Готово. Проверьте отчёт и статусы SKIP/ERROR.");

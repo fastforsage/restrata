@@ -44,8 +44,8 @@ void Nemotron::load_geometry() {
        opt_.route_top!=0 || opt_.tail_skip!=0 || opt_.skip_weight!=0 || opt_.cache_bias!=0 ||
        opt_.consensus_bias!=0 || opt_.prefill_cache_bias!=0 || opt_.prefill_skip_weight>0 ||
        opt_.basinkv || opt_.kv_resident!=0 || opt_.kv_block_cache!=0 || opt_.kv_stage_above!=0 ||
-       opt_.vram_pool || opt_.all_logits || opt_.max_context<16 || opt_.max_context>2048)
-        throw std::runtime_error("Nemotron draft requires one token, context 16..2048, fp16 KV, "
+       opt_.vram_pool || opt_.all_logits || opt_.max_context<16 || opt_.max_context>8192)
+        throw std::runtime_error("Nemotron draft requires one token, context 16..8192, fp16 KV, "
                                  "no graph, split, draft, KV offload/pool, all-logits or expert pruning");
     weights_=std::make_unique<restrata::nemotron::WeightsView>(opt_.model);
     load_shape(); // validated header narrows this path to the one inspected GGUF
@@ -56,7 +56,7 @@ void Nemotron::load_geometry() {
     clamp_exp_.assign(size_t(n_layer_)+1,INFINITY); clamp_shexp_=clamp_exp_;
     // Reserve the prototype's allocations before generic engine memory sizing.
     // This still needs GPU-side verification; it is not arena accounting.
-    const int error=nemotron_gpu_create(*weights_,&moe_runner_);
+    const int error=nemotron_gpu_create(*weights_,&moe_runner_,size_t(std::max(opt_.vram_reserve_mib,0)));
     if(error) ck(static_cast<cudaError_t>(error),"Nemotron MoE allocate");
 }
 
@@ -256,8 +256,7 @@ void Nemotron::layer_head(Layer& L,int il,int n) {
     Block& B=blocks_[size_t(il)];
     kernels::native_add_rms_norm_q8_1(r_,nullptr,fp(L.attn_norm),xn_,xq_,n_embd_,n,rms_eps_,sum_threads(n_embd_),st_);
     if(B.moe) {
-        // Still unreachable: load_geometry remains fail-closed and no engine
-        // factory registers this class. The runner reads xn_ on this stream,
+        // Experimental opt-in path. The runner reads xn_ on this stream,
         // routes on CPU, validates the weight slices, then stages the experts.
         if(!moe_runner_) throw std::logic_error("Nemotron MoE runner not initialized");
         const int error=nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_);
