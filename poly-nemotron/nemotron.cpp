@@ -43,8 +43,11 @@ void Nemotron::load_geometry() {
        opt_.window!=1 || opt_.prompt_batch!=1 || opt_.draft || !opt_.draft_model.empty() ||
        opt_.partial_window!=0 || opt_.kv_format!=KvFmt::kFp16 || opt_.defer_rank>=0 ||
        opt_.route_top!=0 || opt_.tail_skip!=0 || opt_.skip_weight!=0 || opt_.cache_bias!=0 ||
-       opt_.consensus_bias!=0 || opt_.prefill_cache_bias!=0 || opt_.prefill_skip_weight>0)
-        throw std::runtime_error("Nemotron draft requires one token, fp16 KV, no graph, split, draft or expert pruning");
+       opt_.consensus_bias!=0 || opt_.prefill_cache_bias!=0 || opt_.prefill_skip_weight>0 ||
+       opt_.basinkv || opt_.kv_resident!=0 || opt_.kv_block_cache!=0 || opt_.kv_stage_above!=0 ||
+       opt_.vram_pool || opt_.all_logits || opt_.max_context<16 || opt_.max_context>2048)
+        throw std::runtime_error("Nemotron draft requires one token, context 16..2048, fp16 KV, "
+                                 "no graph, split, draft, KV offload/pool, all-logits or expert pruning");
     weights_=std::make_unique<restrata::nemotron::WeightsView>(opt_.model);
     load_shape(); // validated header narrows this path to the one inspected GGUF
     n_head_=32; n_kv_=2; head_dim_=128;
@@ -262,6 +265,11 @@ void Nemotron::layer_head(Layer& L,int il,int n) {
         if(error) ck(static_cast<cudaError_t>(error),"Nemotron MoE run");
     } else if(B.attn) attn(B,pos_,n); else conv(B,n);
     axpy(ao_,1.f,r_,n*n_embd_,true,st_);
+    // This first, deliberately synchronous path must observe asynchronous
+    // kernel failures while the failure latch still owns the layer call. An
+    // earlier layer may already have mutated state: any error requires unload.
+    // This does not cover failures outside layer_head or prove GPU recovery.
+    ck(cudaStreamSynchronize(cs(st_)), "Nemotron layer completion");
     }); // Earlier layers may have changed state. A failure requires unload.
 }
 

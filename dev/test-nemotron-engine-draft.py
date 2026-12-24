@@ -24,9 +24,13 @@ assert 'target_sources(strata-poly PRIVATE src/poly/nemotron.cpp)' in patch
 assert not re.search(r'make_unique\s*<\s*Nemotron\s*>', patch)
 assert 'poly-nemotron/nemotron.cpp' in docker and 'nemotron_ref/' in docker
 assert 'B.ssm_norm=f32("ssm_norm.weight",512,8)' in source
+for unsupported in ('opt_.basinkv', 'opt_.kv_resident!=0', 'opt_.kv_block_cache!=0',
+                    'opt_.kv_stage_above!=0', 'opt_.vram_pool', 'opt_.all_logits', 'opt_.max_context>2048'):
+    assert unsupported in source, unsupported
 assert 'else if(!B.moe)' in source and 'nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_)' in source
 assert 'nemotron_gpu_destroy(moe_runner_)' in source
 assert 'token_failure_.run([&]' in source
+assert source.index('axpy(ao_,1.f,r_,n*n_embd_,true,st_)') < source.index('ck(cudaStreamSynchronize(cs(st_)), "Nemotron layer completion")') < source.index('}); // Earlier layers')
 assert 'all_cached() && eager_full_kv()' in patch
 assert 'virtual bool eager_full_kv() const { return true; }' in patch
 assert '+constexpr uint32_t kPolyEngineAbiRev = 26;' in patch
