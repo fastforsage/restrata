@@ -260,7 +260,8 @@ void Nemotron::layer_head(Layer& L,int il,int n) {
         // routes on CPU, validates the weight slices, then stages the experts.
         if(!moe_runner_) throw std::logic_error("Nemotron MoE runner not initialized");
         const int error=nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_);
-        if(error) ck(static_cast<cudaError_t>(error),"Nemotron MoE run");
+        if(error) throw std::runtime_error("Nemotron MoE layer="+std::to_string(il)+" pos="+std::to_string(pos_)+
+            " phase="+nemotron_gpu_error(moe_runner_)+" HIP="+std::to_string(error)+"; unload the model before retrying");
     } else if(B.attn) attn(B,pos_,n); else conv(B,n);
     axpy(ao_,1.f,r_,n*n_embd_,true,st_);
     // This first, deliberately synchronous path must observe asynchronous

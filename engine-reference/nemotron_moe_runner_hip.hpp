@@ -6,6 +6,7 @@
 #include <array>
 #include <new>
 #include <cstdio>
+#include <cstring>
 
 namespace restrata::nemotron_hip {
 // The immutable WeightsView and its mapped file must outlive this object.
@@ -20,9 +21,11 @@ class MoeRunner {
     float* scratch_=nullptr;
     bool ready_=false, failed_=false;
     size_t completed_=0;
+    const char* error_="none";
 public:
     MoeRunner(const restrata::nemotron::WeightsView& weights,size_t expert_slots,size_t shared_slots=1)
         : weights_(weights),cache_(expert_slots,shared_slots) {}
+    const char* last_error() const noexcept { return error_; }
     ~MoeRunner() { if(scratch_) hipFree(scratch_); }
     MoeRunner(const MoeRunner&)=delete;
     MoeRunner& operator=(const MoeRunner&)=delete;
@@ -42,28 +45,43 @@ public:
     // it must not throw or return while any callback is still executing.
     template<class Runner>
     hipError_t run(int layer,const float* input,float* output,hipStream_t stream,Runner run_threads) {
-        if(!ready_ || failed_) return hipErrorInvalidValue;
-        if(!input || !output || input==output) { failed_=true; return hipErrorInvalidValue; }
+        if(!ready_ || failed_) { error_="runner unavailable"; return hipErrorInvalidValue; }
+        if(!input || !output || input==output) { failed_=true; error_="invalid buffers"; return hipErrorInvalidValue; }
+        const char* phase="stream synchronize";
         try {
             auto err=hipStreamSynchronize(stream);
-            if(err!=hipSuccess) { failed_=true; return err; }
+            if(err!=hipSuccess) { failed_=true; error_=phase; return err; }
+            phase="input allocation";
             std::vector<float> host(kEmbedding);
+            phase="input copy";
             err=hipMemcpy(host.data(),input,kEmbedding*sizeof(float),hipMemcpyDeviceToHost);
-            if(err!=hipSuccess) { failed_=true; return err; }
-            auto plan=restrata::nemotron::plan_moe(weights_,layer,host,run_threads);
+            if(err!=hipSuccess) { failed_=true; error_=phase; return err; }
+            phase="routing or weights";
+            auto plan=restrata::nemotron::plan_moe(weights_,layer,host,run_threads,true);
+            phase="cache stage";
             err=cache_.stage_checked(weights_,plan);
-            if(err==hipSuccess)
+            if(err==hipSuccess) {
+                phase="MoE compute or output check";
                 err=cache_.run(input,output,scratch_,scratch_+kShared,scratch_+kShared+kHidden,stream);
-            if(err!=hipSuccess) failed_=true;
+            }
+            if(err!=hipSuccess) { failed_=true; error_=phase; }
             else if(layer==51 && ++completed_%16==0) {
                 // Cumulative stages include prefill and decode since load.
                 std::fprintf(stderr,"[nemotron] cache_stats tokens=%zu hits=%zu misses=%zu shared_hits=%zu shared_misses=%zu uploaded_bytes=%zu\n",
                              completed_,cache_.hits(),cache_.misses(),cache_.shared_hits(),cache_.shared_misses(),cache_.uploaded());
             }
             return err;
-        } catch(const std::bad_alloc&) { failed_=true; return hipErrorOutOfMemory; }
-          catch(const std::exception&) { failed_=true; return hipErrorInvalidValue; }
-          catch(...) { failed_=true; return hipErrorUnknown; }
+        } catch(const std::bad_alloc&) { failed_=true; error_=phase; return hipErrorOutOfMemory; }
+          catch(const std::exception& e) {
+              failed_=true;
+              const char* what=e.what();
+              if(std::strcmp(what,"Nemotron MoE: nonfinite input")==0) error_="routing: nonfinite input";
+              else if(std::strcmp(what,"nonfinite router value")==0) error_="routing: nonfinite router value";
+              else if(std::strcmp(what,"nonfinite router score")==0) error_="routing: nonfinite router score";
+              else if(std::strcmp(what,"ambiguous top-k boundary")==0) error_="routing: ambiguous top-k";
+              else error_=phase;
+              return hipErrorInvalidValue;
+          } catch(...) { failed_=true; error_=phase; return hipErrorUnknown; }
     }
 };
 } // namespace restrata::nemotron_hip

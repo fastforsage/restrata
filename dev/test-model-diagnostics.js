@@ -34,6 +34,13 @@ const diag = require('../scripts/model-diagnostics.js');
   report = await diag.run('diagnostic', {currentModel:async () => 'm', probe:async () => ({content:'', finish:'stop', seconds:1})});
   assert.equal(report.repeat, 'INCONCLUSIVE');
   assert.equal(report.rows[5].assessment, 'SKIP');
+  let callsBeforePoison=0;
+  report = await diag.run('diagnostic', {currentModel:async ()=>'m', probe:async () => {
+    callsBeforePoison++;
+    throw new Error('HTTP 400 Nemotron MoE layer=3 pos=400 phase=routing: nonfinite input HIP=1; unload the model before retrying');
+  }});
+  assert(report.failure_latched && report.rows.length===1 && callsBeforePoison===1);
+  assert(diag.format(report).includes('требуется выгрузить'));
   let count = 0;
   report = await diag.run('diagnostic', {currentModel:async () => ++count <= 2 ? 'one' : 'two', probe:options.probe});
   assert.equal(report.rows.length, 1);

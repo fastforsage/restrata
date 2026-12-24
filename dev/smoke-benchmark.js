@@ -78,6 +78,7 @@ global.sessionStorage = { getItem(){ return null; }, setItem(){} };
 Object.defineProperty(global, "navigator", {
   value: { clipboard: { async writeText(t){ copied = t; } } }, configurable: true,
 });
+let streamFailure = false;
 let diagnostic = false, qualityBodies = [], truncatedCode = false, panelUnavailable = false, modelMissing = false, modelBackend = "nemotron_h_moe", modelStatus = "loaded", gpuBusy = false, gpuCancelCalls = 0;
 let releaseGpu, notifyGpu, holdGpu = false, gpuCancelled = false;
 const gpuStartHeld = new Promise(resolve => { notifyGpu = resolve; });
@@ -104,7 +105,7 @@ global.fetch = async (path, opts) => {
         notifySecond(); await holdSecond;
         return { ok:false, status:500, text:async () => "synthetic failure" };
       }
-      if (body.stream) return { ok:true, body:new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"HELLO"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); c.close(); }}) };
+      if (body.stream) return { ok:true, body:new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode(streamFailure ? 'data: {"error":{"message":"synthetic stream failure"}}\n\ndata: [DONE]\n\n' : 'data: {"choices":[{"delta":{"content":"HELLO"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); c.close(); }}) };
       if (truncatedCode && body.messages[0].content.includes("first_unique"))
         return { ok:true, text:async () => JSON.stringify({choices:[{message:{content:"",reasoning_content:"thinking"},finish_reason:"length"}], usage:{prompt_tokens:47,completion_tokens:2048}}) };
       const isReply = body.messages.some(m => m.role === 'tool');
@@ -165,6 +166,10 @@ global.fetch = async (path, opts) => {
   chk("diagnostic: отчёт не сохранён в localStorage", !Object.keys(store).some(k => k.includes("quality")));
   await byId["bench-quality-copy"].onclick();
   chk("diagnostic: копирование отчёта", copied === report);
+  streamFailure = true;
+  await byId["bench-quality"].onclick();
+  chk("diagnostic: streaming error is not silently discarded", byId["bench-quality-report"].value.includes("synthetic stream failure"));
+  streamFailure = false;
   await byId["bench-intelligence"].onclick();
   chk("intelligence: отдельный отчёт без IQ", byId["bench-intelligence-report"].value.includes("не IQ"));
 

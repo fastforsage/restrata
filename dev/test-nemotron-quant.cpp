@@ -18,6 +18,13 @@ int main() {
     assert(std::abs(selected[0].weight-1.f)<1e-6f && std::abs(selected[1].weight-1.5f)<1e-6f);
     auto v=std::vector<float>{-2.f,0.f,3.f}; relu_squared(v); assert(v[0]==0 && v[1]==0 && v[2]==9);
     try { route({0,0},{0,0},1); assert(false); } catch (const std::invalid_argument&) {}
+    // Live path follows the pinned ggml CPU sort implementation on ties;
+    // other ggml backends are not guaranteed to choose the same expert.
+    std::vector<float> tied(128,0.f), bias(128,0.f);
+    std::vector<size_t> order(128); for(size_t i=0;i<order.size();++i) order[i]=i;
+    std::sort(order.begin(),order.end(),[](size_t,size_t){ return false; });
+    auto live=route(tied,bias,6,2.5f,true);
+    for(size_t i=0;i<6;++i) { assert(live[i].index==order[i]); assert(std::isfinite(live[i].weight)); }
     try { matvec(q4,x,2,true); assert(false); } catch (const std::invalid_argument&) {}
     // All-one Q4/Q8 weights: after ReLU², routed output = 32^3 per expert,
     // shared output = 32^3. One selected route is weighted by 2.5, not shared.

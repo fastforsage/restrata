@@ -300,6 +300,7 @@
             if (payload === "[DONE]") { doneMarker = true; continue; }
             if (!payload) continue;
             var event = JSON.parse(payload), c = event.choices && event.choices[0];
+            if (event.error) throw new Error("Stream error: " + String(event.error.message || "unknown error"));
             if (c && c.delta && typeof c.delta.content === "string") full += c.delta.content;
             if (c && c.delta && typeof c.delta.reasoning_content === "string") reasoning += c.delta.reasoning_content;
             if (event.usage) usage = event.usage;
@@ -438,7 +439,10 @@
               onUpdate:function(partial) { sections[idx] = window.RestrataDiagnostics.format(partial); show(); }
             });
             sections[idx] = window.RestrataDiagnostics.format(report); show();
-            if (report.changed || report.cancelled) break;
+            if (report.changed || report.cancelled || report.failure_latched) {
+              if (report.failure_latched) { sections.push("SKIP остальные проверки: Nemotron требует выгрузки после ошибки слоя."); show(); }
+              break;
+            }
           } catch(e) {
             sections[idx] = "SKIP " + mode + ": Nemotron не загружена или недоступна; другие модели не запускаются. " + (e.message || e);
             show();

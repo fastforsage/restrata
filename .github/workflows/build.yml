@@ -171,6 +171,7 @@ jobs:
           python3 dev/test-granite-tool-parity.py /tmp/poly-mamba2
           python3 dev/test-granite-api-probe.py
           dev/test-mamba2-ggml.sh /tmp/poly-mamba2
+          dev/test-nemotron-quant-ggml.sh /tmp/poly-mamba2
           python3 dev/test-granite-layout-cli.py /tmp/poly-mamba2
           python3 dev/test-granite-prototype.py /tmp/poly-mamba2
 

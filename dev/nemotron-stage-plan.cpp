@@ -187,6 +187,7 @@ int main(int argc,char** argv) {
         assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipSuccess && fake_copies==18);
         in[3]=std::numeric_limits<float>::quiet_NaN();
         assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipErrorInvalidValue);
+        assert(std::strcmp(runner.last_error(),"routing: nonfinite input")==0);
         in[3]=1.f;
         assert(runner.run(1,in.data(),out.data(),nullptr,serial)==hipErrorInvalidValue);
     }

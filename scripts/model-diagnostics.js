@@ -77,16 +77,22 @@
         else if (mode === 'intelligence') {
           row.expected = steps[n].expected;
           row.assessment = equalWord(r, steps[n].expected) ? 'MATCH' : 'REVIEW';
-        } else if (n === 3) row.assessment = equalWord(r, marker) ? 'MATCH' : 'REVIEW';
+        } else if (n <= 2) row.assessment = equalWord(r, n === 1 ? 'AMBER' : 'COBALT') ? 'MATCH' : 'REVIEW';
+        else if (n === 3) row.assessment = equalWord(r, marker) ? 'MATCH' : 'REVIEW';
         else if (n === 4) row.assessment = toolOk(r) ? 'MATCH' : 'REVIEW';
         else if (n === 5) row.assessment = /sunny/i.test(content(r)) ? 'MATCH' : 'REVIEW';
         else if (n === 6) row.assessment = r.stream_done && equalWord(r, 'HELLO') ? 'MATCH' : 'REVIEW';
         out.rows.push(row);
       } catch (e) {
         if (options.signal && options.signal.aborted) { out.cancelled = true; break; }
-        out.rows.push({name:steps[n].name, assessment:'ERROR', error:String(e && e.message || e)});
+        var message = String(e && e.message || e);
+        out.rows.push({name:steps[n].name, assessment:'ERROR', error:message});
+        // The engine explicitly says its state may already be changed. Do not
+        // turn one failure into unrelated failed requests in the report.
+        if (/Nemotron (?:MoE layer=|draft: a layer failed)/i.test(message)) out.failure_latched = true;
       }
       update();
+      if (out.failure_latched) break;
     }
     var lastModel = await options.currentModel();
     if ((!lastModel || lastModel !== model) && !out.cancelled) out.changed = lastModel || 'unknown';
@@ -107,6 +113,7 @@
     }
     if (report.changed) lines.push('ОСТАНОВЛЕНО: модель сменилась или недоступна: ' + report.changed);
     if (report.cancelled) lines.push('ОТМЕНЕНО пользователем.');
+    if (report.failure_latched) lines.push('ОСТАНОВЛЕНО: состояние модели после ошибки небезопасно; требуется выгрузить модель перед повтором. Остальные проверки пропущены.');
     report.rows.forEach(function (row) {
       lines.push('\n=== ' + row.name + ' — ' + row.assessment + ' ===');
       if (row.expected) lines.push('Ожидается: ' + row.expected);

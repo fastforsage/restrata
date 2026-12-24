@@ -46,6 +46,9 @@ int nemotron_gpu_run(void* runner,int layer,const float* input,float* output,voi
     return int(static_cast<restrata::nemotron_hip::MoeRunner*>(runner)->run(
         layer,input,output,static_cast<hipStream_t>(stream),serial));
 }
+const char* nemotron_gpu_error(void* runner) noexcept {
+    return runner ? static_cast<restrata::nemotron_hip::MoeRunner*>(runner)->last_error() : "runner missing";
+}
 void nemotron_gpu_destroy(void* runner) noexcept {
     delete static_cast<restrata::nemotron_hip::MoeRunner*>(runner);
 }
