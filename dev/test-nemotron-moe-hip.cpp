@@ -246,7 +246,8 @@ static void runner_fixture(const char* path) {
         check(hipMemcpy(out.data(),dy.p,out.size()*sizeof(float),hipMemcpyDeviceToHost));
         float max_abs=0.f;
         for(size_t i=0;i<out.size();++i) {
-            if(!std::isfinite(out[i]) || std::abs(out[i]-want[i])>0.002f*(1.f+std::abs(want[i]))) {
+            if(!std::isfinite(out[i]) || !std::isfinite(want[i]) ||
+               std::abs(out[i]-want[i])>0.002f*(1.f+std::abs(want[i]))) {
                 std::cerr<<"runner row "<<i<<" GPU="<<out[i]<<" CPU="<<want[i]<<'\n'; std::exit(1);
             }
             max_abs=std::max(max_abs,std::abs(out[i]-want[i]));
