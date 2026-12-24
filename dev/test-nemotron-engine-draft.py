@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile-only host syntax check for the deliberately disabled adapter draft.
+"""Compile-only host syntax check for the opt-in adapter draft.
 
 The SYCL compatibility *headers* stand in for unavailable CUDA headers; there
 is no link, HIP build, GPU runtime execution, or engine correctness test here.
@@ -18,11 +18,13 @@ engine = Path(sys.argv[1]).resolve() / 'engine'
 source = (root/'poly-nemotron/nemotron.cpp').read_text()
 patch = (root/'poly-granite.patch').read_text()
 docker = (root/'Dockerfile').read_text()
-assert 'constexpr bool kValidated = false;' in source
-assert 'if (!kValidated) throw' in source
+assert 'RESTRATA_EXPERIMENTAL_NEMOTRON' in source
+assert 'RESTRATA_EXPERIMENTAL_NEMOTRON' in patch
 assert 'target_sources(strata-poly PRIVATE src/poly/nemotron.cpp)' in patch
-assert not re.search(r'make_unique\s*<\s*Nemotron\s*>', patch)
+assert re.search(r'make_unique\s*<\s*Nemotron\s*>', patch)
 assert 'poly-nemotron/nemotron.cpp' in docker and 'nemotron_ref/' in docker
+assert 'poly-nemotron-tokenizer.patch' in docker and 'poly-nemotron-registry.patch' in docker
+assert '"nemotron_h_moe": "nemotron_h_moe"' in (root/'poly-nemotron-registry.patch').read_text()
 assert 'B.ssm_norm=f32("ssm_norm.weight",512,8)' in source
 for unsupported in ('opt_.basinkv', 'opt_.kv_resident!=0', 'opt_.kv_block_cache!=0',
                     'opt_.kv_stage_above!=0', 'opt_.vram_pool', 'opt_.all_logits', 'opt_.max_context>2048'):
@@ -80,4 +82,4 @@ with tempfile.TemporaryDirectory() as tmp:
             print('::error title=Nemotron draft compiler::'+message)
         raise SystemExit(proc.returncode)
 
-print('Nemotron disabled engine draft: host syntax and fail-closed registration checks OK; no HIP execution')
+print('Nemotron opt-in engine draft: host syntax and registration checks OK; no HIP execution')

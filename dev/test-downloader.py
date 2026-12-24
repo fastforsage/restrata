@@ -143,7 +143,7 @@ def main():
               and pres.get("nemotron", {}).get("file") == "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf"
               and pres.get("nemotron", {}).get("bytes") == 18898091616
               and pres.get("nemotron", {}).get("sha256") == "b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b"
-              and pres.get("nemotron", {}).get("download_only") is True
+              and pres.get("nemotron", {}).get("download_only") is False
               and pres.get("flint", {}).get("purpose") == "coder-agent"
               and pres.get("flint", {}).get("quant") == "Q4_K_M"
               and pres.get("flint", {}).get("repo") == "Xylolabs/flint-v1.1-GGUF"

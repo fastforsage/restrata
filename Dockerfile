@@ -70,6 +70,10 @@ RUN set -eux; \
     fi; \
     git apply --check /workspace/poly-granite-tokenizer.patch; \
     git apply /workspace/poly-granite-tokenizer.patch; \
+    git apply --check /workspace/poly-nemotron-tokenizer.patch; \
+    git apply /workspace/poly-nemotron-tokenizer.patch; \
+    git apply --check /workspace/poly-nemotron-registry.patch; \
+    git apply /workspace/poly-nemotron-registry.patch; \
     cp /workspace/poly-granite/granite* /workspace/engine/src/poly/; \
     cp /workspace/poly-nemotron/nemotron.cpp /workspace/poly-nemotron/nemotron.hpp /workspace/poly-nemotron/nemotron_gpu.cu /workspace/poly-nemotron/nemotron_gpu.hpp /workspace/engine/src/poly/; \
     mkdir -p /workspace/engine/src/poly/nemotron_ref; \

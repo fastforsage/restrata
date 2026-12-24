@@ -61,20 +61,22 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(cfg['args'][1], str(self.model))
         self.assertEqual(cfg['args'][3], str(Path(dl.PACKS_DIR) / self.slug / 'expert-profile.txt'))
 
-    def test_nemotron_download_only_never_registers_or_mutates_config(self):
+    def test_nemotron_registers_experimental_scoped_config(self):
         self.fake_tool()
         model = self.root / dl.PRESETS['nemotron']['file']
         model.write_bytes(b'GGUF')
-        cfg = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json"
+        cfg_path = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json"
         dl._ensure_model_config(str(model))
         self.wait()
-        self.assertFalse(cfg.exists())
-        original = {'custom': 'keep', 'tokenizer': str(self.root / 'custom-tokenizer')}
-        cfg.write_text(json.dumps(original))
-        dl._ensure_model_config(str(model))
-        self.wait()
-        self.assertEqual(json.loads(cfg.read_text()), original)
-        self.assertFalse((self.root / 'custom-tokenizer').exists())
+        cfg = json.loads(cfg_path.read_text())
+        self.assertEqual(cfg['env']['RESTRATA_EXPERIMENTAL_NEMOTRON'], '1')
+        self.assertEqual(cfg['args'][cfg['args'].index('--max-context') + 1], '512')
+        self.assertEqual(cfg['args'][cfg['args'].index('--kv') + 1], 'fp16')
+        self.assertEqual(cfg['args'][cfg['args'].index('--prompt-batch') + 1], '1')
+        self.assertIn('--no-graphs', cfg['args'])
+        self.assertIn('--no-draft', cfg['args'])
+        self.assertNotIn('custom', cfg)
+        self.assertTrue((Path(cfg['tokenizer']) / 'vocab.json').is_file())
 
     def test_medgemma_already_present_is_discovered_without_touching_other_config(self):
         dl.MODELS_DIR = str(self.root)

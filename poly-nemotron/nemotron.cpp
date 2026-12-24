@@ -1,5 +1,5 @@
 // Incomplete Nemotron-H draft based on experimental Granite plumbing.
-// No factory registration. load_geometry() deliberately fails closed.
+// Experimental prototype; registration requires an explicit per-model opt-in.
 #include "nemotron.hpp"
 #include "nemotron_ref/stream_moe.hpp"
 #include "nemotron_ref/ranges.hpp"
@@ -33,10 +33,9 @@ void Nemotron::begin_pass() {
 }
 
 void Nemotron::load_geometry() {
-    // Compile-only draft. Remove this guard only after integration, lifecycle
-    // and real-weight oracle validation. No engine factory registers it.
-    constexpr bool kValidated = false;
-    if (!kValidated) throw std::runtime_error("Nemotron adapter is an unvalidated development draft");
+    const char* enabled = std::getenv("RESTRATA_EXPERIMENTAL_NEMOTRON");
+    if (!enabled || std::strcmp(enabled, "1") != 0)
+        throw std::runtime_error("Nemotron adapter is an unvalidated development draft; explicit opt-in required");
     if (moe_runner_) throw std::logic_error("Nemotron draft: engine reload is not supported");
     check_tu_abi("nemotron_h_moe");
     if(!opt_.shards.empty() || !opt_.layer_split.empty() || opt_.batch!=0 || opt_.graphs ||

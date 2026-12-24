@@ -121,16 +121,16 @@ PRESETS = {
              "base": "Qwen3.8-27B (PPLX27B)", "title": "PPLX 27B", "quant": "Q4_K_M",
              "ctx": None, "speed": None, "ru": None, "mtp": None,
              "purpose": "universal"},
-    # Download only until a separately verified nemotron_h_moe backend exists.
+    # Isolated experimental prototype; real inference is not validated.
     "nemotron": {"repo": "ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
                  "file": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf",
                  "bytes": 18898091616,
                  "sha256": "b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b",
                  "min_disk_gb": 21, "size": "18.9 GB",
-                 "note": "Только скачивание: движок Nemotron ещё не реализован; запуск и MI50 не проверены.",
+                 "note": "Экспериментальный запуск: реальные веса и ответы не проверены; возможны ошибки и нехватка памяти.",
                  "base": "NVIDIA Nemotron 3.5 Lightning 30B-A3B", "title": "Nemotron 3.5 Lightning",
                  "quant": "Q4_0", "ctx": None, "speed": None, "ru": None,
-                 "mtp": False, "purpose": "coder-agent", "download_only": True},
+                 "mtp": False, "purpose": "coder-agent", "download_only": False},
     "flint": {"repo": "Xylolabs/flint-v1.1-GGUF",
               "file": "flint-v1.1-Q4_K_M.gguf", "bytes": 24166841600,
               "sha256": "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe",
@@ -294,16 +294,19 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
             else:
                 # Each experimental architecture gets conservative independent
                 # settings instead of inheriting another model's 128K/tuning flags.
-                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "medgemma2", "pplx", "granite4")}
+                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "medgemma2", "pplx", "granite4", "nemotron")}
                 safe_model = safe_files.get(os.path.basename(dest))
                 if safe_model:
                     cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
                            "cwd": "/workspace/terminal", "lib_dirs": ["/opt/rocm/lib"],
                            "host": "0.0.0.0", "port": int(os.environ.get("STRATA_PORT", "8085")),
-                           "args": ["--model", dest, "--max-context", "131072" if safe_model == "gemma4" else "8192",
+                           "args": ["--model", dest, "--max-context", "131072" if safe_model == "gemma4" else "512" if safe_model == "nemotron" else "8192",
                                     "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
-                                    "--kv", "fp16" if safe_model in ("gemma4", "medgemma2", "pplx", "granite4") else "q8_0"],
+                                    "--kv", "fp16" if safe_model in ("gemma4", "medgemma2", "pplx", "granite4", "nemotron") else "q8_0"],
                            "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}
+                    if safe_model == "nemotron":
+                        cfg["args"] += ["--window", "1", "--no-draft", "--no-graphs", "--prompt-batch", "1"]
+                        cfg["env"]["RESTRATA_EXPERIMENTAL_NEMOTRON"] = "1"
                     if safe_model == "granite4":
                         cfg["args"] += ["--window", "1", "--no-draft"]
                         cfg["env"]["RESTRATA_EXPERIMENTAL_GRANITE"] = "1"
