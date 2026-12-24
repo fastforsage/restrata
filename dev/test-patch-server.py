@@ -124,6 +124,19 @@ def main():
         print("✓ повторный запуск — no-op ×3 (все прохода)" if ok2 else f"✗ идемпотентность: {r2.stdout!r}")
         if not ok2: bad += 1
 
+        # Migration of the previously deployed proxy: consume through _body()
+        # and enforce same-origin on diagnostics, once only.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('patch_server', PATCH)
+        patch = importlib.util.module_from_spec(spec); spec.loader.exec_module(patch)
+        old_proxy = txt.replace(patch.NEW_PROXY_BODY, patch.OLD_PROXY_BODY, 1).replace(patch.NEW_POST_ROUTE, patch.OLD_POST_ROUTE, 1)
+        upgraded, changed, _ = patch.patch_text(old_proxy)
+        again, changed_again, _ = patch.patch_text(upgraded)
+        if not changed or changed_again or upgraded != again or patch.NEW_PROXY_BODY not in upgraded or patch.NEW_POST_ROUTE not in upgraded:
+            print("✗ proxy migration"); bad += 1
+        else:
+            print("✓ legacy proxy upgraded once; body lifecycle and origin guard installed")
+
         # независимость проходов: delete-якоря И done-якоря нет → прокси врезается, оба пропускаются, exit 0
         assert DONE_FIX in FIXTURE, "DONE_FIX разошёлся с FIXTURE — поправьте константу"
         srv3 = pathlib.Path(td) / "half.py"

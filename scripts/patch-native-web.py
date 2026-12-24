@@ -293,7 +293,7 @@ BENCH_QUALITY = (
 BENCH_ALL = (
     '        <div class="st-card" id="bench-all-card">\n'
     '          <h3>Полная диагностика</h3>\n'
-    '          <p class="muted small">Синтетические GPU-тесты и проверки текущей модели. '
+    '          <p class="muted small">Синтетические GPU-тесты; API проверяется только если Nemotron уже загружена. '
     'Нагружает GPU и может замедлить работающую модель. Временный разреженный файл имеет логический размер 18,9 ГБ. '
     'Без выгрузки модели; неподдержанные проверки отмечаются SKIP.</p>\n'
     '          <button class="st-btn st-btn--primary" id="bench-all" type="button">Запустить все проверки</button> '

@@ -78,7 +78,7 @@ global.sessionStorage = { getItem(){ return null; }, setItem(){} };
 Object.defineProperty(global, "navigator", {
   value: { clipboard: { async writeText(t){ copied = t; } } }, configurable: true,
 });
-let diagnostic = false, qualityBodies = [], truncatedCode = false, panelUnavailable = false, modelMissing = false, gpuBusy = false, gpuCancelCalls = 0;
+let diagnostic = false, qualityBodies = [], truncatedCode = false, panelUnavailable = false, modelMissing = false, modelBackend = "nemotron_h_moe", modelStatus = "loaded", gpuBusy = false, gpuCancelCalls = 0;
 let releaseGpu, notifyGpu, holdGpu = false, gpuCancelled = false;
 const gpuStartHeld = new Promise(resolve => { notifyGpu = resolve; });
 const releaseGpuStart = new Promise(resolve => { releaseGpu = resolve; });
@@ -96,7 +96,7 @@ global.fetch = async (path, opts) => {
     }
     return {ok:true, json:async()=>({state:gpuCancelled ? "cancelled" : "finished",log:"[PASS] Mamba\n[PASS] GGUF synthetic\n[SKIP] real model"})};
   }
-  if (u.indexOf("/api/models") >= 0) return { ok: true, json: async () => ({ models: modelMissing ? [] : [{ id:"inkling-test", current:true }] }) };
+  if (u.indexOf("/api/models") >= 0) return { ok: true, json: async () => ({ models: modelMissing ? [] : [{ id:"inkling-test", current:true, backend:modelBackend, status:modelStatus }] }) };
   if (u.indexOf("/v1/chat/completions") >= 0) {
     if (diagnostic) {
       const body = JSON.parse(opts.body); qualityBodies.push(body);
@@ -179,9 +179,16 @@ global.fetch = async (path, opts) => {
   modelMissing = true; qualityBodies = [];
   await byId["bench-all"].onclick();
   chk("all: no model is reported as SKIP without requests", byId["bench-all-report"].value.includes("SKIP diagnostic") && qualityBodies.length === 0);
+  modelMissing = false; modelBackend = "other_architecture"; qualityBodies = [];
+  await byId["bench-all"].onclick();
+  chk("all: another loaded model is not tested", byId["bench-all-report"].value.includes("другие модели не запускаются") && qualityBodies.length === 0);
+  modelBackend = "nemotron_h_moe"; modelStatus = "unloaded"; qualityBodies = [];
+  await byId["bench-all"].onclick();
+  chk("all: unloaded model is not started", byId["bench-all-report"].value.includes("Nemotron не загружена") && qualityBodies.length === 0);
+  modelStatus = "loaded";
   modelMissing = false; gpuBusy = true; gpuCancelCalls = 0;
   await byId["bench-all"].onclick();
-  chk("all: busy GPU job is not cancelled by another client", byId["bench-all-report"].value.includes("GPU: ERROR") && gpuCancelCalls === 0);
+  chk("all: busy GPU job is not cancelled by another client", byId["bench-all-report"].value.includes("ERROR — GPU diagnostics HTTP 409") && gpuCancelCalls === 0);
   gpuBusy = false;
   qualityBodies = []; holdGpu = true; gpuCancelCalls = 0; gpuCancelled = false;
   const allPending = byId["bench-all"].onclick();

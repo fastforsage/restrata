@@ -259,13 +259,17 @@
     copied: "Report copied", fail: "Could not copy: select the report manually"
   };
   function qualityText(id, text) { var x = el(id); if (x) x.textContent = text; }
-  async function qualityModel() {
+  async function qualityModel(nemotronOnly) {
     try {
       var r = await fetch("/api/models", { cache: "no-store", headers: { Authorization: "Bearer " + apiKey() } });
       if (!r.ok) return null;
       var d = await r.json();
       var active = (d.models || []).find(function (m) { return m.current; });
-      return active ? String(active.id || active.display_name || "") : (typeof d.current === "string" ? d.current : null);
+      // "current" is just the selected configuration; an unloaded model can
+      // auto-start when probed. Never load or switch a model in diagnostics.
+      if (!active || active.status !== "loaded") return null;
+      if (nemotronOnly && active.backend !== "nemotron_h_moe") return null;
+      return String(active.id || active.display_name || "") || null;
     } catch (e) { return null; }
   }
   async function qualityProbe(test, model, signal) {
@@ -338,7 +342,7 @@
     if (output) output.value = "";
     try {
       var before = await qualityMemory();
-      var report = await diag.run(mode, {probe:qualityProbe, currentModel:qualityModel, signal:diagnosticController.signal,
+      var report = await diag.run(mode, {probe:qualityProbe, currentModel:function () { return qualityModel(false); }, signal:diagnosticController.signal,
         progress:function (n, total, name) { qualityText(prefix + "-status", n + "/" + total + ": " + name); },
         onUpdate:function (partial) {
           if (output) output.value = diag.format(partial) + "\n\nПамять до (снимок, не пик): " + before;
@@ -354,10 +358,13 @@
   var allController = null, allOwnsGpuJob = false;
   async function gpuDiagnostic(method, cancel) {
     var r = await fetch("/api/downloads/diagnostics" + (cancel ? "/cancel" : ""), {
-      method:method, headers:{Authorization:"Bearer " + apiKey(), "Content-Type":"application/json"},
-      body:method === "POST" ? "{}" : undefined
+      method:method, headers:{Authorization:"Bearer " + apiKey(), "Content-Type":"application/json"}
     });
-    if (!r.ok) throw new Error("GPU diagnostics HTTP " + r.status);
+    if (!r.ok) {
+      var body = "";
+      try { body = (await r.text()).slice(0, 1200); } catch (_) {}
+      throw new Error("GPU diagnostics HTTP " + r.status + (body ? ": " + body : ""));
+    }
     return r.json();
   }
   async function runAll() {
@@ -372,7 +379,8 @@
       sections[1] += "\nПамять до (снимок, не пик): " + await qualityMemory(); show();
       qualityText("bench-all-status", "Синтетические GPU-тесты…");
       try {
-        await gpuDiagnostic("POST", false); allOwnsGpuJob = true;
+        var started = await gpuDiagnostic("POST", false); allOwnsGpuJob = true;
+        sections[2] = "GPU:\n" + (started.log || "Задание запущено; ожидаем журнал."); show();
         if (allController.signal.aborted) await gpuDiagnostic("POST", true);
         var gpu;
         do {
@@ -383,7 +391,7 @@
         allOwnsGpuJob = false;
         if (gpu.state !== "finished") sections.push("GPU: " + gpu.state);
       } catch (e) {
-        sections[2] = "GPU: ERROR — " + (e.message || e);
+        sections[2] = (sections[2] || "GPU:") + "\nERROR — " + (e.message || e);
         if (allOwnsGpuJob) {
           try { await gpuDiagnostic("POST", true); sections[2] += "\nЗапрошена остановка GPU-теста."; }
           catch (_) { sections[2] += "\nОстановка не подтверждена; действует серверный таймаут."; }
@@ -398,13 +406,18 @@
           qualityText("bench-all-status", mode === "diagnostic" ? "Проверка API модели…" : "Мини-тест рассуждения…");
           try {
             var report = await window.RestrataDiagnostics.run(mode, {
-              probe:qualityProbe, currentModel:qualityModel, signal:allController.signal,
+              probe:qualityProbe, currentModel:function () { return qualityModel(true); }, signal:allController.signal,
               progress:function(n, total, name) { qualityText("bench-all-status", n + "/" + total + ": " + name); },
               onUpdate:function(partial) { sections[idx] = window.RestrataDiagnostics.format(partial); show(); }
             });
             sections[idx] = window.RestrataDiagnostics.format(report); show();
             if (report.changed || report.cancelled) break;
-          } catch(e) { sections[idx] = "SKIP " + mode + ": " + (e.message || e); show(); }
+          } catch(e) {
+            sections[idx] = "SKIP " + mode + ": Nemotron не загружена или недоступна; другие модели не запускаются. " + (e.message || e);
+            show();
+            // Both checks need the same loaded Nemotron; avoid trying another model.
+            break;
+          }
         }
       }
       sections.push("Память после (снимок, не пик): " + await qualityMemory());

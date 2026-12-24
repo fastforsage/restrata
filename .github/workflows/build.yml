@@ -102,6 +102,7 @@ jobs:
           python3 dev/test-diagnostic-jobs.py
           python3 dev/test-workflow-publish.py
           python3 dev/test-patch-server.py
+          python3 dev/test-diagnostics-proxy.py
           node dev/smoke-panel.js
           node dev/test-model-diagnostics.js
           node dev/smoke-benchmark.js
@@ -141,6 +142,8 @@ jobs:
           python3 dev/test-nemotron-chat.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
           python3 dev/test-nemotron-routes.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
           python3 dev/test-nemotron-engine-draft.py /tmp/poly-mamba2
+          python3 dev/test-diagnostics-real-server.py /tmp/poly-mamba2 --old
+          python3 dev/test-diagnostics-real-server.py /tmp/poly-mamba2
           python3 dev/test-nemotron-fixture-run.py /tmp/poly-mamba2
           python3 dev/test-nemotron-hip-syntax.py /tmp/poly-mamba2
           python3 dev/test-nemotron-layout-cli.py /tmp/poly-mamba2

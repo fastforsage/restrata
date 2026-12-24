@@ -44,20 +44,37 @@ POST_ANCHOR = (
     '            path = V1_V1_ALIASES.get(path, path)         '
     '# an Anthropic client given ".../v1" as its base posts /v1/v1/messages'
 )
-POST_NEW = (
-    POST_ANCHOR + '\n'
+OLD_POST_ROUTE = (
     '            if path.startswith("/api/downloads"):\n'
     '                return self._proxy_downloads("POST")'
+)
+NEW_POST_ROUTE = (
+    '            if path.startswith("/api/downloads"):\n'
+    '                if path.startswith("/api/downloads/diagnostics") and not self._own_page("GPU diagnostics can run"):\n'
+    '                    return\n'
+    '                return self._proxy_downloads("POST")'
+)
+POST_NEW = POST_ANCHOR + '\n' + NEW_POST_ROUTE
+
+OLD_PROXY_BODY = (
+    '            body = None\n'
+    '            n = int(self.headers.get("Content-Length") or 0)\n'
+    '            if n:\n'
+    '                body = self.rfile.read(n)\n'
+)
+NEW_PROXY_BODY = (
+    '            # _body marks the request consumed, preventing the HTTP/1.1\n'
+    '            # post-response drain from eating the next request.\n'
+    '            body = self._body() if method == "POST" else None\n'
 )
 
 # метод перед do_GET (def do_GET в файле один)
 METHOD_ANCHOR = "        def do_GET(self):\n"
 PROXY_BLOCK = '''        def _proxy_downloads(self, method: str) -> None:
             # restrata: прокси /api/downloads* -> локальный downloader (127.0.0.1:8091)
-            body = None
-            n = int(self.headers.get("Content-Length") or 0)
-            if n:
-                body = self.rfile.read(n)
+            # _body marks the request consumed, preventing the HTTP/1.1
+            # post-response drain from eating the next request.
+            body = self._body() if method == "POST" else None
             req = urllib.request.Request("http://127.0.0.1:8091" + self.path, data=body, method=method)
             for k, v in self.headers.items():
                 if k.lower() in ("host", "connection", "content-length", "transfer-encoding"):
@@ -189,7 +206,18 @@ def patch_text(text):
     changed = False
 
     if PROXY_MARKER in text:
-        notes.append("proxy: уже пропатчен — no-op")
+        upgraded = False
+        if text.count(OLD_PROXY_BODY) == 1:
+            text = text.replace(OLD_PROXY_BODY, NEW_PROXY_BODY, 1)
+            upgraded = True
+        if text.count(OLD_POST_ROUTE) == 1:
+            text = text.replace(OLD_POST_ROUTE, NEW_POST_ROUTE, 1)
+            upgraded = True
+        if upgraded:
+            changed = True
+            notes.append("proxy: исправлены чтение тела и проверка источника диагностики")
+        else:
+            notes.append("proxy: уже пропатчен — no-op")
     else:
         missing = [n for a, n in ((GET_ANCHOR, "do_GET"), (POST_ANCHOR, "_post"),
                                   (METHOD_ANCHOR, "def do_GET")) if text.count(a) != 1]
