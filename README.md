@@ -1,235 +1,94 @@
-<div align="center">
+# ReStrata для AMD gfx906
 
-# restrata-gfx906
+Локальный LLM-сервер на базе [PolyStrata](https://github.com/simplexai-labs/PolyStrata) для AMD Instinct MI50/MI60 и Radeon VII / Radeon Pro VII. Контейнер объединяет движок `strata-poly`, веб-интерфейс, управление GGUF-моделями и API для клиентов.
 
-**[PolyStrata](https://github.com/simplexai-labs/PolyStrata) (`strata-poly`), пересобранный под AMD `gfx906` —
-Instinct MI50 / MI60 / Radeon VII (wave64, Vega 20)**
-поверх патченного ROCm 10.1 от [mixa3607](https://github.com/mixa3607/ML-gfx906)
+[![CI](https://github.com/fastforsage/restrata/actions/workflows/build.yml/badge.svg)](https://github.com/fastforsage/restrata/actions/workflows/build.yml) [![Docker Hub](https://img.shields.io/badge/Docker%20Hub-fastforsage%2Frestrata--gfx906-blue?logo=docker)](https://hub.docker.com/r/fastforsage/restrata-gfx906) [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[![CI](https://github.com/fastforsage/restrata/actions/workflows/build.yml/badge.svg)](https://github.com/fastforsage/restrata/actions/workflows/build.yml)
-[![Docker Hub](https://img.shields.io/docker/pulls/fastforsage/restrata-gfx906?logo=docker&label=pulls)](https://hub.docker.com/r/fastforsage/restrata-gfx906)
-[![Docker Image](https://img.shields.io/badge/image-fastforsage%2Frestrata--gfx906%3Alatest-2496ED?logo=docker)](https://hub.docker.com/r/fastforsage/restrata-gfx906)
-[![Docs](https://img.shields.io/badge/%D0%B4%D0%BE%D0%BA%D1%83%D0%BC%D0%B5%D0%BD%D1%82%D0%B0%D1%86%D0%B8%D1%8F-INSTALL.md-green)](./INSTALL.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+## Возможности
 
-Локальный запуск поддерживаемых GGUF на gfx906, агентные API **OpenAI `/v1/chat/completions`** и **Anthropic `/v1/messages`** в одном контейнере.
+- **Веб-интерфейс**: мониторинг GPU и запросов, скачивание и переключение моделей, бенчмарк и копируемые отчёты диагностики.
+- **API**: OpenAI-совместимый `/v1/chat/completions` и Anthropic-совместимый `/v1/messages`. Поддержка конкретных возможностей, включая инструменты и изображения, зависит от модели и версии образа.
+- **Модели**: каталог включает Ornith, Nail, KAT, Tiel, Gemma 4, Flint, Granite 4, Nemotron и другие. Наличие пресета, скачивание файла или успешная сборка **не подтверждают**, что конкретная модель работает на вашем GPU.
+- **Гибридная память**: поддерживаемые движки могут размещать экспертов в VRAM и RAM. Реальное размещение и дисковые чтения зависят от модели, адаптера и настроек.
 
-</div>
+## Состояние моделей
 
----
-
-## Что это
-
-**restrata-gfx906** — self-hosted LLM-сервер, возвращающий вторую жизнь картам AMD
-Vega 20 (Instinct MI50/MI60, Radeon VII): движок, агентные API и веб-интерфейс
-работают в контейнере. Требования к памяти и совместимость зависят от модели;
-ROCm userspace на хосте не требуется.
-
-- 🚀 **Гибридное размещение** — для поддерживаемых MoE-движков эксперты могут размещаться в VRAM и RAM. Не все адаптеры используют этот механизм; отсутствие чтений с диска нужно измерять для конкретной конфигурации;
-- 🤖 **Два агентных API из коробки** — OpenAI `/v1/chat/completions` и Anthropic `/v1/messages` (Claude Code, Roo, Cline, OpenCode, Aider);
-- 🌐 **Веб на 10 языках** — «Монитор» (метрики в реальном времени: decode/prefill/hit, эксперты, вентиляторы), «Модели» (менеджер + качалка Hugging Face + регистрация скачанного), «Замеры» (бенчмарк);
-- 📦 **14 пресетов моделей** — от проверенных до совместимых (Qwen3.6, Gemma 4 abliterated, Flint, Qwopus3.6, Inkling 2 Mini, PPLX 27B…);
-- 📏 **Культура честных замеров** — A/B-стенды (`ab-prefill.sh`, §10), perf-check, вердикты только с подтверждённым env;
-- 🔧 **Одна команда управления** — `./manage.sh status|test|switch|logs…`.
-
-Подробнее об устройстве: **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** ·
-хронология: **[docs/HISTORY.md](./docs/HISTORY.md)**.
-
-## Исторические замеры Ornith на стенде 16 ГБ VRAM + 32 ГБ RAM
-
-Это результаты прежней конфигурации, не гарантия скорости текущего образа, другого GPU или модели. Для сравнения нужны одинаковые промпты, настройки, прогрев и отдельные замеры prefill/decode.
-
-Модель `Ornith-1.5-35B-A3B-APEX-MTP-I-Quality` (23.7 ГБ), 128K контекста, `--kv q8_0`, `--lock-experts`:
-
-| Метрика | Значение |
+| Модель / семейство | Что известно |
 |---|---|
-| Скорость генерации (движок) | **58.8–62.2 ток/с** |
-| Эффективная скорость (с сетью/prefill) | **43 холодный → 55–57 ток/с** |
-| Попадания в эксперт-кэш VRAM | **94–96%** |
-| Загрузка модели | **3.6–6.3 с** |
-| Контекст | **131 072 токена** (KV в `q8_0` ≈ 1.7 ГБ VRAM) |
-| Экспертов в VRAM / в залоченной RAM / на диске | **5452 + 5044 / 10 496 / 0** |
-| `VmLck` (mlock экспертов в RAM) | ~10.6 ГБ, `VmSwap: 0 kB` |
-| Чтение с диска за запрос | **фоновый шум хоста, веса — 0 Б/с** |
+| Ornith, Nail, KAT, Tiel | Для ряда конфигураций есть исторические запуски и замеры. Скорость, контекст и качество не гарантируются для другого образа или оборудования. |
+| Granite 4 | Экспериментальный адаптер gfx906. Сборка и отдельные запуски не заменяют полную приёмку и сравнение с эталоном. |
+| **Nemotron 3.5 Lightning Q4_0** | Экспериментальный ручной запуск. На Radeon Pro VII пользователь получил короткие ответы; длинный запрос в `webdiag-13db443` завершился ошибкой MoE. В `webdiag-fc23e63` исправлена одна возможная причина и улучшен отчёт, но повтор на GPU ещё не подтверждён. Контекст 8192 настроен, но не принят как проверенный. |
+| Gemma 4, Flint, Inkling, Qwen3.5/Qwen4 и другие | Совместимость конкретных GGUF, квантов, tokenizer, VRAM и сценариев требует проверки. PPLX в каталоге указан для скачивания и исследования, а не как подтверждённый запуск. |
+| MedGemma 2 / LeanQwen vision | Экспериментальные сценарии с отдельным проектором. Наличие проектора не подтверждает совместимость всех файлов и изображений. MedGemma не предназначена для непосредственных клинических решений. |
 
-## Как веса укладываются в память
+Подробнее о поддержке и ограничениях — [адаптеры моделей](docs/MODEL-ADAPTERS.md), [план Nemotron](docs/NEMOTRON-PLAN.md) и [дорожная карта](docs/ROADMAP.md). Для Nemotron данные о скорости и корректности полного инференса пока не являются приёмочными.
 
-```text
-┌────────────── MI50 16 ГБ HBM2 ──────────────┐   ┌──────────── 32 ГБ системной RAM ────────────┐
-│ dense-слои + KV 128K (q8_0)       ~4.4 ГБ   │   │ остальные 5044 экспертов (mlock)  ~10.6 ГБ  │
-│ 5452 горячих эксперта             ~10.0 ГБ  │   │ кэш диалогов/субагентов            до 4 ГБ  │
-│ резерв (STRATA_VRAM_RESERVE_MIB)   774 МиБ  │   │ Linux + Docker + сервер            ~4.5 ГБ  │
-└─────────────────────────────────────────────┘   └─────────────────────────────────────────────┘
-                    SSD/NVMe во время генерации: 0 Б/с  (mlock запрещает вытеснение на своп/диск)
-```
+## Требования
 
-Пример ниже относится к прежней конфигурации Ornith, а не к Nemotron или каждой модели. В той конфигурации горячие эксперты (по профилю `expert-profile.txt`, который копится под ваш код)
-живут в HBM2, остальные запираются в RAM через `--lock-experts`. Профилирование, mlock и размещение зависят от движка и настроек; проверяйте их фактически.
+- Linux с работающим драйвером `amdgpu`, доступными `/dev/kfd` и `/dev/dri`; Docker и Compose v2. ROCm userspace включён в образ.
+- GPU семейства gfx906. Необходимые VRAM и RAM зависят от модели, кванта, контекста и выбранного движка; не все модели поместятся на каждом устройстве.
+- Достаточно места для образа, весов и временных файлов загрузки. На Btrfs рекомендуем подготовить каталог до записи файлов — подробности и ограничения в [инструкции](INSTALL.md).
 
-## Быстрый старт «в одну команду»
+## Установка
 
-Подготовьте несжатую папку для весов (на Btrfs обязателен `chattr +C` — скрипт сделает сам) и запустите:
+> **Перед запуском:** `install.sh` скачивает образ и модель, создаёт каталоги, может менять их атрибуты Btrfs и запускает контейнер. Изучите [инструкцию](INSTALL.md), если на хосте уже есть данные или сервис. По умолчанию публикуется порт `8085` на всех интерфейсах с ключом `1234`; смените ключ и ограничьте доступ **до запуска**.
 
 ```bash
 git clone https://github.com/fastforsage/restrata.git
 cd restrata
-./install.sh          # проверит /dev/kfd и Docker, скачает модель и образ, запустит и протестирует
-```
-
-*(Зеркало при медленной загрузке: `HF_ENDPOINT=https://hf-mirror.com ./install.sh`. Другая модель: `./install.sh --preset nail`.)*
-
-> **Безопасность:** стандартный `.env` открывает порт на всех интерфейсах с ключом `1234`. До предоставления сетевого доступа задайте свой непустой `STRATA_API_TOKEN`, ограничьте `STRATA_BIND_HOST` и настройте firewall. Пустое значение в стандартном Compose возвращает ключ `1234`. Подробнее — [INSTALL.md](INSTALL.md).
-
-### Ручной вариант
-
-```bash
-mkdir -p ~/models && chattr +C ~/models 2>/dev/null   # на Btrfs — до записи файлов!
 cp .env.example .env
-./scripts/download-model.sh --preset ornith --dir ~/models
-docker compose --env-file .env -f docker-compose.run.yml up -d
 ```
 
-После старта:
-- **Web UI**: `http://<IP_хоста>:8085/` · **монитор запросов**: `/api-monitor` · **health**: `/health`
-- **OpenAI API**: `http://<IP_хоста>:8085/v1` · **Anthropic API (Claude Code)**: `http://<IP_хоста>:8085`
-
-## Управление (`./manage.sh`)
-
-| Команда | Что делает |
-|---|---|
-| `status` | контейнер, `/health`, VRAM из sysfs, `VmLck` движка, флаги Btrfs |
-| `test` | тестовый запрос на русском + замер ток/с |
-| `disk-check` | прогрев + измеряемый запрос, разбивка чтений по устройствам, swap, строки лога движка |
-| `btrfs-check` / `btrfs-fix` | проверка/починка отсутствия сжатия и CoW на весах |
-| `models` / `switch <пресет\|файл>` | список моделей / докачать и переключить |
-| `logs` · `start` · `stop` · `restart` · `pull` | повседневная жизнь сервиса |
-
-## Исторические наблюдения для моделей 256/256 + MTP
-
-Оценки русского ниже — субъективные исторические наблюдения, не бенчмарк и не гарантия совместимости текущего образа.
-
-| Пресет | Модель | Файл | Размер | Русский | Сильная сторона |
-|---|---|---|---|---|---|
-| `ornith` ⭐ | Ornith-1.5-35B-A3B-APEX-MTP | `APEX-MTP-I-Quality` | 23.7 ГБ | 8.5–9/10 | эталон движка, ровный баланс |
-| `nail` | Nail-Qwen3.6-35B-A3B-MTP | `UD-Q4_K_XL` | 22.9 ГБ | **10/10** | родные 201-язычные веса Qwen3.6 |
-| `kat` | KAT-Coder-V2.5-Dev-APEX-MTP | `I-Balanced` | 26.2 ГБ | 9/10 | RL-агент для задач программирования |
-| `tiel` | Tiel-Coder-35B-A3B-MTP | `UD-Q4_K_XL` | 22.7 ГБ | 7.5–8/10 | модель для задач программирования |
-
-Переключение: `./manage.sh switch nail` (докачает при необходимости и перезапустит). Хотите сравнить с **основным** движком Strata (образ `xxdoman/strata-mi50`, другой prefill-стек) — готов A/B-стенд: [`INSTALL.md §10`](./INSTALL.md#10-ab-тест-основной-движок-strata-образ-xxdomanstrata-mi50) + `docker-compose.ab-xxdoman.yml`.
-
-> ⚠️ В некоторых сборках с `REAP` удалена часть экспертов; состав и качество зависят от конкретного файла
-> проверяйте качество для своего сценария.
-
-## Подключение агентов (шпаргалка)
+Откройте `.env` в редакторе: задайте уникальный непустой `STRATA_API_TOKEN`, при необходимости установите `STRATA_BIND_HOST=127.0.0.1`, проверьте `MODELS_DIR`, `DATA_DIR` и `CONFIGS_DIR`. Все три пути должны существовать или быть доступны для создания. В стандартном Compose пустой токен подставляет `1234` — это не способ отключить авторизацию. Для доступа с других устройств настройте привязку и firewall или защищённый прокси.
 
 ```bash
-# Claude Code CLI (нативный Anthropic-протокол, без прокси):
-export ANTHROPIC_BASE_URL="http://<IP_хоста>:8085"
-export ANTHROPIC_API_KEY="<STRATA_API_TOKEN>"
-claude
+./install.sh --models-dir /полный/путь/к/моделям
 ```
 
-**Roo Code / Kilo Code / Cline**: Provider `OpenAI Compatible` · Base URL `http://<IP_хоста>:8085/v1` ·
-API Key — значение `STRATA_API_TOKEN` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `131072` · Temp `0.6`.
-**OpenCode** и **Aider** — примеры конфигов в [INSTALL.md §7](./INSTALL.md#7-подключение-кодинг-агентов-roo-code-kilo-code-cline-claude-code-opencode-aider).
+Передайте в `--models-dir` тот же каталог, что указан в `.env`; при существующем `.env` скрипт не переписывает пути в нём. По умолчанию установщик скачивает Ornith и образ `fastforsage/restrata-gfx906:latest`. Другие параметры: `./install.sh --help`. Для нестандартных моделей и ручной установки см. [INSTALL.md](INSTALL.md).
 
-Для `Ornith` добавьте в Custom Instructions: *«Пиши по-русски; в `<think>` план сжато (2–4 пункта) и сразу к инструментам»*.
-
-## Архитектура
-
-Один контейнер: **ROCm 10.1** (mixa3607) → **HIP-сборка `strata-poly`** (патчи `gfx906`) →
-**`server.py`** (OpenAI + Anthropic API) → **нативный веб + инъекции** (`panel.js`,
-`restrata-models.js`, `benchmark.js`) → **сервисы** (`metrics-writer`, `downloader`,
-`startup-watcher`). Веса в `/models` (Btrfs `+C`), конфиги моделей в `/work`, логи в `/data`.
-
-```text
-клиент → :8085 server.py → strata-poly (размещение зависит от модели) → ответ
-                └→ /data/strata.log → metrics-writer → панель «Монитор» (2 с)
-```
-
-Слои, потоки данных, тома и env-контракты — в **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)**.
-
-## Что сделано
-
-- ✅ **Фундамент**: сборка `strata-poly` под `gfx906`, CI (build → smoke → Docker Hub), turnkey `install.sh`/`manage.sh`, Btrfs `+C`-хелперы, докачка без кэша;
-- ✅ **Производительность**: тюнинги gfx906, staged-tiles префил, тюнер форм rocBLAS (`§9.7`, `poly-tune.sh`), huge pages, `--lock-experts --expert-swaps 16`;
-- ✅ **A/B-вердикты**: `STREAM_STAGE=1` ✓, `ROUTE_TAIL_SKIP=7` ✓, `CONV_CACHE` отклонён; ветка llama.cpp/Vulkan исследована и закрыта — остаёмся на HIP/rocBLAS;
-- ✅ **Веб-платформа**: Монитор с hero-метриками и сегмент-баром экспертов, Модели (менеджер load/unload/delete + качалка + **авторегистрация скачанного**), Замеры, локализация на 10 языков;
-- ✅ **Наблюдаемость**: done-строки в `/data/strata.log` (патчер `done→log`), счётчики запросов/вытеснений, decode/prefill/hit в панели, строка итогового старта;
-- ✅ **Каталог**: 14 пресетов (downloader API + shell-кейсы), включая `qwopus` (Qwopus3.6 APEX-MTP), `inkling` (Inkling 2 Mini) и `pplx` (Perplexity PPLX 27B — скачивается на смок перед адаптацией arch qwen35); неиспользуемые пресеты из каталога убраны.
-
-## Состояние моделей и диагностики
-
-| Семейство | Состояние |
-|---|---|
-| Ornith / Qwen3.6 / KAT / Tiel | Исторически проверенные конфигурации; приведённые выше цифры не универсальны. |
-| Flint, Gemma 4, Qwen3.5/Qwen4, PPLX, Inkling и другие пресеты | Наличие пресета или кода движка не подтверждает работу конкретного GGUF, кванта или устройства. См. [адаптеры](docs/MODEL-ADAPTERS.md). |
-| Granite 4 | Экспериментальный gfx906-адаптер; результаты приёмки и ограничения — в [адаптерах](docs/MODEL-ADAPTERS.md). Не считать готовым по одной сборке. |
-| **Nemotron 3.5 Lightning Q4_0** | Экспериментальный opt-in. Пользователь сообщил реальный запуск и короткие ответы на Radeon Pro VII; длинный запрос в `webdiag-13db443` завершился ошибкой. `webdiag-fc23e63` исправляет один возможный источник и улучшает диагностику, но на GPU пользователя ещё не проверен. 8K, точность logits, lifecycle и скорость не приняты. [План и результаты](docs/NEMOTRON-PLAN.md). |
-
-В разделе **«Замеры» → «Все тесты»** доступны синтетические GPU-проверки и проверки уже загруженной Nemotron с копируемым поэтапным отчётом. Инструменты модели не выполняются. GPU-тесты используют ресурсы и не доказывают корректность реального инференса; неуспешные и пропущенные проверки нужно читать отдельно. Тесты API пропускаются, если Nemotron не загружена: другая модель автоматически не запускается. Подробнее — [INSTALL.md](INSTALL.md#15-веб-диагностика-и-экспериментальная-nemotron).
-
-Приоритеты: [ROADMAP.md](docs/ROADMAP.md). Снимки VRAM — не пики; данные и скорость нужно измерять на своём устройстве.
-
-## Хронология (кратко)
-
-| Дата | Этап |
-|---|---|
-| 30.11.2026 | Фундамент: сборка gfx906, CI, install/manage, Btrfs, тюнинги, A/B-стенд |
-| 01–02.12.2026 | Рычаги mixa3607; веб-волна: «Модели», качалка, i18n ×10, apimon, +9 пресетов |
-| 03.12.2026 | Huge pages, A/B-стенд префила `ab-prefill.sh` |
-| 06–07.12.2026 | Тюнер rocBLAS (§9.7), диагностика, исследование Vulkan (закрыто) |
-| 08.12.2026 | Вкладка «Замеры», журнал done→log + метрики, hero-Монитор, пресеты qwopus/inkling, авторегистрация моделей |
-
-Полная версия с PR-вехами: **[docs/HISTORY.md](./docs/HISTORY.md)**.
-
-## Требования и подробности
-
-- **Железо**: gfx906 (MI50/MI60/Radeon VII; объём VRAM зависит от карты), рекомендуемые RAM и VRAM зависят от GGUF, Linux с `amdgpu` (`/dev/kfd`, `/dev/dri`), Docker + Compose v2. ROCm на хосте **не нужен** — всё в образе.
-- **Диск**: ~40 ГБ (модель + образ). Btrfs-хостам — про `chattr +C` и почему это важно: [INSTALL.md §1](./INSTALL.md#1-как-распределится-память-и-почему-важен-chattr-c-на-btrfs).
-- **Полное руководство** (установка, Btrfs, агенты, обновление, troubleshooting на 14 пунктов): **[INSTALL.md](./INSTALL.md)**.
-
-## Сборка из исходников
+После запуска откройте `http://127.0.0.1:8085/` на хосте либо адрес сервера в разрешённой сети. В настройках веба и клиента укажите выбранный API-ключ. Готовность и журнал:
 
 ```bash
-./build.sh                          # Docker multi-stage, GPU не требуется
-```
-CI (`.github/workflows/build.yml`) запускает host-тесты, собирает образ gfx906 и делает container smoke без GPU. Push в `main`/`master` при наличии секретов публикует `latest` и SHA-тег; `arena/*` при обычном push не публикует образ. Явный `workflow_dispatch` с `publish_diagnostic=true` публикует изолированный `webdiag-<sha>`, не заменяя `latest`. Успешная сборка не равна проверке инференса на GPU. Фактическую версию и тег развёрнутого контейнера проверяйте отдельно.
-
-## Структура репозитория
-
-```text
-install.sh · manage.sh          # установка «под ключ» и повседневное управление
-entrypoint.sh                   # старт контейнера: токенизатор → конфиг → патчи → сервисы
-Dockerfile · build.sh           # multi-stage поверх mixa3607/rocm-gfx906:10.1-complete
-docker-compose.run.yml          # готовый Compose (веб-патчи, качалка, метрики)
-gfx906-restrata.patch           # патч wave64/gfx906 (CMake, hip_compat, v_dot4_i32_i8)
-poly-rocblas-gemm.patch · poly-tuning.patch · poly-tune.sh   # тюнер rocBLAS (§9.7)
-scripts/
-  download-model.sh             # докачка GGUF напрямую в +C-каталог (SHA-256)
-  downloader.py                 # сервис качалки :8091 + регистрация скачанных моделей
-  btrfs-helper.sh               # +C / NODATACOW / compression=none
-  patch-server-downloads.py     # прокси качалки, delete, done→log — применяется при старте
-  patch-native-web.py           # инъекция panel.js и i18n в нативный веб
-  panel.js · restrata-models.js · benchmark.js · apimon.js   # вкладки веба
-  metrics-writer.py             # /data/strata.log → panel-data.js каждые 2 с
-  web_i18n_data.py              # локализация веба на 10 языков
-  startup-watcher.py            # строка итогового времени старта в лог
-dev/                            # смоуки и тесты: smoke-*.js, test-*.py
-docs/                           # ARCHITECTURE.md, HISTORY.md
-ab-prefill.sh · diag-rocblas.sh · setup-hugepages.sh · hugepages-diag.sh
-.env.example · strata-tiel.json · INSTALL.md · LICENSE
-.github/workflows/build.yml     # CI: сборка + smoke-тест + публикация в Docker Hub
+./manage.sh status
+./manage.sh logs
 ```
 
-## Благодарности
+## Модели и диагностика в вебе
 
-- [PolyStrata (SimplexAI Labs)](https://github.com/simplexai-labs/PolyStrata) — движок `strata-poly` с гибридной раскладкой экспертов VRAM+RAM и MTP;
-- [mixa3607](https://github.com/mixa3607/ML-gfx906) — патченный ROCm 10.1 для `gfx906`;
-- авторы моделей [mudler/Ornith-1.5](https://huggingface.co/mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF), [peculiar-ragdoll](https://huggingface.co/peculiar-ragdoll) (Nail, Tiel), [Kwaipilot](https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev) / [gbuzhf](https://huggingface.co/gbuzhf) (KAT APEX-MTP GGUF), [mudler](https://huggingface.co/mudler) (Qwopus3.6 APEX-MTP), [ggml-org](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF) / [Thinking Machines Lab](https://thinkingmachines.ai/model-card/inkling-2-mini/) (Inkling 2 Mini).
+1. Во вкладке **«Модели»** скачайте нужный файл, дождитесь его регистрации и извлечения tokenizer, затем загрузите модель. Если модель экспериментальная, сначала изучите её ограничения.
+2. Во вкладке **«Замеры» → «Все тесты»** доступны синтетические GPU-тесты и, если уже загружена Nemotron, её API-проверки и мини-тест рассуждения. Отчёт показывает ход, ошибки и пропуски; его можно остановить и скопировать.
+3. Другая модель автоматически не загружается и не проверяется вместо Nemotron. Предлагаемые моделью инструменты не выполняются. Синтетические тесты используют GPU, но не доказывают корректность инференса на реальных весах.
 
-## Лицензия
+После ошибки слоя Nemotron выгрузите модель перед новой попыткой: блокировка последующих запросов защищает от использования потенциально повреждённого состояния, но не откатывает его. Перед передачей отчёта проверьте, нет ли в нём личных данных. [Подробности диагностики](INSTALL.md#15-веб-диагностика-и-экспериментальная-nemotron).
 
-Проект распространяется под **[MIT](./LICENSE)** — см. [LICENSE](LICENSE).
-Апстримы ([PolyStrata](https://github.com/simplexai-labs/PolyStrata),
-[mixa3607/ML-gfx906](https://github.com/mixa3607/ML-gfx906)) — тоже MIT.
+## Подключение клиента
+
+- OpenAI-совместимый клиент: Base URL `http://<адрес>:8085/v1`, API Key — ваш `STRATA_API_TOKEN`; имя и контекст берите из загруженной модели.
+- Claude Code: задайте `ANTHROPIC_BASE_URL=http://<адрес>:8085` и `ANTHROPIC_API_KEY` равным вашему токену. Не публикуйте токен в репозитории или логах.
+
+Дополнительные примеры и сетевые настройки: [INSTALL.md](INSTALL.md).
+
+## Управление и обновление
+
+```bash
+./manage.sh status        # состояние контейнера и ресурсов
+./manage.sh models        # модели
+./manage.sh logs          # журнал
+./manage.sh pull          # скачать образ из стандартного Compose
+./manage.sh restart       # пересоздать контейнер
+```
+
+Стандартный Compose использует `latest`. Диагностический тег `webdiag-<sha>` — отдельный образ и не равен `latest`. Если вы запустили контейнер через собственный Compose override, `manage.sh pull` и `restart` не учитывают произвольный override: используйте те же файлы `docker compose -f ... -f ...` и проверьте фактический образ перед обновлением. Модели и данные сохраняются в настроенных каталогах; перед изменениями сделайте резервную копию конфигурации.
+
+## Как устроен проект
+
+`server.py` принимает запросы и передаёт их `strata-poly`. Встроенный веб показывает состояние, управляет моделями и запускает фиксированные проверки; downloader и сборщик метрик работают внутри контейнера. Движок, HIP-патчи и экспериментальные адаптеры собираются в образе из закреплённого upstream. Подробности — [архитектура](docs/ARCHITECTURE.md).
+
+Локальная сборка: `./build.sh`. CI собирает образ и выполняет проверки без GPU; успех CI не подтверждает численную корректность или работу модели на устройстве. Публикация из `main` при наличии секретов создаёт `latest` и SHA-тег; диагностическая публикация ветки по явному запуску создаёт отдельный `webdiag-<sha>`.
+
+Исторические измерения и этапы разработки: [INSTALL.md](INSTALL.md), [HISTORY.md](docs/HISTORY.md). Новые результаты сравнивайте на одинаковых моделях, запросах, версиях и условиях прогрева; снимок VRAM не является измерением пика.
+
+## Лицензия и благодарности
+
+Проект распространяется по [лицензии MIT](LICENSE). Основан на [PolyStrata](https://github.com/simplexai-labs/PolyStrata) и ROCm для gfx906 от [mixa3607](https://github.com/mixa3607/ML-gfx906); благодарим авторов моделей и инструментов, используемых проектом.
