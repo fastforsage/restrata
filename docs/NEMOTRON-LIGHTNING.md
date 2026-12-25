@@ -1,4 +1,9 @@
-# Nemotron 3.5 Lightning: integration work (not yet supported)
+# Nemotron 3.5 Lightning: integration notes (experimental)
+
+
+> **Current status:** the adapter and tokenizer changes are integrated behind an experimental opt-in; the user reported short real-model responses, followed by a MoE failure on a long request in `webdiag-13db443`. A possible cause was fixed in `webdiag-fc23e63`, which has not yet been confirmed on the user's GPU. 8192 is configured, not validated. See [current plan](NEMOTRON-PLAN.md).
+>
+> **Historical research log below:** statements about download-only status, a disabled/unregistered adapter, tokenizer not being included, and no real GPU execution describe earlier stages, not the current implementation. Individual prototypes and their results remain scoped to the tests described.
 
 Progress and acceptance gates: [NEMOTRON-PLAN.md](NEMOTRON-PLAN.md).
 

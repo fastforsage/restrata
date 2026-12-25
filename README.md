@@ -12,8 +12,7 @@ Instinct MI50 / MI60 / Radeon VII (wave64, Vega 20)**
 [![Docs](https://img.shields.io/badge/%D0%B4%D0%BE%D0%BA%D1%83%D0%BC%D0%B5%D0%BD%D1%82%D0%B0%D1%86%D0%B8%D1%8F-INSTALL.md-green)](./INSTALL.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-MoE-модели 35B (Qwen3.6/Ornith/KAT/Tiel) **целиком в VRAM + RAM — 0 Б/с чтений с диска**,
-**128K контекста**, агентные API **OpenAI `/v1/chat/completions`** и **Anthropic `/v1/messages`** в одном контейнере.
+Локальный запуск поддерживаемых GGUF на gfx906, агентные API **OpenAI `/v1/chat/completions`** и **Anthropic `/v1/messages`** в одном контейнере.
 
 </div>
 
@@ -22,11 +21,11 @@ MoE-модели 35B (Qwen3.6/Ornith/KAT/Tiel) **целиком в VRAM + RAM �
 ## Что это
 
 **restrata-gfx906** — self-hosted LLM-сервер, возвращающий вторую жизнь картам AMD
-Vega 20 (Instinct MI50/MI60, Radeon VII): на них гоняются MoE-модели до 35B целиком
-в памяти, отвечают агентные API и работает полноценный веб-интерфейс — без единой
-строки CUDA и без ROCm на хосте.
+Vega 20 (Instinct MI50/MI60, Radeon VII): движок, агентные API и веб-интерфейс
+работают в контейнере. Требования к памяти и совместимость зависят от модели;
+ROCm userspace на хосте не требуется.
 
-- 🚀 **Ноль чтений с диска при генерации** — раскладка экспертов HBM2 + `mlock`-RAM, `mlock` запрещает вытеснение на диск/своп;
+- 🚀 **Гибридное размещение** — для поддерживаемых MoE-движков эксперты могут размещаться в VRAM и RAM. Не все адаптеры используют этот механизм; отсутствие чтений с диска нужно измерять для конкретной конфигурации;
 - 🤖 **Два агентных API из коробки** — OpenAI `/v1/chat/completions` и Anthropic `/v1/messages` (Claude Code, Roo, Cline, OpenCode, Aider);
 - 🌐 **Веб на 10 языках** — «Монитор» (метрики в реальном времени: decode/prefill/hit, эксперты, вентиляторы), «Модели» (менеджер + качалка Hugging Face + регистрация скачанного), «Замеры» (бенчмарк);
 - 📦 **14 пресетов моделей** — от проверенных до совместимых (Qwen3.6, Gemma 4 abliterated, Flint, Qwopus3.6, Inkling 2 Mini, PPLX 27B…);
@@ -36,7 +35,9 @@ Vega 20 (Instinct MI50/MI60, Radeon VII): на них гоняются MoE-мо�
 Подробнее об устройстве: **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** ·
 хронология: **[docs/HISTORY.md](./docs/HISTORY.md)**.
 
-## Измеренная производительность (реальный стенд: 1× MI50 16 ГБ + 32 ГБ RAM)
+## Исторические замеры Ornith на стенде 16 ГБ VRAM + 32 ГБ RAM
+
+Это результаты прежней конфигурации, не гарантия скорости текущего образа, другого GPU или модели. Для сравнения нужны одинаковые промпты, настройки, прогрев и отдельные замеры prefill/decode.
 
 Модель `Ornith-1.5-35B-A3B-APEX-MTP-I-Quality` (23.7 ГБ), 128K контекста, `--kv q8_0`, `--lock-experts`:
 
@@ -62,9 +63,8 @@ Vega 20 (Instinct MI50/MI60, Radeon VII): на них гоняются MoE-мо�
                     SSD/NVMe во время генерации: 0 Б/с  (mlock запрещает вытеснение на своп/диск)
 ```
 
-Движок сам подбирает раскладку: горячие эксперты (по профилю `expert-profile.txt`, который копится под ваш код)
-живут в HBM2, остальные запираются в RAM через `--lock-experts`. После 10–20 задач сделайте
-`./manage.sh restart` — лучшие для вашего проекта эксперты переедут прямо в VRAM.
+Пример ниже относится к прежней конфигурации Ornith, а не к Nemotron или каждой модели. В той конфигурации горячие эксперты (по профилю `expert-profile.txt`, который копится под ваш код)
+живут в HBM2, остальные запираются в RAM через `--lock-experts`. Профилирование, mlock и размещение зависят от движка и настроек; проверяйте их фактически.
 
 ## Быстрый старт «в одну команду»
 
@@ -77,6 +77,8 @@ cd restrata
 ```
 
 *(Зеркало при медленной загрузке: `HF_ENDPOINT=https://hf-mirror.com ./install.sh`. Другая модель: `./install.sh --preset nail`.)*
+
+> **Безопасность:** стандартный `.env` открывает порт на всех интерфейсах с ключом `1234`. До предоставления сетевого доступа задайте свой непустой `STRATA_API_TOKEN`, ограничьте `STRATA_BIND_HOST` и настройте firewall. Пустое значение в стандартном Compose возвращает ключ `1234`. Подробнее — [INSTALL.md](INSTALL.md).
 
 ### Ручной вариант
 
@@ -102,7 +104,9 @@ docker compose --env-file .env -f docker-compose.run.yml up -d
 | `models` / `switch <пресет\|файл>` | список моделей / докачать и переключить |
 | `logs` · `start` · `stop` · `restart` · `pull` | повседневная жизнь сервиса |
 
-## Проверенные модели (все — 256/256 экспертов + MTP, без REAP-обрезки)
+## Исторические наблюдения для моделей 256/256 + MTP
+
+Оценки русского ниже — субъективные исторические наблюдения, не бенчмарк и не гарантия совместимости текущего образа.
 
 | Пресет | Модель | Файл | Размер | Русский | Сильная сторона |
 |---|---|---|---|---|---|
@@ -113,20 +117,20 @@ docker compose --env-file .env -f docker-compose.run.yml up -d
 
 Переключение: `./manage.sh switch nail` (докачает при необходимости и перезапустит). Хотите сравнить с **основным** движком Strata (образ `xxdoman/strata-mi50`, другой prefill-стек) — готов A/B-стенд: [`INSTALL.md §10`](./INSTALL.md#10-ab-тест-основной-движок-strata-образ-xxdomanstrata-mi50) + `docker-compose.ab-xxdoman.yml`.
 
-> ⚠️ Не используйте сборки с `REAP` в названии — из них физически удалены 51–192 из 256 экспертов
-> (калибровка на английском), страдает русский язык и качество кода.
+> ⚠️ В некоторых сборках с `REAP` удалена часть экспертов; состав и качество зависят от конкретного файла
+> проверяйте качество для своего сценария.
 
 ## Подключение агентов (шпаргалка)
 
 ```bash
 # Claude Code CLI (нативный Anthropic-протокол, без прокси):
 export ANTHROPIC_BASE_URL="http://<IP_хоста>:8085"
-export ANTHROPIC_API_KEY="restrata-local"
+export ANTHROPIC_API_KEY="<STRATA_API_TOKEN>"
 claude
 ```
 
 **Roo Code / Kilo Code / Cline**: Provider `OpenAI Compatible` · Base URL `http://<IP_хоста>:8085/v1` ·
-API Key `none` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `131072` · Temp `0.6`.
+API Key — значение `STRATA_API_TOKEN` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `131072` · Temp `0.6`.
 **OpenCode** и **Aider** — примеры конфигов в [INSTALL.md §7](./INSTALL.md#7-подключение-кодинг-агентов-roo-code-kilo-code-cline-claude-code-opencode-aider).
 
 Для `Ornith` добавьте в Custom Instructions: *«Пиши по-русски; в `<think>` план сжато (2–4 пункта) и сразу к инструментам»*.
@@ -139,7 +143,7 @@ API Key `none` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `1310
 `startup-watcher`). Веса в `/models` (Btrfs `+C`), конфиги моделей в `/work`, логи в `/data`.
 
 ```text
-клиент → :8085 server.py → strata-poly (VRAM+RAM — диск молчит) → ответ
+клиент → :8085 server.py → strata-poly (размещение зависит от модели) → ответ
                 └→ /data/strata.log → metrics-writer → панель «Монитор» (2 с)
 ```
 
@@ -154,15 +158,18 @@ API Key `none` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `1310
 - ✅ **Наблюдаемость**: done-строки в `/data/strata.log` (патчер `done→log`), счётчики запросов/вытеснений, decode/prefill/hit в панели, строка итогового старта;
 - ✅ **Каталог**: 14 пресетов (downloader API + shell-кейсы), включая `qwopus` (Qwopus3.6 APEX-MTP), `inkling` (Inkling 2 Mini) и `pplx` (Perplexity PPLX 27B — скачивается на смок перед адаптацией arch qwen35); неиспользуемые пресеты из каталога убраны.
 
-## Планы
+## Состояние моделей и диагностики
 
-План поддержки Qwen3.5 и Qwen4 для стенда MI50 **16 ГБ VRAM + 32 ГБ системной RAM**: [docs/ROADMAP.md](./docs/ROADMAP.md). Запуск и размещение новых моделей требуют проверки.
+| Семейство | Состояние |
+|---|---|
+| Ornith / Qwen3.6 / KAT / Tiel | Исторически проверенные конфигурации; приведённые выше цифры не универсальны. |
+| Flint, Gemma 4, Qwen3.5/Qwen4, PPLX, Inkling и другие пресеты | Наличие пресета или кода движка не подтверждает работу конкретного GGUF, кванта или устройства. См. [адаптеры](docs/MODEL-ADAPTERS.md). |
+| Granite 4 | Экспериментальный gfx906-адаптер; результаты приёмки и ограничения — в [адаптерах](docs/MODEL-ADAPTERS.md). Не считать готовым по одной сборке. |
+| **Nemotron 3.5 Lightning Q4_0** | Экспериментальный opt-in. Пользователь сообщил реальный запуск и короткие ответы на Radeon Pro VII; длинный запрос в `webdiag-13db443` завершился ошибкой. `webdiag-fc23e63` исправляет один возможный источник и улучшает диагностику, но на GPU пользователя ещё не проверен. 8K, точность logits, lifecycle и скорость не приняты. [План и результаты](docs/NEMOTRON-PLAN.md). |
 
-- 📋 **§9.7 rocBLAS** — хвост профиля + статус `--expert-swaps` в документации (INSTALL:301/401);
-- 📋 **maya-роадмап** (P1–P3): MTP/n-gram, PREFILL/EVICT-оптимизации, NVMe-вытеснение, GSQ-RCO/multi-GPU, vision/mmproj;
-- 📋 **Новые модели**: gemma-/gpt-oss-контейнеры и образ mixa3607 — отложены («пока нет»);
-- 📋 **Хост**: системное обновление pacman (archlinux-keyring → `Syu` + ребут);
-- 📋 **Мелочи на подтверждении**: watcher-строка «старт:», README-очередь.
+В разделе **«Замеры» → «Все тесты»** доступны синтетические GPU-проверки и проверки уже загруженной Nemotron с копируемым поэтапным отчётом. Инструменты модели не выполняются. GPU-тесты используют ресурсы и не доказывают корректность реального инференса; неуспешные и пропущенные проверки нужно читать отдельно. Тесты API пропускаются, если Nemotron не загружена: другая модель автоматически не запускается. Подробнее — [INSTALL.md](INSTALL.md#15-веб-диагностика-и-экспериментальная-nemotron).
+
+Приоритеты: [ROADMAP.md](docs/ROADMAP.md). Снимки VRAM — не пики; данные и скорость нужно измерять на своём устройстве.
 
 ## Хронология (кратко)
 
@@ -178,7 +185,7 @@ API Key `none` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `1310
 
 ## Требования и подробности
 
-- **Железо**: 1× MI50/MI60/Radeon VII (16 ГБ), ≥32 ГБ RAM, Linux с `amdgpu` (`/dev/kfd`, `/dev/dri`), Docker + Compose v2. ROCm на хосте **не нужен** — всё в образе.
+- **Железо**: gfx906 (MI50/MI60/Radeon VII; объём VRAM зависит от карты), рекомендуемые RAM и VRAM зависят от GGUF, Linux с `amdgpu` (`/dev/kfd`, `/dev/dri`), Docker + Compose v2. ROCm на хосте **не нужен** — всё в образе.
 - **Диск**: ~40 ГБ (модель + образ). Btrfs-хостам — про `chattr +C` и почему это важно: [INSTALL.md §1](./INSTALL.md#1-как-распределится-память-и-почему-важен-chattr-c-на-btrfs).
 - **Полное руководство** (установка, Btrfs, агенты, обновление, troubleshooting на 14 пунктов): **[INSTALL.md](./INSTALL.md)**.
 
@@ -187,7 +194,7 @@ API Key `none` · Model `ornith-1.5-35b-a3b-apex-mtp-i-quality` · Context `1310
 ```bash
 ./build.sh                          # Docker multi-stage, GPU не требуется
 ```
-CI (`.github/workflows/build.yml`) собирает образ, прогоняет smoke-тест бинаря и публикует `fastforsage/restrata-gfx906:latest` в Docker Hub.
+CI (`.github/workflows/build.yml`) запускает host-тесты, собирает образ gfx906 и делает container smoke без GPU. Push в `main`/`master` при наличии секретов публикует `latest` и SHA-тег; `arena/*` при обычном push не публикует образ. Явный `workflow_dispatch` с `publish_diagnostic=true` публикует изолированный `webdiag-<sha>`, не заменяя `latest`. Успешная сборка не равна проверке инференса на GPU. Фактическую версию и тег развёрнутого контейнера проверяйте отдельно.
 
 ## Структура репозитория
 
