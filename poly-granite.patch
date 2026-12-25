@@ -1,16 +1,38 @@
+diff --git a/engine/cmake/strata_poly.cmake b/engine/cmake/strata_poly.cmake
+index c3cb5c7..40b1bf0 100644
+--- a/engine/cmake/strata_poly.cmake
++++ b/engine/cmake/strata_poly.cmake
+@@ -394,6 +394,14 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
+                             src/poly/gemma4.cpp src/poly/deepseek4.cpp src/poly/lfm2moe.cpp src/poly/flint.cpp
+                             src/poly/kolibri1.cpp src/poly/laguna.cpp src/poly/qwen4.cpp src/poly/inkling2.cpp src/poly/inkling2_pictures.cpp src/poly/cpu_experts.cpp
+                             src/poly/spill.cpp src/core/conversation_memory.cpp)
++  if(STRATA_HIP_GFX906)
++    set_source_files_properties(src/poly/granite_kernels.cu PROPERTIES LANGUAGE HIP)
++    target_sources(strata-poly PRIVATE src/poly/granite.cpp src/poly/granite_kernels.cu)
++    target_sources(strata-poly PRIVATE src/poly/nemotron.cpp) # compile-only, no registration
++    set_source_files_properties(src/poly/nemotron_gpu.cu PROPERTIES LANGUAGE HIP)
++    target_sources(strata-poly PRIVATE src/poly/nemotron_gpu.cu)
++    target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../engine-reference)
++  endif()
+   target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
+   # the driver's virtual memory calls: the attention caches grow with the conversation; on HIP they are HIP's
+   # memory management calls, which the HIP runtime itself provides (hip_compat/cuda.h)
+diff --git a/engine/src/poly/engine.cpp b/engine/src/poly/engine.cpp
+index 7986508..8b6cccc 100644
 --- a/engine/src/poly/engine.cpp
 +++ b/engine/src/poly/engine.cpp
-@@ -15,6 +15,9 @@
+@@ -15,6 +15,10 @@
  #include "kolibri1.hpp"
  #include "lfm2moe.hpp"
  #include "flint.hpp"
 +#if defined(STRATA_HIP_GFX906)
 +#include "granite.hpp"
++#include "nemotron.hpp"
 +#endif
  #include "inkling2.hpp" // its kernels: inkling2.cu, and metal/src/poly/inkling.cpp on Metal
  #include "qwen4.hpp"
  #include "qwen4_loop.hpp"    // its kernels: qwen4.cu, and metal/src/poly/qwen4.cpp on Metal
-@@ -4341,7 +4344,11 @@
+@@ -4341,7 +4345,11 @@ void Engine::load_shape() {
      rms_eps_ = shape_f("attention.layer_norm_rms_epsilon");
      n_expert_ = shape_i("expert_count");
      n_used_ = shape_i("expert_used_count");
@@ -22,12 +44,18 @@
 +    n_ff_exp_ = shape_i(granite_ff_fallback ? "feed_forward_length" : "expert_feed_forward_length");
      const MetaValue* shexp = meta_in(*gg_, "expert_shared_feed_forward_length");
      n_ff_shexp_ = shexp ? (int) shexp->u : n_ff_exp_;
- 
-@@ -4507,6 +4514,20 @@
+
+@@ -4507,6 +4515,26 @@ std::unique_ptr<Engine> Engine::open(const Options& given) {
      const MetaValue* arch = file.get("general.architecture");
      const std::string name = arch ? arch->s : std::string();
      Options o = given;
 +#if defined(STRATA_HIP_GFX906)
++    if (name == "nemotron_h_moe") {
++        const char* enabled = std::getenv("RESTRATA_EXPERIMENTAL_NEMOTRON");
++        if (!enabled || std::strcmp(enabled, "1") != 0)
++            throw std::runtime_error("Nemotron prototype is experimental and disabled; do not use for production");
++        o.graphs = false; o.window = 1; o.draft = false; o.prompt_batch = 1;
++    }
 +    if (name == "granitehybrid") {
 +        const char* enabled = std::getenv("RESTRATA_EXPERIMENTAL_GRANITE");
 +        if (!enabled || std::strcmp(enabled, "1") != 0)
@@ -44,27 +72,45 @@
  #if defined(STRATA_GPU_SYCL)
      // Qwen4 on SYCL has no DFlash2 drafter yet (its kernels are not ported): a --draft-model is dropped and the draft
      // block (MTP) guesses instead.
-@@ -4685,6 +4706,9 @@
+@@ -4685,6 +4713,10 @@ std::unique_ptr<Engine> Engine::open(const Options& given) {
          if (name == "deepseek4") return std::make_unique<DeepSeek4>();
          if (name == "lfm2moe") return std::make_unique<Lfm2Moe>();
          if (name == "flint") return std::make_unique<Flint>();
 +#if defined(STRATA_HIP_GFX906)
 +        if (name == "granitehybrid") return std::make_unique<Granite>();
++        if (name == "nemotron_h_moe") return std::make_unique<Nemotron>();
 +#endif
          if (name == "kolibri1") return std::make_unique<Kolibri1>();
          if (inkling) return std::make_unique<Inkling2>();
          if (qwen4) return std::make_unique<Qwen4>();
---- a/engine/cmake/strata_poly.cmake
-+++ b/engine/cmake/strata_poly.cmake
-@@ -394,6 +394,11 @@
-                             src/poly/gemma4.cpp src/poly/deepseek4.cpp src/poly/lfm2moe.cpp src/poly/flint.cpp
-                             src/poly/kolibri1.cpp src/poly/laguna.cpp src/poly/qwen4.cpp src/poly/inkling2.cpp src/poly/inkling2_pictures.cpp src/poly/cpu_experts.cpp
-                             src/poly/spill.cpp src/core/conversation_memory.cpp)
-+  if(STRATA_HIP_GFX906)
-+    set_source_files_properties(src/poly/granite_kernels.cu PROPERTIES LANGUAGE HIP)
-+    target_sources(strata-poly PRIVATE src/poly/granite.cpp src/poly/granite_kernels.cu)
-+    target_sources(strata-poly PRIVATE src/poly/nemotron.cpp) # compile-only, no registration
-+  endif()
-   target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
-   # the driver's virtual memory calls: the attention caches grow with the conversation; on HIP they are HIP's
-   # memory management calls, which the HIP runtime itself provides (hip_compat/cuda.h)
+@@ -8866,7 +8898,7 @@ void Engine::load(const Options& o) {
+     // there now when they fit: VRAM left free is what another program takes, and the caches would then grow out of
+     // the expert cache (cover()), which does not get it back when that program ends.  A piece of the expert cache
+     // (kArenaPiece) is the margin, so that cover() cuts nothing.
+-    if (!kv_.empty() && all_cached()) {
++    if (!kv_.empty() && all_cached() && eager_full_kv()) {
+         size_t more = 0;
+         for (const Kv& k : kv_) more += k.reserved - k.mapped;
+         for (const Kv& k : kv_lazy_) more += k.reserved - k.mapped;
+diff --git a/engine/src/poly/engine.hpp b/engine/src/poly/engine.hpp
+index f70d426..5f09da7 100644
+--- a/engine/src/poly/engine.hpp
++++ b/engine/src/poly/engine.hpp
+@@ -391,7 +391,7 @@ int most_likely(const float* logits, int n);
+ /// Prevents stale incremental objects compiled against an older engine.hpp from silently linking with shifted
+ /// Options/Engine fields or wrong vtable slots (issues #439, #448, #492).
+ /// Bump kPolyEngineAbiRev whenever virtual methods on Engine or same-size fields in Options/Engine are reordered.
+-constexpr uint32_t kPolyEngineAbiRev = 25;
++constexpr uint32_t kPolyEngineAbiRev = 26;
+
+ struct PolyOptionsAbiLayout {
+     size_t opt_size;
+@@ -1275,6 +1275,8 @@ protected:
+     /// Non-Metal host heap caches owned by this architecture (e.g. Qwen4 PleReader row cache) that count toward
+     /// process physical footprint but are not tracked by MTLDevice::currentAllocatedSize().
+     virtual size_t host_extra_bytes() const { return 0; }
++    /// Architectures with a separate streaming expert cache may opt out of eager KV mapping.
++    virtual bool eager_full_kv() const { return true; }
+     /// Every expert of this engine's layers is in its cache.
+     bool all_cached() const { return cached_ == n_moe_ * n_expert_; }
+     BatchMtpMode effective_batch_mtp_mode() const {

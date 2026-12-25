@@ -27,6 +27,11 @@ on:
         required: false
         type: boolean
         default: true
+      publish_diagnostic:
+        description: 'Publish arena branch as an isolated webdiag-SHA tag (never latest)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
@@ -84,15 +89,22 @@ jobs:
           python3 dev/test-nemotron-autoselect.py
           python3 dev/test-nemotron-layout.py
           python3 dev/test-nemotron-budget.py
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined dev/test-nemotron-cache-budget.cpp -o /tmp/nemotron-cache-budget
+          /tmp/nemotron-cache-budget
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined dev/test-nemotron-expert-cache.cpp -o /tmp/nemotron-expert-cache
           /tmp/nemotron-expert-cache
           python3 dev/test-nemotron-hip-syntax.py
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror dev/test-nemotron-failure-latch.cpp -o /tmp/nemotron-failure-latch
+          /tmp/nemotron-failure-latch
           python3 dev/test-nemotron-moe-reference.py
           python3 dev/test-nemotron-compare.py
           python3 dev/test-nemotron-tokenizer-compare.py
           python3 dev/test-vision-download.py
           python3 dev/test-downloader.py
+          python3 dev/test-diagnostic-jobs.py
+          python3 dev/test-workflow-publish.py
           python3 dev/test-patch-server.py
+          python3 dev/test-diagnostics-proxy.py
           node dev/smoke-panel.js
           node dev/test-model-diagnostics.js
           node dev/smoke-benchmark.js
@@ -132,6 +144,9 @@ jobs:
           python3 dev/test-nemotron-chat.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
           python3 dev/test-nemotron-routes.py /tmp/poly-mamba2 /tmp/nemotron-template.jinja
           python3 dev/test-nemotron-engine-draft.py /tmp/poly-mamba2
+          python3 dev/test-diagnostics-real-server.py /tmp/poly-mamba2 --old
+          python3 dev/test-diagnostics-real-server.py /tmp/poly-mamba2
+          python3 dev/test-nemotron-fixture-run.py /tmp/poly-mamba2
           python3 dev/test-nemotron-hip-syntax.py /tmp/poly-mamba2
           python3 dev/test-nemotron-layout-cli.py /tmp/poly-mamba2
           python3 dev/test-nemotron-weights.py /tmp/poly-mamba2
@@ -156,6 +171,7 @@ jobs:
           python3 dev/test-granite-tool-parity.py /tmp/poly-mamba2
           python3 dev/test-granite-api-probe.py
           dev/test-mamba2-ggml.sh /tmp/poly-mamba2
+          dev/test-nemotron-quant-ggml.sh /tmp/poly-mamba2
           python3 dev/test-granite-layout-cli.py /tmp/poly-mamba2
           python3 dev/test-granite-prototype.py /tmp/poly-mamba2
 
@@ -168,21 +184,28 @@ jobs:
           HAS_DOCKERHUB_CREDS: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
           DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
           DISPATCH_PUSH: ${{ inputs.push_image }}
+          DISPATCH_DIAGNOSTIC: ${{ inputs.publish_diagnostic }}
         run: |
           should_push="false"
+          diagnostic="false"
           if [ "${HAS_DOCKERHUB_CREDS}" = "true" ]; then
             if [ "${GITHUB_EVENT_NAME}" = "push" ] && { [ "${GITHUB_REF_NAME}" = "main" ] || [ "${GITHUB_REF_NAME}" = "master" ]; }; then
               should_push="true"
             elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${DISPATCH_PUSH}" != "false" ]; then
               if [ "${GITHUB_REF_NAME}" = "main" ] || [ "${GITHUB_REF_NAME}" = "master" ]; then
                 should_push="true"
+              elif [ "${DISPATCH_DIAGNOSTIC}" = "true" ]; then
+                case "${GITHUB_REF_NAME}" in arena/*) should_push="true"; diagnostic="true";; esac
               fi
             fi
           fi
           short_sha="$(git rev-parse --short=7 HEAD)"
           echo "should_push=${should_push}" >> "${GITHUB_OUTPUT}"
           echo "short_sha=${short_sha}" >> "${GITHUB_OUTPUT}"
-          if [ "${should_push}" = "true" ]; then
+          if [ "${should_push}" = "true" ] && [ "${diagnostic}" = "true" ]; then
+            echo "primary_tag=${DOCKERHUB_USER}/restrata-gfx906:webdiag-${short_sha}" >> "${GITHUB_OUTPUT}"
+            echo "sha_tag=" >> "${GITHUB_OUTPUT}"
+          elif [ "${should_push}" = "true" ]; then
             echo "primary_tag=${DOCKERHUB_USER}/restrata-gfx906:latest" >> "${GITHUB_OUTPUT}"
             echo "sha_tag=${DOCKERHUB_USER}/restrata-gfx906:sha-${short_sha}" >> "${GITHUB_OUTPUT}"
           else
@@ -245,9 +268,14 @@ jobs:
             test -L /usr/local/bin/strata-poly
             test -x /usr/local/bin/tune_rocblas_poly
             test -f /workspace/downloader.py
+            test -f /workspace/diagnostic_jobs.py
+            test -x /workspace/restrata-tests/dev/nemotron-fixture-run.py
+            test -f /workspace/restrata-tests/engine-reference/nemotron_layout.py
+            test -f /workspace/terminal/tools/gguf_reader.py
             test -f /workspace/patch-server-downloads.py
             test -f /workspace/terminal/serve/web/model-diagnostics.js
             grep -q 'bench-intelligence' /workspace/terminal/serve/web/index.html
+            grep -q 'bench-all' /workspace/terminal/serve/web/index.html
             grep -q 'dl-card' /workspace/terminal/serve/web/index.html
             python3 -c '"'"'import importlib.util; s=importlib.util.spec_from_file_location("dl", "/workspace/downloader.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.PRESETS["gemma4"]["repo"].startswith("andyjack/")'"'"'
             LD_LIBRARY_PATH=/opt/rocm/lib ldd /usr/local/bin/restrata

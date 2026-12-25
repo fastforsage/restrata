@@ -1,14 +1,19 @@
-# Nemotron 3.5 Lightning: integration work (not yet supported)
+# Nemotron 3.5 Lightning: integration notes (experimental)
+
+
+> **Current status:** the adapter and tokenizer changes are integrated behind an experimental opt-in; the user reported short real-model responses, followed by a MoE failure on a long request in `webdiag-13db443`. A possible cause was fixed in `webdiag-fc23e63`, which has not yet been confirmed on the user's GPU. 8192 is configured, not validated. See [current plan](NEMOTRON-PLAN.md).
+>
+> **Historical research log below:** statements about download-only status, a disabled/unregistered adapter, tokenizer not being included, and no real GPU execution describe earlier stages, not the current implementation. Individual prototypes and their results remain scoped to the tests described.
 
 Progress and acceptance gates: [NEMOTRON-PLAN.md](NEMOTRON-PLAN.md).
 
-Target: NVIDIA Nemotron 3.5 Lightning 30B-A3B, text-only, without MTP for the first milestone. Prefer NVIDIA-referenced ggml-org GGUF over an unrelated quantizer's release. The ggml-org tree API reports Q4_0 at 18,898,091,616 bytes, LFS SHA-256 `b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b`, file commit `ba87dd8ac28f400a9be28f6ab7f9a51e984180b8`. These are remote metadata, not a local hash, verified download, or proof of engine support. The download-only preset uses that filename, size and SHA-256; it is not a runnable model configuration. This document and the scalar reference do **not** register a model, prove weight compatibility, implement a backend, or certify MI50.
+Target: NVIDIA Nemotron 3.5 Lightning 30B-A3B, text-only, without MTP for the first milestone. Prefer NVIDIA-referenced ggml-org GGUF over an unrelated quantizer's release. The ggml-org tree API reports Q4_0 at 18,898,091,616 bytes, LFS SHA-256 `b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b`, file commit `ba87dd8ac28f400a9be28f6ab7f9a51e984180b8`. The user subsequently reported the same SHA-256 from `sha256sum` on their local file. This comparison is not independent verification by this environment or proof of engine support. The download-only preset uses that filename, size and SHA-256; it is not a runnable model configuration. This document and the scalar reference do **not** register a model, prove weight compatibility, implement a backend, or certify MI50.
 
 ## Upstream sources inspected
 
 * NVIDIA [model config](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/blob/main/config.json) and [model card](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16). The HF config identifies `nemotron_h` and a 52-layer trunk; this differs from the GGUF architecture identifier `nemotron_h_moe`. These are different metadata namespaces, not a reason to relabel a model.
 * llama.cpp `b580dc116e822c85138c7dfcfc396ec60645cb23`, [nemotron-h.cpp](https://github.com/ggml-org/llama.cpp/blob/b580dc116e822c85138c7dfcfc396ec60645cb23/src/models/nemotron-h.cpp) and [llama-graph.cpp](https://github.com/ggml-org/llama.cpp/blob/b580dc116e822c85138c7dfcfc396ec60645cb23/src/llama-graph.cpp). Reference revision is for investigation and is not the pinned runtime of the Docker image.
-* [ggml-org GGUF](https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF) is converted from NVIDIA BF16 and is linked in NVIDIA’s model card. The separate MTP head is not needed for the first milestone. The header information reported by the user is summarized below; no file bytes or local hash have been independently verified.
+* [ggml-org GGUF](https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF) is converted from NVIDIA BF16 and is linked in NVIDIA’s model card. The separate MTP head is not needed for the first milestone. The header information reported by the user is summarized below; no file bytes or local hash have been independently verified in this environment.
 
 ## Important differences from Granite
 
@@ -24,7 +29,7 @@ In the cited llama.cpp graph the router applies sigmoid; selection bias influenc
 
 ## Observed user-supplied header (not a local file verification)
 
-The user reported an 18,898,091,616-byte file with `general.architecture=nemotron_h_moe`. The size matches the upstream metadata, but size alone does not verify its SHA-256. The header lists 52 blocks: attention at 5, 12, 19, 26, 33 and 42; 23 MoE and 23 Mamba blocks. Attention heads are 32 query / 2 KV with dimensions 128, and RoPE dimension is 84. GGUF context metadata is 262144; no runtime context has been tested.
+The user reported an 18,898,091,616-byte file with `general.architecture=nemotron_h_moe`. The size matches upstream metadata, and the user-reported local SHA-256 matches the upstream LFS hash. The header lists 52 blocks: attention at 5, 12, 19, 26, 33 and 42; 23 MoE and 23 Mamba blocks. Attention heads are 32 query / 2 KV with dimensions 128, and RoPE dimension is 84. GGUF context metadata is 262144; no runtime context has been tested.
 
 The file uses Q4_0 routed experts, Q8_0 embeddings, output, attention, SSM matrices and shared experts, and F32 norms, router and SSM scalar/convolution tensors. It has 401 tensor descriptors and no appended MTP descriptors in the reported listing. The tokenizer reports `gpt2`/`pixtral`, BOS 1, EOS 11, both auto-add flags false. The chat template defaults thinking on, wraps tool calls in XML-like tags and truncates old thinking by default; parser and actual tokenization remain untested. Languages listed are en/es/fr/de/it/ja; Russian is not in the reported list.
 
@@ -70,7 +75,7 @@ Lifecycle audit of the pinned PolyStrata source: the two weight-loading passes e
 
 ### Stop-token candidate (not in Docker)
 
-The pinned server treats every ID returned by encoding `<|endoftext|>` as a stop when `<|im_end|>` is a single token. If a tokenizer lacks the former literal and encodes it into ordinary pieces, this could stop generation on unrelated text. `poly-nemotron-stop.patch` only adds that end-of-text token when its encoding is one ID; `dev/test-nemotron-stops.py` exercises fragmented, absent and single-token cases with a synthetic tokenizer. The user's real tokenizer has not been checked for this condition. The patch is not applied to the production image.
+The pinned server treats every ID returned by encoding `<|endoftext|>` as a stop when `<|im_end|>` is a single token. If a tokenizer lacks the former literal and encodes it into ordinary pieces, this could stop generation on unrelated text. `poly-nemotron-stop.patch` changes only the candidate Nemotron tokenizer and adds the end-of-text token only when it is registered as a special token and encodes to that exact single ID. `dev/test-nemotron-stops.py` exercises fragmented, absent, ordinary single-token and registered-special cases, and confirms other tokenizer families remain unchanged. The user's real tokenizer has not been checked for this condition. The patch is not applied to the production image.
 
 ## Extended synthetic comparison (offline only)
 
@@ -100,3 +105,21 @@ The local CPU oracle `dev/nemotron-llama-reference.cpp` was built against PolySt
 - The diagnostic paths are not registered for inference in `strata-poly`. Remaining work includes weight loading, residual/RMS and layer dispatcher, recurrent/KV lifecycle in the actual service, device kernels and integration, the actual tokenizer/template, whole-network numerical parity, and only then explicit opt-in GPU testing. No performance, context length, correctness or model readiness claim follows from synthetic tests.
 
 The compile-only draft snapshot range guards now check negative lengths and signed overflow before copying KV rows. Boundary/overflow cases are CPU-unit-tested; device copies and restore lifecycle remain untested.
+
+## Disabled-draft GPU MoE bridge
+
+The draft now contains a minimal six-slot, one-shared-slot synchronous HIP runner (`nemotron_moe_runner_hip.hpp`, `nemotron_gpu.cu`). It reads the actual device input back for CPU routing, validates every borrowed matrix slice against the live GGUF view, and uses the checked cache path. The engine remains unregistered and `load_geometry` still fails closed. Its 54,878,208-byte cache and 33,024-byte scratch allocation are outside the generic engine budget. The view and immutable mapped file must outlive the runner; `stage_checked` does not authenticate file data, verify routing math or protect against pointer reuse after destruction. Failures poison the runner; GPU-context recovery and token-state rollback are unproven.
+
+The HIP test program optionally accepts `--fixture <generated.gguf>` for a synthetic nonzero MoE CPU/GPU comparison on first and repeated routes; `dev/test-nemotron-stage-plan.py` can generate and pass this fixture as its optional third argument. The host-only shim checks orchestration, allocations, failures and exact copies but does not execute any kernels. The `0819a60` CI successfully compiled gfx906 and ran the container smoke test, but did not execute the GPU test; later failure-latch changes require another build.
+
+The disabled draft reserves the runner before generic GPU memory sizing. This does not establish correct arena accounting, interaction with physical-VRAM sizing or context-fit. A tested host failure latch blocks subsequent layer calls after an exception in `layer_head`; it is not state rollback, does not cover errors elsewhere or asynchronous faults, and requires unloading the model.
+
+## User-reported synthetic HIP test
+
+The user ran the `restrata-mamba2-hip-test` and `restrata-nemotron-moe-hip-test` executables in their `restrata` container and reported both success lines with no error output. These are real HIP execution tests on the device visible to that container, not model inference. The installed test version emitted no device identity, timings, individual case results or aggregate numerical error; those cannot be recovered from its output. Subject to the installed image being the published build, the tests cover seven Mamba steps per synthetic shape (including Lightning geometry), Q4_0/Q8_0 matvec, sparse full-shape MoE, a synthetic cache path and nonfinite rejection. This is not a test of the actual GGUF, the disabled draft's `granite_mamba_step`, its newer GGUF-backed runner, end-to-end logits or serving. The model remains download-only.
+
+Later test versions add per-case progress, maximum absolute error for Mamba/matvec, wall-clock duration and HIP device/free-memory diagnostics. These diagnostics are not a throughput benchmark; the newer test binary has not been executed by the user yet.
+
+### User-reported synthetic GPU run (web diagnostic, 2026-12-24)
+
+The user reported the full diagnostic finishing successfully on device 0, `AMD Radeon Pro VII`, total VRAM 16,368 MiB. This is a 16 GiB device as reported by HIP, not a confirmed MI50/32 GiB device. At test start HIP reported 818 MiB free; the panel independently reported 15.68/15.98 GiB used before and 15.76/15.98 GiB after, snapshots rather than peak or a capacity test. Mamba-2 synthetic cases passed, with maximum output absolute error 2.38419e-6; the Q4_0/Q8_0 matvec, synthetic MoE and nonfinite checks passed. The synthetic GGUF-backed MoE runner matched its CPU reference on 2,688 rows for both first and repeated routing (reported max absolute error 0 in each run) and the temporary sparse fixture was removed. This fixture has mostly zero weights and one sparse nonzero branch; zero reported error does not establish realistic accuracy. The report explicitly skipped the real GGUF, logits and lifecycle, and no full model inference was performed. The approximately 818 MiB reported free during the test is below the analytical raw lower subtotal for this disabled prototype at 512 context (~1.47 GiB including its minimal cache, excluding runtime and scratch); it is not a fit test. Coexistence with the other loaded model is unproven. No user-side additional commands or inference are implied by this report.

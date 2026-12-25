@@ -2,12 +2,14 @@
 
 #include "engine.hpp"
 #include "nemotron_ref/weights.hpp"
+#include "nemotron_ref/failure_latch.hpp"
 #include <memory>
 
 namespace strata::poly {
 
 class Nemotron final : public Engine {
 public:
+    ~Nemotron() override;
     size_t card_row_bytes() const override;
     void save_card_rows(int64_t first, int64_t n, uint8_t* dst) override;
     void load_card_rows(const uint8_t* src, int64_t from, int64_t count, int64_t first, int64_t n) override;
@@ -23,6 +25,9 @@ protected:
     void assign_scratch() override;
     int widest() const override;
     int streams() const override { return 1; }
+    // Generic cache has zero MoE layers here; it cannot account for our
+    // independently streamed experts. Do not pre-map the entire KV context.
+    bool eager_full_kv() const override { return false; }
     void layer_head(Layer& L, int il, int n) override;
     void layer_tail(Layer& L, int il, int n) override;
     void output_rows(int first, int rows, float* h) override;
@@ -68,6 +73,8 @@ private:
     bool q8() const { return opt_.kv_format == KvFmt::kQ8_0; }
 
     std::unique_ptr<restrata::nemotron::WeightsView> weights_;
+    void* moe_runner_ = nullptr; // owns a GPU cache borrowing weights_; destroyed first
+    restrata::nemotron::FailureLatch token_failure_;
     std::vector<Block> blocks_;   ///< one a layer of layers_
     std::vector<int> kv_heads_;   ///< a layer's key heads; 0 for a convolution layer
     int n_head_ = 0, n_kv_ = 0, head_dim_ = 0, n_rot_ = 0, n_dense_ = 0;

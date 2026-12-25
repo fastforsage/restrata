@@ -61,20 +61,52 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(cfg['args'][1], str(self.model))
         self.assertEqual(cfg['args'][3], str(Path(dl.PACKS_DIR) / self.slug / 'expert-profile.txt'))
 
-    def test_nemotron_download_only_never_registers_or_mutates_config(self):
+    def test_nemotron_registers_experimental_scoped_config(self):
         self.fake_tool()
         model = self.root / dl.PRESETS['nemotron']['file']
         model.write_bytes(b'GGUF')
-        cfg = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json"
+        cfg_path = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json"
         dl._ensure_model_config(str(model))
         self.wait()
-        self.assertFalse(cfg.exists())
-        original = {'custom': 'keep', 'tokenizer': str(self.root / 'custom-tokenizer')}
-        cfg.write_text(json.dumps(original))
-        dl._ensure_model_config(str(model))
-        self.wait()
-        self.assertEqual(json.loads(cfg.read_text()), original)
-        self.assertFalse((self.root / 'custom-tokenizer').exists())
+        cfg = json.loads(cfg_path.read_text())
+        self.assertEqual(cfg['env']['RESTRATA_EXPERIMENTAL_NEMOTRON'], '1')
+        self.assertEqual(cfg['args'][cfg['args'].index('--max-context') + 1], '8192')
+        self.assertEqual(cfg['args'][cfg['args'].index('--kv') + 1], 'fp16')
+        self.assertEqual(cfg['args'][cfg['args'].index('--prompt-batch') + 1], '1')
+        self.assertIn('--no-graphs', cfg['args'])
+        self.assertIn('--no-draft', cfg['args'])
+        self.assertNotIn('custom', cfg)
+        self.assertTrue((Path(cfg['tokenizer']) / 'vocab.json').is_file())
+
+    def test_nemotron_cache_report_filters_non_counter_log_lines(self):
+        log = self.root / 'engine.log'
+        old = dl.NEMOTRON_CACHE_LOG
+        self.addCleanup(setattr, dl, 'NEMOTRON_CACHE_LOG', old)
+        dl.NEMOTRON_CACHE_LOG = str(log)
+        self.assertFalse(dl.Handler._nemotron_cache_snapshot()['available'])
+        log.write_text('[nemotron] cache_stats tokens=16 hits=2 misses=3 shared_hits=4 shared_misses=5 uploaded_bytes=6\n'
+                       '[nemotron] cache_stats tokens=17 hits=2 misses=3 shared_hits=4 shared_misses=5 uploaded_bytes=6 private prompt\n')
+        snap = dl.Handler._nemotron_cache_snapshot()
+        self.assertTrue(snap['available'])
+        self.assertEqual(snap['cumulative']['tokens'], 16)
+        self.assertEqual(snap['cumulative']['uploaded_bytes'], 6)
+        self.assertNotIn('private', str(snap))
+
+    def test_nemotron_default_512_migrates_but_custom_settings_do_not(self):
+        self.fake_tool()
+        model = self.root / dl.PRESETS['nemotron']['file']
+        model.write_bytes(b'GGUF')
+        path = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json"
+        dl._ensure_model_config(str(model)); self.wait()
+        cfg = json.loads(path.read_text())
+        cfg['args'][3] = '512'
+        path.write_text(json.dumps(cfg))
+        dl._ensure_model_config(str(model)); self.wait()
+        self.assertEqual(json.loads(path.read_text())['args'][3], '8192')
+        cfg['args'] += ['--custom-flag']
+        path.write_text(json.dumps(cfg))
+        dl._ensure_model_config(str(model)); self.wait()
+        self.assertEqual(json.loads(path.read_text()), cfg)
 
     def test_medgemma_already_present_is_discovered_without_touching_other_config(self):
         dl.MODELS_DIR = str(self.root)

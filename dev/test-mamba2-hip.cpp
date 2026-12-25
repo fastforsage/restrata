@@ -1,6 +1,9 @@
 // Opt-in GPU parity test; does not load a model or start the service.
 #include "../engine-reference/mamba2.hpp"
 #include "../engine-reference/mamba2_hip.hpp"
+#include "gpu-test-log.hpp"
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -8,10 +11,13 @@
 using namespace restrata::reference;
 namespace hipref=restrata::mamba2_hip;
 static void ck(hipError_t e) { if (e!=hipSuccess) { std::cerr << hipGetErrorString(e) << '\n'; std::exit(1); } }
-static void same(float a,float b) {
-    if (!std::isfinite(a) || !std::isfinite(b) || std::abs(a-b)>1e-4f*(1.f+std::abs(b))) {
-        std::cerr << "GPU " << a << " vs CPU " << b << '\n'; std::exit(1);
+static void same(float a,float b,float& max_abs,const char* part,int step,size_t index) {
+    const float diff=std::abs(a-b);
+    if (!std::isfinite(a) || !std::isfinite(b) || diff>1e-4f*(1.f+std::abs(b))) {
+        std::cerr << "FAIL " << part << " step=" << step << " index=" << index
+                  << " GPU=" << a << " CPU=" << b << " abs=" << diff << '\n'; std::exit(1);
     }
+    max_abs=std::max(max_abs,diff);
 }
 struct Device {
     float* p=nullptr; size_t n;
@@ -22,6 +28,10 @@ struct Device {
     std::vector<float> get() const { std::vector<float> v(n); if(n) ck(hipMemcpy(v.data(),p,n*sizeof(float),hipMemcpyDeviceToHost)); return v; }
 };
 static void run(Mamba2Shape s) {
+    const auto start=std::chrono::steady_clock::now();
+    std::cout << "[RUN] Mamba2 heads=" << s.heads << " head_dim=" << s.head_dim << " groups=" << s.groups
+              << " state=" << s.state << " conv=" << s.conv_width << " steps=7" << std::endl;
+    float output_max=0.f,conv_max=0.f,state_max=0.f;
     const size_t I=s.inner(), CH=s.channels();
     Mamba2Weights w;
     for(size_t i=0;i<CH*s.conv_width;i++) w.conv.push_back(float(int(i%13)-6)*0.05f);
@@ -44,15 +54,21 @@ static void run(Mamba2Shape s) {
                         history.p,state.p,tmp.p,y.p,out.p,nullptr));
         ck(hipDeviceSynchronize());
         auto expected=gated_rms(cpu.step(iv,tv),zv,norm,s.groups,1e-5f), actual=out.get();
-        for(size_t i=0;i<I;i++) same(actual[i],expected[i]);
+        for(size_t i=0;i<I;i++) same(actual[i],expected[i],output_max,"output",t,i);
         auto hs0=history.get(), ss0=state.get();
-        for(size_t i=0;i<hs0.size();i++) same(hs0[i],cpu.convolution_state()[i]);
-        for(size_t i=0;i<ss0.size();i++) same(ss0[i],cpu.scan_state()[i]);
+        for(size_t i=0;i<hs0.size();i++) same(hs0[i],cpu.convolution_state()[i],conv_max,"conv_state",t,i);
+        for(size_t i=0;i<ss0.size();i++) same(ss0[i],cpu.scan_state()[i],state_max,"scan_state",t,i);
     }
+    const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
+    std::cout << "[PASS] Mamba2 max_abs output=" << output_max << " conv_state=" << conv_max
+              << " scan_state=" << state_max << " elapsed_ms=" << ms << std::endl;
 }
 int main() {
+    std::cout << "[INFO] synthetic GPU test, not a model benchmark" << std::endl;
+    gpu_test_log("start");
     run({4,2,2,3,4}); run({4,3,1,5,1}); run({128,64,1,128,4});
     // Nemotron Lightning's 64 heads, eight groups and 128-value states.
     run({64,64,8,128,4});
+    gpu_test_log("end");
     std::cout << "Mamba-2 HIP synthetic output and states match scalar reference\n";
 }

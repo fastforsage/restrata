@@ -47,6 +47,22 @@ int main() {
         }
         ggml_free(ctx);
     }
+    // Live tie policy vs pinned ggml CPU argsort_top_k, with exact equal
+    // selection scores and distinct expert identities. Different ggml backends
+    // or C++ standard libraries may use a different equal-key order.
+    {
+        constexpr int E=128, K=6;
+        std::vector<float> logits(E,0.f), bias(E,0.f);
+        auto chosen=restrata::nemotron::route(logits,bias,K,2.5f,true);
+        auto* ctx=ggml_init({4*1024*1024,nullptr,false}); assert(ctx);
+        auto* scores=ggml_new_tensor_1d(ctx,GGML_TYPE_F32,E);
+        for(int i=0;i<E;++i) static_cast<float*>(scores->data)[i]=0.5f;
+        auto* ids=ggml_argsort_top_k(ctx,scores,K);
+        auto* graph=ggml_new_graph(ctx); ggml_build_forward_expand(graph,ids);
+        assert(ggml_graph_compute_with_ctx(ctx,graph,1)==GGML_STATUS_SUCCESS);
+        for(int i=0;i<K;++i) assert(chosen[i].index==size_t(static_cast<int32_t*>(ids->data)[i]));
+        ggml_free(ctx);
+    }
     // Full toy MoE: distinct routed experts and a shared branch. Compare our
     // mixed-quant block with independent ggml F32 operations on dequantized
     // weights (ggml quantized matmul instead quantizes activations internally).

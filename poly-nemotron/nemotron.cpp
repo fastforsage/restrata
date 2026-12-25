@@ -1,5 +1,5 @@
 // Incomplete Nemotron-H draft based on experimental Granite plumbing.
-// No factory registration. load_geometry() deliberately fails closed.
+// Experimental prototype; registration requires an explicit per-model opt-in.
 #include "nemotron.hpp"
 #include "nemotron_ref/stream_moe.hpp"
 #include "nemotron_ref/ranges.hpp"
@@ -8,6 +8,7 @@
 #include "strata/poly/kernels.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "granite_kernels.hpp"
+#include "nemotron_gpu.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,23 +25,28 @@ constexpr size_t kScoreFloats = size_t(16) << 20;  // the attention's scores of 
 
 }  // namespace
 
+Nemotron::~Nemotron() { nemotron_gpu_destroy(moe_runner_); }
+
 void Nemotron::begin_pass() {
     blocks_.assign(layers_.size(), Block{});
     n_conv_ = n_attn_ = 0;
 }
 
 void Nemotron::load_geometry() {
-    // Compile-only draft. Remove this guard only after integration, lifecycle
-    // and real-weight oracle validation. No engine factory registers it.
-    constexpr bool kValidated = false;
-    if (!kValidated) throw std::runtime_error("Nemotron adapter is an unvalidated development draft");
+    const char* enabled = std::getenv("RESTRATA_EXPERIMENTAL_NEMOTRON");
+    if (!enabled || std::strcmp(enabled, "1") != 0)
+        throw std::runtime_error("Nemotron adapter is an unvalidated development draft; explicit opt-in required");
+    if (moe_runner_) throw std::logic_error("Nemotron draft: engine reload is not supported");
     check_tu_abi("nemotron_h_moe");
     if(!opt_.shards.empty() || !opt_.layer_split.empty() || opt_.batch!=0 || opt_.graphs ||
        opt_.window!=1 || opt_.prompt_batch!=1 || opt_.draft || !opt_.draft_model.empty() ||
        opt_.partial_window!=0 || opt_.kv_format!=KvFmt::kFp16 || opt_.defer_rank>=0 ||
        opt_.route_top!=0 || opt_.tail_skip!=0 || opt_.skip_weight!=0 || opt_.cache_bias!=0 ||
-       opt_.consensus_bias!=0 || opt_.prefill_cache_bias!=0 || opt_.prefill_skip_weight>0)
-        throw std::runtime_error("Nemotron draft requires one token, fp16 KV, no graph, split, draft or expert pruning");
+       opt_.consensus_bias!=0 || opt_.prefill_cache_bias!=0 || opt_.prefill_skip_weight>0 ||
+       opt_.basinkv || opt_.kv_resident!=0 || opt_.kv_block_cache!=0 || opt_.kv_stage_above!=0 ||
+       opt_.vram_pool || opt_.all_logits || opt_.max_context<16 || opt_.max_context>8192)
+        throw std::runtime_error("Nemotron draft requires one token, context 16..8192, fp16 KV, "
+                                 "no graph, split, draft, KV offload/pool, all-logits or expert pruning");
     weights_=std::make_unique<restrata::nemotron::WeightsView>(opt_.model);
     load_shape(); // validated header narrows this path to the one inspected GGUF
     n_head_=32; n_kv_=2; head_dim_=128;
@@ -48,6 +54,10 @@ void Nemotron::load_geometry() {
     attention_scale_=1.f/std::sqrt(float(head_dim_));
     n_dense_=0; n_ff_=0;
     clamp_exp_.assign(size_t(n_layer_)+1,INFINITY); clamp_shexp_=clamp_exp_;
+    // Reserve the prototype's allocations before generic engine memory sizing.
+    // This still needs GPU-side verification; it is not arena accounting.
+    const int error=nemotron_gpu_create(*weights_,&moe_runner_,size_t(std::max(opt_.vram_reserve_mib,0)));
+    if(error) ck(static_cast<cudaError_t>(error),"Nemotron MoE allocate");
 }
 
 
@@ -241,21 +251,25 @@ void Nemotron::dense_ffn(Block&,int,int) { throw std::logic_error("Nemotron: den
 void Nemotron::layer_head(Layer& L,int il,int n) {
     // The deliberately simple first pass cannot handle batched prompts or
     // graph capture; these options must be rejected before this becomes live.
+    token_failure_.run([&] {
     if(n!=1) throw std::logic_error("Nemotron draft: only one token per call");
     Block& B=blocks_[size_t(il)];
     kernels::native_add_rms_norm_q8_1(r_,nullptr,fp(L.attn_norm),xn_,xq_,n_embd_,n,rms_eps_,sum_threads(n_embd_),st_);
     if(B.moe) {
-        std::vector<float> input(size_t(n_embd_),0.f);
-        ck(cudaMemcpyAsync(input.data(),xn_,input.size()*sizeof(float),cudaMemcpyDeviceToHost,cs(st_)),"Nemotron MoE input");
-        ck(cudaStreamSynchronize(cs(st_)),"Nemotron MoE input sync");
-        auto output=restrata::nemotron::stream_moe_parallel(*weights_,il,input,
-            [this](size_t count,const auto& fn) {
-                on_threads(static_cast<int>(count),[&](int index) { fn(static_cast<size_t>(index)); });
-            });
-        // Synchronous copy is required: output is a temporary host vector.
-        ck(cudaMemcpy(ao_,output.data(),output.size()*sizeof(float),cudaMemcpyHostToDevice),"Nemotron MoE output");
+        // Experimental opt-in path. The runner reads xn_ on this stream,
+        // routes on CPU, validates the weight slices, then stages the experts.
+        if(!moe_runner_) throw std::logic_error("Nemotron MoE runner not initialized");
+        const int error=nemotron_gpu_run(moe_runner_,il,xn_,ao_,st_);
+        if(error) throw std::runtime_error("Nemotron MoE layer="+std::to_string(il)+" pos="+std::to_string(pos_)+
+            " phase="+nemotron_gpu_error(moe_runner_)+" HIP="+std::to_string(error)+"; unload the model before retrying");
     } else if(B.attn) attn(B,pos_,n); else conv(B,n);
     axpy(ao_,1.f,r_,n*n_embd_,true,st_);
+    // This first, deliberately synchronous path must observe asynchronous
+    // kernel failures while the failure latch still owns the layer call. An
+    // earlier layer may already have mutated state: any error requires unload.
+    // This does not cover failures outside layer_head or prove GPU recovery.
+    ck(cudaStreamSynchronize(cs(st_)), "Nemotron layer completion");
+    }); // Earlier layers may have changed state. A failure requires unload.
 }
 
 

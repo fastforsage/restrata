@@ -30,10 +30,33 @@ struct MoePlan {
     std::vector<ExpertSlice> experts;
 };
 
+// Verify that a mutable plan still names exactly the views of this live,
+// previously validated GGUF. This checks identity and placement, not routing
+// correctness, payload integrity, concurrent mutation, or object lifetime.
+inline bool plan_matches_weights(const MoePlan& plan, const WeightsView& w) {
+    if(plan.owner!=&w || plan.layer<0 || plan.layer>=52 ||
+       w.layout().blocks[static_cast<size_t>(plan.layer)]!=BlockKind::Moe || plan.experts.size()!=6)
+        return false;
+    auto same=[](RowView a,RowView b) { return a.data==b.data && a.bytes==b.bytes; };
+    const auto p="blk."+std::to_string(plan.layer)+".";
+    if(!same(plan.shared_up,w.matrix(p+"ffn_up_shexp.weight")) ||
+       !same(plan.shared_down,w.matrix(p+"ffn_down_shexp.weight"))) return false;
+    bool seen[128]{};
+    for(const auto& e:plan.experts) {
+        if(e.selection.index>=128 || seen[e.selection.index] || !std::isfinite(e.selection.weight) || e.selection.weight<0.f)
+            return false;
+        seen[e.selection.index]=true;
+        const int expert=static_cast<int>(e.selection.index);
+        if(!same(e.up,w.matrix(p+"ffn_up_exps.weight",expert)) ||
+           !same(e.down,w.matrix(p+"ffn_down_exps.weight",expert))) return false;
+    }
+    return true;
+}
+
 // Runner must call each index once and join before returning, matching
 // Engine::on_threads. Exceptions cannot escape its worker callback.
 template <class Runner>
-inline MoePlan plan_moe(const WeightsView& w, int layer, const std::vector<float>& x, Runner run) {
+inline MoePlan plan_moe(const WeightsView& w, int layer, const std::vector<float>& x, Runner run, bool allow_ties=false) {
     constexpr size_t embedding=2688, hidden=1856, shared=3712, n_experts=128, used=6;
     if(layer<0 || layer>=52 || w.layout().blocks[static_cast<size_t>(layer)]!=BlockKind::Moe || x.size()!=embedding)
         throw std::invalid_argument("Nemotron MoE: wrong layer or input geometry");
@@ -52,7 +75,7 @@ inline MoePlan plan_moe(const WeightsView& w, int layer, const std::vector<float
         } catch(...) { std::lock_guard<std::mutex> guard(lock); if(!failure) failure=std::current_exception(); }
     });
     if(failure) std::rethrow_exception(failure);
-    const auto selected=route(logits,bias,used);
+    const auto selected=route(logits,bias,used,2.5f,allow_ties);
     MoePlan plan{layer,&w,w.matrix(p+"ffn_up_shexp.weight"),w.matrix(p+"ffn_down_shexp.weight"),{}};
     if(plan.shared_up.bytes!=shared*(embedding/32)*34 || plan.shared_down.bytes!=embedding*(shared/32)*34)
         throw std::runtime_error("Nemotron MoE: bad shared matrix size");

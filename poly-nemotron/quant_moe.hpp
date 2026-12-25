@@ -55,7 +55,7 @@ inline std::vector<float> matvec(const std::vector<std::uint8_t>& matrix,
 }
 struct Selected { size_t index; float weight; };
 inline std::vector<Selected> route(const std::vector<float>& logits, const std::vector<float>& bias,
-                                   size_t top_k, float scale=2.5f) {
+                                   size_t top_k, float scale=2.5f, bool allow_ties=false) {
     if(logits.empty() || logits.size()!=bias.size() || !top_k || top_k>logits.size() || !std::isfinite(scale) || scale<=0)
         throw std::invalid_argument("bad router geometry");
     std::vector<float> prob(logits.size()), score(logits.size());
@@ -67,8 +67,13 @@ inline std::vector<Selected> route(const std::vector<float>& logits, const std::
         score[i]=prob[i]+bias[i]; order[i]=i;
         if (!std::isfinite(score[i])) throw std::invalid_argument("nonfinite router score");
     }
-    std::stable_sort(order.begin(),order.end(),[&](size_t a,size_t b){return score[a]>score[b];});
-    if(top_k<order.size() && score[order[top_k-1]]==score[order[top_k]])
+    // Match pinned ggml CPU's std::sort comparator when the live prototype
+    // permits ties. The strict diagnostic default still rejects the boundary:
+    // other ggml backends can choose different experts for equal scores.
+    auto compare=[&](size_t a,size_t b){return score[a]>score[b];};
+    if(allow_ties) std::sort(order.begin(),order.end(),compare);
+    else std::stable_sort(order.begin(),order.end(),compare);
+    if(!allow_ties && top_k<order.size() && score[order[top_k-1]]==score[order[top_k]])
         throw std::invalid_argument("ambiguous top-k boundary");
     float sum=0; for(size_t i=0;i<top_k;++i) sum+=prob[order[i]];
     sum=std::max(sum,6.103515625e-5f);

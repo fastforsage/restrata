@@ -1,0 +1,10 @@
+--- a/terminal/serve/models.py
++++ b/terminal/serve/models.py
+@@ -32,6 +32,7 @@
+     "gemma4": "gemma4",
+     "deepseek4": "deepseek4",
+     "lfm2moe": "lfm2moe",
++    "nemotron_h_moe": "nemotron_h_moe",  # experimental gfx906 prototype only
+     "flint": "flint",
+     "kolibri1": "kolibri1",
+     "laguna": "laguna",

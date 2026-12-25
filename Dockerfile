@@ -70,10 +70,18 @@ RUN set -eux; \
     fi; \
     git apply --check /workspace/poly-granite-tokenizer.patch; \
     git apply /workspace/poly-granite-tokenizer.patch; \
+    git apply --check /workspace/poly-nemotron-tokenizer.patch; \
+    git apply /workspace/poly-nemotron-tokenizer.patch; \
+    git apply --check /workspace/poly-nemotron-chat.patch; \
+    git apply /workspace/poly-nemotron-chat.patch; \
+    git apply --check /workspace/poly-nemotron-stop.patch; \
+    git apply /workspace/poly-nemotron-stop.patch; \
+    git apply --check /workspace/poly-nemotron-registry.patch; \
+    git apply /workspace/poly-nemotron-registry.patch; \
     cp /workspace/poly-granite/granite* /workspace/engine/src/poly/; \
-    cp /workspace/poly-nemotron/nemotron.cpp /workspace/poly-nemotron/nemotron.hpp /workspace/engine/src/poly/; \
+    cp /workspace/poly-nemotron/nemotron.cpp /workspace/poly-nemotron/nemotron.hpp /workspace/poly-nemotron/nemotron_gpu.cu /workspace/poly-nemotron/nemotron_gpu.hpp /workspace/engine/src/poly/; \
     mkdir -p /workspace/engine/src/poly/nemotron_ref; \
-    cp /workspace/poly-nemotron/layout.hpp /workspace/poly-nemotron/weights.hpp /workspace/poly-nemotron/quant_moe.hpp /workspace/poly-nemotron/stream_moe.hpp /workspace/poly-nemotron/ranges.hpp /workspace/engine/src/poly/nemotron_ref/; \
+    cp /workspace/poly-nemotron/layout.hpp /workspace/poly-nemotron/weights.hpp /workspace/poly-nemotron/quant_moe.hpp /workspace/poly-nemotron/stream_moe.hpp /workspace/poly-nemotron/ranges.hpp /workspace/poly-nemotron/failure_latch.hpp /workspace/engine/src/poly/nemotron_ref/; \
     git apply --check /workspace/poly-granite.patch; \
     git apply /workspace/poly-granite.patch
 
@@ -203,7 +211,11 @@ COPY --from=builder /workspace/build-vision-hip/bin/strata-vision-hip /usr/local
 COPY entrypoint.sh /usr/local/bin/restrata-entrypoint
 # Живые данные панели родного веба (встраивается manage.sh web-patch):
 COPY scripts/metrics-writer.py /workspace/metrics-writer.py
-COPY scripts/downloader.py scripts/patch-server-downloads.py /workspace/
+COPY scripts/downloader.py scripts/diagnostic_jobs.py scripts/patch-server-downloads.py /workspace/
+# Read-only synthetic GGUF fixture generator for the explicit web GPU diagnostic.
+COPY dev/nemotron-fixture-run.py dev/test-nemotron-layout-cli.py dev/test-nemotron-layout.py /workspace/restrata-tests/dev/
+COPY engine-reference/nemotron_layout.py /workspace/restrata-tests/engine-reference/
+RUN chmod 0755 /workspace/restrata-tests/dev/nemotron-fixture-run.py
 # Header-only architecture inspection; this does not enable Granite inference.
 COPY engine-reference/granite_layout.py /workspace/granite-layout.py
 # Наблюдатель старта: печатает в docker logs итоговое время до готовности /health

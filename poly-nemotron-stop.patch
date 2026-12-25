@@ -1,14 +1,18 @@
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
-@@ -6764,7 +6764,10 @@
+@@ -6764,7 +6764,14 @@
          self.granite_dbrx = (getattr(tokenizer, "pre", "") == "dbrx" and
                               "<|start_of_role|>" in template_source and "<|end_of_text|>" in template_source)
          if len(im_end) == 1 and not self.granite_dbrx:
 -            self.stop_ids = set(im_end + tokenizer.encode("<|endoftext|>", parse_special=True))
 +            end_text = tokenizer.encode("<|endoftext|>", parse_special=True)
-+            # A tokenizer without this literal encodes it as ordinary pieces;
-+            # those individual IDs are not end-of-generation tokens.
-+            self.stop_ids = set(im_end + (end_text if len(end_text) == 1 else []))
++            if getattr(tokenizer, "pre", "") == "nemotron35":
++                # A missing literal may encode to ordinary vocabulary pieces,
++                # even a single ordinary ID. Only a declared special token is
++                # an end marker; leave other model families unchanged.
++                declared = (getattr(tokenizer, "special_tokens", None) or {}).get("<|endoftext|>")
++                end_text = end_text if len(end_text) == 1 and declared == end_text[0] else []
++            self.stop_ids = set(im_end + end_text)
          else:   # not a ChatML model (GLM): the ids its GGUF names for the end of the text, the turn and the message
              special = getattr(tokenizer, "special_ids", None) or {}
              self.stop_ids = {special[k] for k in ("tokenizer.ggml.eos_token_id", "tokenizer.ggml.eot_token_id",

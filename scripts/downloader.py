@@ -15,6 +15,7 @@
 # но отмена — это отказ от файла: .part удаляется (в т.ч. при ошибке места во время записи).
 # =============================================================================
 import hashlib
+import importlib.util
 import glob
 import json
 import os
@@ -28,6 +29,11 @@ import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+# Load the adjacent module also when this file is imported by the offline tests.
+_diag_spec = importlib.util.spec_from_file_location("restrata_diagnostic_jobs", os.path.join(os.path.dirname(__file__), "diagnostic_jobs.py"))
+_diag_module = importlib.util.module_from_spec(_diag_spec)
+_diag_spec.loader.exec_module(_diag_module)
+DIAGNOSTICS = _diag_module.DiagnosticJobs()
 
 MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
 PORT = int(os.environ.get("DOWNLOADER_PORT", "8091"))
@@ -44,6 +50,7 @@ CHUNK = 1024 * 1024
 WORK_DIR = os.environ.get("WORK_DIR", "/work")
 PACKS_DIR = os.environ.get("PACKS_DIR", "/data/packs")
 TOKENIZER_TOOL = os.environ.get("TOKENIZER_TOOL", "/workspace/terminal/tools/strata_tokenizer.py")
+NEMOTRON_CACHE_LOG = "/data/nvidia-nemotron-3.5-lightning-30b-a3b-q4_0.log"
 
 # Пресеты — зеркало download-model.sh (repo/file/bytes/sha256/min_disk).
 PRESETS = {
@@ -115,16 +122,16 @@ PRESETS = {
              "base": "Qwen3.8-27B (PPLX27B)", "title": "PPLX 27B", "quant": "Q4_K_M",
              "ctx": None, "speed": None, "ru": None, "mtp": None,
              "purpose": "universal"},
-    # Download only until a separately verified nemotron_h_moe backend exists.
+    # Isolated experimental prototype; real inference is not validated.
     "nemotron": {"repo": "ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
                  "file": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf",
                  "bytes": 18898091616,
                  "sha256": "b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b",
                  "min_disk_gb": 21, "size": "18.9 GB",
-                 "note": "Только скачивание: движок Nemotron ещё не реализован; запуск и MI50 не проверены.",
+                 "note": "Экспериментальный запуск: реальные веса и ответы не проверены; возможны ошибки и нехватка памяти.",
                  "base": "NVIDIA Nemotron 3.5 Lightning 30B-A3B", "title": "Nemotron 3.5 Lightning",
                  "quant": "Q4_0", "ctx": None, "speed": None, "ru": None,
-                 "mtp": False, "purpose": "coder-agent", "download_only": True},
+                 "mtp": False, "purpose": "coder-agent", "download_only": False},
     "flint": {"repo": "Xylolabs/flint-v1.1-GGUF",
               "file": "flint-v1.1-Q4_K_M.gguf", "bytes": 24166841600,
               "sha256": "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe",
@@ -285,10 +292,24 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
             if os.path.isfile(cfg_path):
                 with open(cfg_path, encoding="utf-8-sig") as f:
                     cfg = json.load(f)
+                # Migrate only the exact experimental defaults created by the
+                # previous image; never override a user's customized context.
+                old_args = ["--model", dest, "--max-context", "512", "--vram-reserve-mib", "1536",
+                            "--conversation-cache-mib", "0", "--kv", "fp16", "--window", "1",
+                            "--no-draft", "--no-graphs", "--prompt-batch", "1"]
+                if (os.path.basename(dest) == PRESETS["nemotron"]["file"] and
+                    cfg.get("exe") == "/usr/local/bin/strata-poly" and cfg.get("args") == old_args and
+                    cfg.get("env") == {"STRATA_ROUTE_TAIL_SKIP": "0", "RESTRATA_EXPERIMENTAL_NEMOTRON": "1"}):
+                    cfg["args"][3] = "8192"
+                    tmp = cfg_path + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(cfg, f, ensure_ascii=False, indent=2)
+                    os.replace(tmp, cfg_path)
+                    print(f"[downloader] Nemotron default context updated to 8192: {cfg_path}", flush=True)
             else:
                 # Each experimental architecture gets conservative independent
                 # settings instead of inheriting another model's 128K/tuning flags.
-                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "medgemma2", "pplx", "granite4")}
+                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "medgemma2", "pplx", "granite4", "nemotron")}
                 safe_model = safe_files.get(os.path.basename(dest))
                 if safe_model:
                     cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
@@ -296,8 +317,11 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                            "host": "0.0.0.0", "port": int(os.environ.get("STRATA_PORT", "8085")),
                            "args": ["--model", dest, "--max-context", "131072" if safe_model == "gemma4" else "8192",
                                     "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
-                                    "--kv", "fp16" if safe_model in ("gemma4", "medgemma2", "pplx", "granite4") else "q8_0"],
+                                    "--kv", "fp16" if safe_model in ("gemma4", "medgemma2", "pplx", "granite4", "nemotron") else "q8_0"],
                            "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}
+                    if safe_model == "nemotron":
+                        cfg["args"] += ["--window", "1", "--no-draft", "--no-graphs", "--prompt-batch", "1"]
+                        cfg["env"]["RESTRATA_EXPERIMENTAL_NEMOTRON"] = "1"
                     if safe_model == "granite4":
                         cfg["args"] += ["--window", "1", "--no-draft"]
                         cfg["env"]["RESTRATA_EXPERIMENTAL_GRANITE"] = "1"
@@ -607,9 +631,38 @@ class Handler(BaseHTTPRequestHandler):
         self._cors()
         self.end_headers()
 
+    @staticmethod
+    def _nemotron_cache_snapshot():
+        # Only fixed-format engine counters from the preset's fixed log path;
+        # never expose arbitrary model output or a client-selected filename.
+        try:
+            with open(NEMOTRON_CACHE_LOG, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell()-65536))
+                lines = f.read(65536).decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return {"available": False, "note": "default Nemotron engine log unavailable"}
+        pattern = re.compile(r"\[nemotron\] cache_stats tokens=(\d+) hits=(\d+) misses=(\d+) shared_hits=(\d+) shared_misses=(\d+) uploaded_bytes=(\d+)")
+        latest = None
+        for line in lines:
+            match = pattern.fullmatch(line)
+            if match:
+                latest = dict(zip(("tokens", "hits", "misses", "shared_hits", "shared_misses", "uploaded_bytes"),
+                                  (int(x) for x in match.groups())))
+        if latest is None:
+            return {"available": False, "note": "no counters in log tail; written every 16 completed tokens"}
+        return {"available": True, "cumulative": latest,
+                "note": "log snapshot may be stale; counts include prefill and decode since engine load"}
+
     def do_GET(self):
         if not self._authed():
             self._json(401, {"error": {"message": "нужен API-ключ"}})
+            return
+        if self.path.split("?")[0] == "/api/downloads/diagnostics/nemotron-cache":
+            self._json(200, self._nemotron_cache_snapshot())
+            return
+        if self.path.split("?")[0] == "/api/downloads/diagnostics":
+            self._json(200, DIAGNOSTICS.snapshot())
             return
         if self.path.split("?")[0] == "/api/downloads":
             self._json(200, _snapshot())
@@ -627,6 +680,13 @@ class Handler(BaseHTTPRequestHandler):
             spec = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, json.JSONDecodeError):
             self._json(400, {"error": {"message": "bad JSON"}})
+            return
+        if path in ("/api/downloads/diagnostics", "/api/downloads/diagnostics/cancel"):
+            if spec != {}:
+                self._json(400, {"error": {"message": "diagnostics accepts no parameters"}})
+                return
+            ok = DIAGNOSTICS.stop() if path.endswith("/cancel") else DIAGNOSTICS.start()
+            self._json(200 if ok else 409, DIAGNOSTICS.snapshot())
             return
         if path == "/api/downloads/cancel":
             with LOCK:

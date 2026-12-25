@@ -1860,8 +1860,8 @@ for _lang, _values in MODELS_OVERLAY.items():
     _values["dl.preset.medgemma2"] = ("Экспериментально: запуск и изображения на MI50 не проверены; не для прямых клинических решений." if _lang == "ru"
                                       else "Experimental: inference and images on MI50 are unverified; not for direct clinical decisions.")
     _values["dl.purpose.medical"] = "медицина (исследования)" if _lang == "ru" else "medical research"
-    _values["dl.preset.nemotron"] = ("Только скачивание; движок Nemotron ещё не реализован, MI50 не проверена." if _lang == "ru"
-                                     else "Download only; the Nemotron engine is not implemented and MI50 is untested.")
+    _values["dl.preset.nemotron"] = ("Экспериментально: запуск и ответы не проверены, возможны ошибки и нехватка памяти." if _lang == "ru"
+                                     else "Experimental: inference and outputs are unverified; errors and out-of-memory are possible.")
     _values["dl.preset.granite4"] = ("Только скачивание: архитектура Granite не поддерживается текущим движком. Русский не заявлен автором и не проверен."
                                     if _lang == "ru" else
                                     "Download only: this engine does not support Granite. Russian is not listed by the author and remains untested.")

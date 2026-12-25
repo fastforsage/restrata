@@ -93,6 +93,14 @@ def main():
                 break
             except Exception:
                 time.sleep(0.1)
+        # Diagnostic endpoints require auth and cannot accept a command, path or arguments.
+        assert api("GET", "/api/downloads/diagnostics", auth=False)[0] == 401
+        assert api("GET", "/api/downloads/diagnostics/nemotron-cache", auth=False)[0] == 401
+        assert isinstance(api("GET", "/api/downloads/diagnostics/nemotron-cache")[1]["available"], bool)
+        assert api("POST", "/api/downloads/diagnostics", {"command":"id"})[0] == 400
+        assert api("POST", "/api/downloads/diagnostics/cancel", {"path":"/tmp"})[0] == 400
+        assert api("GET", "/api/downloads/diagnostics")[1]["state"] == "idle"
+        print("✓ diagnostics require auth and reject user-selected commands")
         # Invalid or uninstalled projectors are rejected before downloads start.
         for candidate in ("../../bad", "inkling", "qwen36", "ornith-mini", "gemma4"):
             code, _ = api("POST", "/api/downloads", {"projector": candidate})
@@ -137,7 +145,7 @@ def main():
               and pres.get("nemotron", {}).get("file") == "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf"
               and pres.get("nemotron", {}).get("bytes") == 18898091616
               and pres.get("nemotron", {}).get("sha256") == "b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b"
-              and pres.get("nemotron", {}).get("download_only") is True
+              and pres.get("nemotron", {}).get("download_only") is False
               and pres.get("flint", {}).get("purpose") == "coder-agent"
               and pres.get("flint", {}).get("quant") == "Q4_K_M"
               and pres.get("flint", {}).get("repo") == "Xylolabs/flint-v1.1-GGUF"

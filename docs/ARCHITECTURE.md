@@ -1,115 +1,42 @@
 # Архитектура restrata-gfx906
 
-Один Docker-контейнер = LLM-сервер для устаревших AMD GPU (`gfx906`: MI50 / MI60 /
-Radeon VII): HIP-движок `strata-poly`, агентные API, веб-интерфейс с монитором,
-менеджером моделей, качалкой и бенчмарком — всё в одном процессе-стенде.
+## Обзор
 
-## Обзор слоёв
+Restrata — контейнерная сборка [PolyStrata](https://github.com/simplexai-labs/PolyStrata) для AMD gfx906 на ROCm от mixa3607. `Dockerfile` закрепляет PolyStrata на `88dcc0ab182b7d8c4f74eea74d8712d57bbb4d9d`, применяет патчи проекта и собирает `strata-poly` и отдельные CPU/HIP vision-энкодеры. Сборка и smoke в CI не выполняют модель на GPU.
 
-```mermaid
-flowchart TB
-    subgraph Host["Хост (Linux, amdgpu, Docker, Btrfs)"]
-        MODELS[("/models — GGUF-веса<br/>+C, без сжатия")]
-        DATA[("/data — логи, packs/<br/>токенизаторы, профили")]
-        CFG[("/work — конфиги<br/>strata-*.json")]
-    end
-
-    subgraph Container["Контейнер restrata-gfx906"]
-        subgraph Build["Сборка (Dockerfile multi-stage)"]
-            ROCM["ROCm 10.1<br/>mixa3607/ML-gfx906"]
-            POLY["strata-poly (PolyStrata)<br/>+ gfx906-restrata.patch<br/>+ poly-rocblas-gemm.patch"]
-        end
-        ENTRY["entrypoint.sh<br/>токенизатор → strata-auto.json<br/>→ патчи → сервисы"]
-        SERVER["server.py (PolyStrata)<br/>/v1 · /v1/messages · /api/* · /health"]
-        ENGINE["движок strata-poly<br/>--lock-experts --expert-swaps …"]
-        subgraph Web["Веб :8085 (нативный + патч)"]
-            MON["panel.js — Монитор<br/>hero, метрики, эксперты"]
-            MODELS_UI["restrata-models.js — Модели<br/>менеджер + качалка"]
-            BENCH["benchmark.js — Замеры"]
-            I18N["web_i18n_data.py — 10 языков"]
-        end
-        subgraph Services["Сервисы контейнера"]
-            MW["metrics-writer.py<br/>лог → panel-data.js (2 с)"]
-            DL["downloader.py :8091<br/>HF-докачка + регистрация"]
-            PW["patch-server-downloads.py<br/>proxy /api/downloads, delete, done→log"]
-            SW["startup-watcher.py<br/>строка итогового старта"]
-        end
-    end
-
-    CLIENT["Клиенты: Claude Code · Roo/Cline · OpenCode · curl"] --> SERVER
-    SERVER --> ENGINE
-    ENGINE --> DATA
-    ENTRY --> SERVER
-    ENTRY --> MW
-    ENTRY --> DL
-    PW --> SERVER
-    MW -->|"panel-data.js"| MON
-    MW --> BENCH
-    DL --> MODELS
-    MODELS_UI -->|"POST /api/models/load"| SERVER
-    MODELS_UI -->|"/api/downloads (proxy)"| PW
-    MON --> MODELS
-```
-
-## Слои
-
-| Слой | Что это | Где |
-|---|---|---|
-| **База** | Патченный ROCm 10.1 для `gfx906` (wave64, Vega 20) | образ `mixa3607/rocm-gfx906:10.1-complete` |
-| **Движок** | `strata-poly` — гибридная раскладка MoE: горячие эксперты в HBM2, остальные `mlock` в RAM, MTP-драфт | `Dockerfile` + `gfx906-restrata.patch` + `poly-rocblas-gemm.patch` + `poly-tuning.patch` |
-| **Сервер** | `server.py` (PolyStrata): OpenAI `/v1/chat/completions`, Anthropic `/v1/messages`, `/api/models*`, `/api-monitor`, `/health` | апстрим `simplexai-labs/PolyStrata` + патчи `scripts/patch-server-downloads.py` |
-| **Старт** | `entrypoint.sh`: выбор модели (`STRATA_MODEL`), извлечение токенизатора, генерация `strata-auto.json`, запуск патчей и сервисов | `entrypoint.sh` |
-| **Веб** | Нативный интерфейс + инъекции: Монитор (`panel.js`), Модели с качалкой (`restrata-models.js`), Замеры (`benchmark.js`), локализация | `scripts/patch-native-web.py`, `scripts/*.js`, `scripts/web_i18n_data.py` |
-| **Сервисы** | `metrics-writer` (метрики из лога каждые 2 с), `downloader` (HF-докачка, loopback `:8091`), `startup-watcher` (итог старта в лог) | `scripts/*.py` |
-| **Оркестрация** | `install.sh` (под ключ), `manage.sh` (status/test/switch/logs…), `download-model.sh`, `ab-prefill.sh`, `poly-tune.sh`, `setup-hugepages.sh` | корень репозитория |
-
-## Потоки данных
-
-**Запрос генерации**
 ```text
-клиент → :8085 server.py → движок strata-poly (VRAM+RAM, 0 Б/с диска) → ответ
-                └→ /data/strata.log (done-строки дублирует патчер done→log)
-                        └→ metrics-writer → panel-data.js → панель «Монитор»
+браузер / клиент → :8085 PolyStrata server.py → strata-poly → GPU / RAM / отображённый GGUF
+                            ├─ /api/models*        переключение зарегистрированных моделей
+                            ├─ /api/downloads* → downloader на 127.0.0.1:8091
+                            └─ веб → Monitor / Models / Benchmark
+                                     ↑ metrics-writer и лог движка
 ```
 
-**Скачивание модели**
-```text
-веб «Скачать модель» → POST /api/downloads (прокси) → downloader.py :8091
-    → .gguf в /models (потоково, +C) → _ensure_model_config:
-      /work/strata-<slug>.json + токенизатор → модель появляется в /api/models
-    → веб: кнопка «Загрузить» → POST /api/models/load → переключение без рестарта
-```
+Сервер предоставляет OpenAI-совместимый Chat Completions и Anthropic Messages; конкретные возможности, включая tools и vision, зависят от модели и версии. Не выставляйте API в интернет с ключом по умолчанию; `.env.example` использует `0.0.0.0` и `1234`. См. [INSTALL.md](../INSTALL.md).
 
-**Переключение модели**
-```text
-./manage.sh switch <пресет> → download-model.sh → .env (STRATA_MODEL)
-    → restart → entrypoint: токенизатор + strata-auto.json → сервер поднимается
-```
+## Компоненты
 
-## Хранилище
-
-| Том | Содержимое | Примечание |
-|---|---|---|
-| `/models` | `.gguf`-веса | Btrfs `+C` (NODATACOW) — веса никогда не сжимаются и не CoW-ятся |
-| `/data` | `strata.log`, `packs/<slug>/` (токенизатор, expert-profile) | логи переживают рестарты |
-| `/work` | `strata-*.json` — по конфигу на модель | «модель = конфиг»: `discover()` сканирует только их |
-
-## Контракты окружения (ключевые)
-
-| Переменная | Назначение |
+| Компонент | Функция |
 |---|---|
-| `STRATA_MODEL` | путь к активной модели (`/models/*.gguf`) |
-| `STRATA_API_TOKEN` | ключ API (дефолт `1234`; пусто — без ключа) |
-| `STRATA_EXTRA_ARGS` | доп. аргументы движка (сейчас `--lock-experts --expert-swaps 16`) |
-| `STREAM_STAGE=1` | стадийный стриминг (принят A/B, busy 97–99 %) |
-| `ROUTE_TAIL_SKIP=7` | глубина хвоста маршрутизации (принят A/B) |
-| `STRATA_CONTEXT`, `STRATA_KV`, `STRATA_VRAM_RESERVE_MIB` | контекст, KV-квант, резерв VRAM |
-| `STRATA_LOG` | файл лога для счётчиков панели |
+| `Dockerfile`, `gfx906-restrata.patch`, `poly-*.patch` | Сборка закреплённого движка с HIP/gfx906 и экспериментальными адаптерами. Наличие класса не подтверждает корректность модели. |
+| `docker-compose.run.yml`, `entrypoint.sh` | Томы, устройства, переменные и bootstrap. Compose по умолчанию использует `fastforsage/restrata-gfx906:latest`. |
+| `scripts/patch-native-web.py`, `panel.js`, `restrata-models.js`, `benchmark.js`, `model-diagnostics.js` | Встроенные UI, локализация, управление моделями и отчёты. Образ содержит UI; хостовый `docker-compose.web.yml` — только opt-in legacy override, может скрыть новые файлы образа. |
+| `scripts/downloader.py` | Загрузка GGUF, регистрация конфигов и tokenizer, фиксированные диагностические endpoints; внутренний loopback. `/api/downloads*` проксируется основным сервером с его авторизацией. |
+| `scripts/diagnostic_jobs.py` | Одна очередь фиксированных синтетических GPU-команд с таймаутом, отменой и ограниченным логом. Произвольные команды от клиента не принимаются. |
+| `scripts/metrics-writer.py` | Снимки ресурсов/метрик для панели. Снимок не является пиком и может устареть. |
+| `poly-nemotron/`, `engine-reference/` | Экспериментальные проверка формата, GPU MoE-кэш, CPU reference и opt-in адаптер Nemotron; [план](NEMOTRON-PLAN.md). |
 
-## Принципы
+## Данные и безопасность
 
-1. **Ноль чтений с диска при генерации** — веса в RAM/VRAM, `mlock` против вытеснения.
-2. **Один контейнер** — сервер, веб, сервисы и патчи запускает `entrypoint.sh`.
-3. **Патчи поверх апстрима, не вилки** — правки в виде `scripts/patch-*.py`, применяемых при старте.
-4. **Наблюдаемость из лога** — панель читает `/data/strata.log`, не лезет в движок.
-5. **Честные замеры** — A/B только с env-подтверждением; непроверенное не попадает в «Проверенные модели».
+- `/models` — GGUF, `/data` — логи и пакеты tokenizer, `/work` — `strata-*.json`; на хосте соответствуют `MODELS_DIR`, `DATA_DIR`, `CONFIGS_DIR`. Данные обычно переживают пересоздание контейнера.
+- Downloader проверяет токен; proxy сохраняет ту же точку входа. API/логи могут содержать личный текст. Перед передачей отчёта проверяйте его содержание. Не добавляйте ключи или личные данные в репозиторий.
+- Btrfs `+C` применяется к пустым каталогам до записи файлов и зависит от файловой системы; см. [INSTALL.md](../INSTALL.md). Нельзя гарантировать отсутствие чтения с диска для любого `mmap`, кэша или модели.
+- Нехватка VRAM/RAM, работа других процессов, swap и файловый кэш влияют на результат. Проверяйте фактическое состояние и не путайте теоретические payload с пиковым потреблением.
+
+## Путь Nemotron
+
+Opt-in адаптер проверяет форму и типы весов, исполняет Mamba, attention и отдельный ReLU² MoE; generic SwiGLU MoE для этой архитектуры не используется. В прототипе MoE-роутинг выполняется на CPU, выбранные эксперты копируются в ограниченный GPU-кэш синхронно; при свободной памяти допустимо до 512 routed/23 shared слотов. Один токен prefill, fp16 KV, без graph/MTP; дефолтный контекст 8192. Это эксперимент, а не гарантированная раскладка всех весов или приёмка 8K. Если слой завершился ошибкой, latch запрещает дальнейшее использование: требуется выгрузить модель, поскольку откат состояния не доказан. Детали ограничений и пользовательских отчётов — в [NEMOTRON-PLAN.md](NEMOTRON-PLAN.md).
+
+## Сборка и публикация
+
+`./build.sh` собирает образ локально. При push в `main`/`master` workflow с секретами публикует `latest` и SHA-тег; обычный push в `arena/*` публикует только результаты CI. Явный diagnostic dispatch ветки публикует `webdiag-<sha>` и не меняет `latest`. `./manage.sh` использует Compose по умолчанию; произвольный `docker compose -f ... -f override.yml` управляется отдельной командой и может указывать другой образ. Проверяйте реальный тег контейнера и результаты конкретного workflow.

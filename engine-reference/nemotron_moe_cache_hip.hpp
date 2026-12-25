@@ -25,6 +25,7 @@ class CachedMoe {
     std::array<int,23> shared_layers_{};  // -1 is empty
     std::array<size_t,23> shared_order_{}; // least to most recent
     size_t active_shared_=0;
+    size_t hits_=0, misses_=0, shared_hits_=0, shared_misses_=0, uploaded_=0;
     std::array<ExpertView,6> selected_{};
 public:
     explicit CachedMoe(size_t slots,size_t shared_slots=1)
@@ -38,6 +39,11 @@ public:
     CachedMoe(const CachedMoe&)=delete;
     CachedMoe& operator=(const CachedMoe&)=delete;
     size_t bytes() const { return buffer_ ? shared_capacity_*kShared+capacity_*kExpert : 0; }
+    size_t hits() const { return hits_; }
+    size_t misses() const { return misses_; }
+    size_t shared_hits() const { return shared_hits_; }
+    size_t shared_misses() const { return shared_misses_; }
+    size_t uploaded() const { return uploaded_; }
     hipError_t allocate() {
         if(buffer_ || poisoned_) return hipErrorInvalidValue;
         void* p=nullptr; auto err=hipMalloc(&p,shared_capacity_*kShared+capacity_*kExpert);
@@ -94,6 +100,11 @@ public:
             }
             if(err!=hipSuccess) { policy_.finish(false); shared_layers_.fill(-1); poisoned_=true; return err; }
             policy_.finish(true);
+            if(shared_upload) { ++shared_misses_; uploaded_+=kShared; }
+            else ++shared_hits_;
+            for(const auto& pick:placement) {
+                if(pick.upload) { ++misses_; uploaded_+=kExpert; } else ++hits_;
+            }
             shared_layers_[shared_slot]=layer;
             auto first=shared_order_.begin(), last=first+shared_capacity_;
             auto it=std::find(first,last,shared_slot);
@@ -104,6 +115,18 @@ public:
         } catch(const std::bad_alloc&) { return hipErrorOutOfMemory; }
           catch(const std::invalid_argument&) { return hipErrorInvalidValue; }
           catch(const std::logic_error&) { poisoned_=true; return hipErrorUnknown; }
+    }
+    // Preferred boundary for GGUF-backed callers: do not dereference the
+    // plan's identity pointer; validate against the explicit live view. The
+    // unchecked stage() remains for synthetic/custom-buffer diagnostics.
+    hipError_t stage_checked(const restrata::nemotron::WeightsView& w,
+                             const restrata::nemotron::MoePlan& plan) {
+        ready_=false;
+        try {
+            if(!restrata::nemotron::plan_matches_weights(plan,w)) return hipErrorInvalidValue;
+            return stage(plan);
+        } catch(const std::bad_alloc&) { return hipErrorOutOfMemory; }
+          catch(const std::exception&) { return hipErrorInvalidValue; }
     }
     // The output and scratch buffers are distinct, valid device ranges. Any
     // failure or non-finite result poisons this object; no retry or reuse is

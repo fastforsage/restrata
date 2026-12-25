@@ -22,20 +22,27 @@ with tempfile.TemporaryDirectory() as t:
     sys.path[:0]=[str(tmp/'terminal'),str(tmp/'terminal/tools')]
     from serve.server import Service
     class Tok:
-        pre='nemotron35'; control_tokens=[]; special_ids={}
-        def __init__(self,end): self.end=end
+        control_tokens=[]; special_ids={}
+        def __init__(self,end,pre,declared):
+            self.end=end; self.pre=pre
+            self.special_tokens={} if declared is None else {'<|endoftext|>':declared}
         def encode(self,s,parse_special=False):
             if s=='<|im_end|>': return [11]
             if s=='<|endoftext|>': return self.end
             return [20,21]
-    def get(end):
+    def get(end,pre='nemotron35',declared=None):
         s=Service.__new__(Service); s.engine=SimpleNamespace(); s.template=SimpleNamespace(source='')
         s._prompt_cache_lock=threading.Lock(); s._exact_prompt_cache=collections.OrderedDict()
         s._render_inc_cache=collections.OrderedDict(); s._tpl_const_cache={}
         s._sync_tail_effort_ids=lambda:None
-        s._read_tokenizer(Tok(end)); return s
+        s._read_tokenizer(Tok(end,pre,declared)); return s
     assert get([123,124,125]).stop_ids=={11}
     assert get([]).stop_ids=={11}
-    assert get([1]).stop_ids=={1,11}
-    assert get([1]).engine.eos_ids==frozenset((1,11))
-print('Candidate stop guard: absent or fragmented end-of-text cannot add ordinary IDs; real GGUF untested')
+    assert get([1]).stop_ids=={11}  # one ordinary vocabulary ID is not proof of special-token status
+    assert get([1],declared=2).stop_ids=={11}
+    assert get([1],declared=1).stop_ids=={1,11}
+    assert get([1],declared=1).engine.eos_ids==frozenset((1,11))
+    # No behavior change to other tokenizer families, even for fragments.
+    assert get([123,124,125],pre='qwen35').stop_ids=={11,123,124,125}
+    assert get([1],pre='qwen35').stop_ids=={1,11}
+print('Candidate stop guard: Nemotron requires a registered special end token; other families unchanged; real GGUF untested')

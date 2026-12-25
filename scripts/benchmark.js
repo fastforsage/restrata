@@ -157,7 +157,7 @@
   }
 
   function setBusy(on) {
-    ["bench-short", "bench-long", "bench-quality", "bench-intelligence"].forEach(function (id) {
+    ["bench-short", "bench-long", "bench-quality", "bench-intelligence", "bench-all"].forEach(function (id) {
       var b = el(id);
       if (b) b.disabled = !!on;
     });
@@ -259,19 +259,24 @@
     copied: "Report copied", fail: "Could not copy: select the report manually"
   };
   function qualityText(id, text) { var x = el(id); if (x) x.textContent = text; }
-  async function qualityModel() {
+  async function qualityModel(nemotronOnly) {
     try {
       var r = await fetch("/api/models", { cache: "no-store", headers: { Authorization: "Bearer " + apiKey() } });
       if (!r.ok) return null;
       var d = await r.json();
       var active = (d.models || []).find(function (m) { return m.current; });
-      return active ? String(active.id || active.display_name || "") : (typeof d.current === "string" ? d.current : null);
+      // "current" is just the selected configuration; an unloaded model can
+      // auto-start when probed. Never load or switch a model in diagnostics.
+      if (!active || active.status !== "loaded") return null;
+      if (nemotronOnly && active.backend !== "nemotron_h_moe") return null;
+      return String(active.id || active.display_name || "") || null;
     } catch (e) { return null; }
   }
   async function qualityProbe(test, model, signal) {
     var body = { messages: test.messages, temperature: 0, max_tokens: test.maxTokens || 600 };
     if (model) body.model = model;
     if (test.tools) { body.tools = test.tools; body.tool_choice = "auto"; }
+    if (test.chatTemplateKwargs) body.chat_template_kwargs = test.chatTemplateKwargs;
     if (test.stream) body.stream = true;
     var started = performance.now();
     var ctl = new AbortController();
@@ -283,11 +288,11 @@
       if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0, 600));
       if (test.stream) {
         if (!r.body || !r.body.getReader) throw new Error("streaming response body unavailable");
-        var reader = r.body.getReader(), decoder = new TextDecoder(), buffer = "", full = "", finish = null, doneMarker = false;
+        var reader = r.body.getReader(), decoder = new TextDecoder(), buffer = "", full = "", reasoning = "", usage = {}, finish = null, doneMarker = false;
         while (true) {
           var chunk = await reader.read();
           buffer += decoder.decode(chunk.value || new Uint8Array(), {stream:!chunk.done});
-          if (buffer.length > 1000000 || full.length > 100000) throw new Error("stream too large");
+          if (buffer.length > 1000000 || full.length > 100000 || reasoning.length > 100000) throw new Error("stream too large");
           var lines = buffer.split(/\r?\n/); buffer = lines.pop();
           for (var i = 0; i < lines.length; i++) {
             var line = lines[i]; if (!line.startsWith("data:")) continue;
@@ -295,13 +300,16 @@
             if (payload === "[DONE]") { doneMarker = true; continue; }
             if (!payload) continue;
             var event = JSON.parse(payload), c = event.choices && event.choices[0];
+            if (event.error) throw new Error("Stream error: " + String(event.error.message || "unknown error"));
             if (c && c.delta && typeof c.delta.content === "string") full += c.delta.content;
+            if (c && c.delta && typeof c.delta.reasoning_content === "string") reasoning += c.delta.reasoning_content;
+            if (event.usage) usage = event.usage;
             if (c && c.finish_reason) finish = c.finish_reason;
           }
           if (chunk.done) break;
         }
         if (!doneMarker) throw new Error("stream ended without [DONE]");
-        return {seconds:(performance.now() - started) / 1000, usage:{}, finish:finish, content:full, tool_calls:[], stream_done:true};
+        return {seconds:(performance.now() - started) / 1000, usage:usage, finish:finish, content:full, reasoning:reasoning || null, tool_calls:[], stream_done:true};
       }
       var text = await r.text();
       var data = JSON.parse(text), choice = data.choices && data.choices[0];
@@ -324,6 +332,29 @@
       vmlck_gib: st.vmlck_gib == null ? null : st.vmlck_gib,
       vmswap_gib: st.vmswap_gib == null ? null : st.vmswap_gib});
   }
+  async function nemotronTemplateInfo() {
+    try {
+      var r = await fetch("/props", {cache:"no-store", headers:{Authorization:"Bearer " + apiKey()}});
+      if (!r.ok) return "props HTTP " + r.status;
+      var d = await r.json(), source = d.chat_template;
+      var result = {context:d.default_generation_settings && d.default_generation_settings.n_ctx,
+        has_template:typeof source === "string" && source.length > 0,
+        enable_thinking:typeof source === "string" && source.includes("enable_thinking"),
+        truncate_history_thinking:typeof source === "string" && source.includes("truncate_history_thinking")};
+      if (result.has_template && window.crypto && window.crypto.subtle && typeof TextEncoder !== "undefined") {
+        var hash = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+        result.sha256 = Array.from(new Uint8Array(hash)).map(function(b){return b.toString(16).padStart(2,"0");}).join("");
+        result.matches_pinned_reference = result.sha256 === "58933db77d3099b4f78c55a38347a72e1ea05b97d6bd8f38775303dc0194e0a9";
+      } else result.sha256 = "unavailable";
+      return JSON.stringify(result);
+    } catch(e) { return "unavailable: " + (e.message || e); }
+  }
+  async function nemotronCacheInfo() {
+    try {
+      var r=await fetch("/api/downloads/diagnostics/nemotron-cache", {cache:"no-store", headers:{Authorization:"Bearer " + apiKey()}});
+      return r.ok ? JSON.stringify(await r.json()) : "HTTP " + r.status;
+    } catch(e) { return "unavailable: " + (e.message || e); }
+  }
   var diagnosticController = null;
   async function runDiagnostic(mode) {
     if (busy) return;
@@ -338,8 +369,12 @@
     if (output) output.value = "";
     try {
       var before = await qualityMemory();
-      var report = await diag.run(mode, {probe:qualityProbe, currentModel:qualityModel, signal:diagnosticController.signal,
-        progress:function (n, total, name) { qualityText(prefix + "-status", n + "/" + total + ": " + name); }});
+      var report = await diag.run(mode, {probe:qualityProbe, currentModel:function () { return qualityModel(false); }, signal:diagnosticController.signal,
+        progress:function (n, total, name) { qualityText(prefix + "-status", n + "/" + total + ": " + name); },
+        onUpdate:function (partial) {
+          if (output) output.value = diag.format(partial) + "\n\nПамять до (снимок, не пик): " + before;
+          if (copy && partial.rows.length) copy.disabled = false;
+        }});
       var after = await qualityMemory();
       if (output) output.value = diag.format(report) + "\n\nПамять до (снимок, не пик): " + before + "\nПамять после (снимок, не пик): " + after;
       qualityText(prefix + "-status", report.cancelled ? "Остановлено" : report.changed ? "Модель изменилась — проверка остановлена" : "Готово. Проверьте отчёт.");
@@ -347,6 +382,86 @@
     } catch (e) { qualityText(prefix + "-status", "Ошибка: " + (e && e.message || e)); }
     finally { diagnosticController = null; if (stop) stop.disabled = true; busy = false; setBusy(false); }
   }
+  var allController = null, allOwnsGpuJob = false;
+  async function gpuDiagnostic(method, cancel) {
+    var r = await fetch("/api/downloads/diagnostics" + (cancel ? "/cancel" : ""), {
+      method:method, headers:{Authorization:"Bearer " + apiKey(), "Content-Type":"application/json"}
+    });
+    if (!r.ok) {
+      var body = "";
+      try { body = (await r.text()).slice(0, 1200); } catch (_) {}
+      throw new Error("GPU diagnostics HTTP " + r.status + (body ? ": " + body : ""));
+    }
+    return r.json();
+  }
+  async function runAll() {
+    if (busy) return;
+    var out = el("bench-all-report"), copy = el("bench-all-copy"), stop = el("bench-all-stop");
+    var sections = ["ReStrata — полная диагностика", "Начало (UTC): " + new Date().toISOString()];
+    function show() { if (out) out.value = sections.join("\n\n"); if (copy) copy.disabled = false; }
+    busy = true; setBusy(true); allController = new AbortController(); allOwnsGpuJob = false;
+    if (stop) stop.disabled = false;
+    show();
+    try {
+      sections[1] += "\nПамять до (снимок, не пик): " + await qualityMemory(); show();
+      qualityText("bench-all-status", "Синтетические GPU-тесты…");
+      try {
+        var started = await gpuDiagnostic("POST", false); allOwnsGpuJob = true;
+        sections[2] = "GPU:\n" + (started.log || "Задание запущено; ожидаем журнал."); show();
+        if (allController.signal.aborted) await gpuDiagnostic("POST", true);
+        var gpu;
+        do {
+          gpu = await gpuDiagnostic("GET", false);
+          sections[2] = "GPU:\n" + gpu.log; show();
+          if (gpu.state === "running") await new Promise(function(resolve) { setTimeout(resolve, 700); });
+        } while (gpu.state === "running");
+        allOwnsGpuJob = false;
+        if (gpu.state !== "finished") sections.push("GPU: " + gpu.state);
+      } catch (e) {
+        sections[2] = (sections[2] || "GPU:") + "\nERROR — " + (e.message || e);
+        if (allOwnsGpuJob) {
+          try { await gpuDiagnostic("POST", true); sections[2] += "\nЗапрошена остановка GPU-теста."; }
+          catch (_) { sections[2] += "\nОстановка не подтверждена; действует серверный таймаут."; }
+          allOwnsGpuJob = false;
+        }
+        show();
+      }
+      if (!allController.signal.aborted) {
+        if (await qualityModel(true)) { sections.push("Chat template и контекст: " + await nemotronTemplateInfo()); show(); }
+        for (var mode of ["diagnostic", "intelligence"]) {
+          if (allController.signal.aborted) break;
+          var idx = sections.length;
+          qualityText("bench-all-status", mode === "diagnostic" ? "Проверка API модели…" : "Мини-тест рассуждения…");
+          try {
+            var report = await window.RestrataDiagnostics.run(mode, {
+              probe:qualityProbe, currentModel:function () { return qualityModel(true); }, signal:allController.signal,
+              progress:function(n, total, name) { qualityText("bench-all-status", n + "/" + total + ": " + name); },
+              onUpdate:function(partial) { sections[idx] = window.RestrataDiagnostics.format(partial); show(); }
+            });
+            sections[idx] = window.RestrataDiagnostics.format(report); show();
+            if (report.changed || report.cancelled || report.failure_latched) {
+              if (report.failure_latched) { sections.push("SKIP остальные проверки: Nemotron требует выгрузки после ошибки слоя."); show(); }
+              break;
+            }
+          } catch(e) {
+            sections[idx] = "SKIP " + mode + ": Nemotron не загружена или недоступна; другие модели не запускаются. " + (e.message || e);
+            show();
+            // Both checks need the same loaded Nemotron; avoid trying another model.
+            break;
+          }
+        }
+      }
+      if (await qualityModel(true)) sections.push("Nemotron cache (снимок счётчиков): " + await nemotronCacheInfo());
+      sections.push("Память после (снимок, не пик): " + await qualityMemory());
+      sections.push(allController.signal.aborted ? "ОСТАНОВЛЕНО" : "Завершено (UTC): " + new Date().toISOString());
+      show(); qualityText("bench-all-status", allController.signal.aborted ? "Остановлено" : "Готово. Проверьте отчёт и статусы SKIP/ERROR.");
+    } finally { allController = null; allOwnsGpuJob = false; if (stop) stop.disabled = true; busy = false; setBusy(false); }
+  }
+  function stopAll() {
+    if (allController) allController.abort();
+    if (allOwnsGpuJob) gpuDiagnostic("POST", true).catch(function(e) { qualityText("bench-all-status", "Не удалось остановить GPU-тест: " + e.message); });
+  }
+
   async function copyReport(prefix) {
     var out = el(prefix + "-report");
     if (!out || !out.value) return;
@@ -375,6 +490,10 @@
     ["bench-quality-stop", "bench-intelligence-stop"].forEach(function (id) {
       var b = el(id); if (b) b.onclick = function () { if (diagnosticController) diagnosticController.abort(); };
     });
+    var all = el("bench-all"), allStop = el("bench-all-stop"), allCopy = el("bench-all-copy");
+    if (all) all.onclick = runAll;
+    if (allStop) allStop.onclick = stopAll;
+    if (allCopy) allCopy.onclick = function () { return copyReport("bench-all"); };
     bShort.onclick = function () { run("short"); };
     bLong.onclick = function () { run("long"); };
     bCopy.onclick = copyAll;
