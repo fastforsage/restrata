@@ -152,7 +152,7 @@ def main():
               and pres.get("flint", {}).get("bytes") == 24166841600
               and pres.get("flint", {}).get("sha256") == "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe"
               and pres.get("inkling", {}).get("file") == "Inkling-2-Mini-IQ4_NL.gguf"
-              and pres.get("inkling-codingagent-q4", {}).get("download_only") is True
+              and pres.get("inkling-codingagent-q4", {}).get("download_only") is False
               and pres.get("inkling-codingagent-q4", {}).get("bytes") == 17629759456
               and pres.get("inkling-codingagent-q4", {}).get("sha256") == "b4ac7c6bd290354b46f5da20f18deab305b95d345f35b741463d6b85e60252ed"
               and not pres.get("granite4", {}).get("download_only")

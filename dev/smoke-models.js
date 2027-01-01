@@ -67,6 +67,7 @@ let PAYLOAD = { current: "m1", models: [
     path: "/models/Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf", config: "/work/strata-ornith.json", backend: "qwen4exp" },
   { id: "m2", display_name: "Broken 1B", status: "unavailable", problem: "no engine here runs a 'gguf' model",
     path: "/models/flint-v1.1-Q4_K_M.gguf", config: "/work/strata-broken.json" },
+  { id: "ink-agent", display_name: "Inkling CodingAgent Q4", status: "available", path: "/models/Inkling-2-Mini-Abliterated-ShortThink-V2.1-CodingAgent-UD-Q4_K_XL.gguf", backend: "inkling2" },
   { id: "nemotron", display_name: "Nemotron", status: "available", path: "/models/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf", backend: "nemotron_h_moe" },
   { id: "hidden", display_name: "HIDDEN MODEL", status: "available", path: "/models/unwanted.gguf" },
   { id: "m3", display_name: "Qwen 8B", status: "available",
@@ -78,7 +79,7 @@ let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, p
     note:"Экспериментально: русский язык и работа на MI50 не проверены", title:"LeanQwen 35B A3B", base:"Qwen4-35B-A3B", quant:"Q4_K_M", ctx:null, speed:null, ru:null, mtp:null, purpose:"coder-agent", exists:true, projector:{exists:false, bytes:902822144, experimental:true} },
   flint: { title: "Flint v1.1", file: "flint-v1.1-Q4_K_M.gguf", exists: true },
   medgemma2: { title: "MedGemma 2 26B-A4B", file: "medgemma-2-26B-A4B-it-Q6_K.gguf", exists: true, projector: {exists:false, bytes:1194828000}, download_only: false },
-  "inkling-codingagent-q4": { title: "Inkling CodingAgent Q4", file: "Inkling-2-Mini-Abliterated-ShortThink-V2.1-CodingAgent-UD-Q4_K_XL.gguf", exists: true, download_only: true },
+  "inkling-codingagent-q4": { title: "Inkling CodingAgent Q4", file: "Inkling-2-Mini-Abliterated-ShortThink-V2.1-CodingAgent-UD-Q4_K_XL.gguf", exists: true, download_only: false },
   nemotron: { title: "Nemotron 3.5 Lightning", file: "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf", exists: true, download_only: false },
   unused: { title: "Unused", file: "unused.gguf", exists: false },
   granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Экспериментально", exists: true, download_only: false },
@@ -178,8 +179,8 @@ global.fetch = async (u, opts) => {
   const medRow = (chips.match(/<tr data-preset="medgemma2"[^>]*>[\s\S]*?<\/tr>/) || [""])[0];
   if (!medRow.includes("MedGemma 2") || !medRow.includes('data-dl-vision="medgemma2"')) { console.log("✗ MedGemma preset/projector missing"); bad++; }
   const inkRow = (chips.match(/<tr data-preset="inkling-codingagent-q4"[^>]*>[\s\S]*?<\/tr>/) || [""])[0];
-  if (!inkRow.includes("Inkling CodingAgent Q4") || !inkRow.includes("Download only") || inkRow.includes('data-dl-load=')) {
-    console.log("✗ Inkling CodingAgent Q4 must be visible, download-only and not loadable"); bad++;
+  if (!inkRow.includes("Inkling CodingAgent Q4") || !inkRow.includes('data-dl-load="inkling-codingagent-q4"') || !html.includes('Inkling CodingAgent Q4')) {
+    console.log("✗ Inkling CodingAgent Q4 must be visible and loadable"); bad++;
   }
   const nemotronRow = (chips.match(/<tr data-preset="nemotron"[^>]*>[\s\S]*?<\/tr>/) || [""])[0];
   const nemotronOk = nemotronRow.includes("Nemotron 3.5 Lightning") && nemotronRow.includes('data-dl-load="nemotron"');

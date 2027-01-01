@@ -61,14 +61,26 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(cfg['args'][1], str(self.model))
         self.assertEqual(cfg['args'][3], str(Path(dl.PACKS_DIR) / self.slug / 'expert-profile.txt'))
 
-    def test_inkling_codingagent_download_only_never_registers(self):
+    def test_inkling_codingagent_independent_config_and_existing_preserved(self):
+        self.fake_tool()
         model = self.root / dl.PRESETS['inkling-codingagent-q4']['file']
         model.write_bytes(b'GGUF')
-        dl._ensure_model_config(str(model))
-        dl._ensure_model_config(str(model))
         cfg_path = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json"
-        self.assertFalse(cfg_path.exists())
-        self.assertFalse(dl._TOK_RUNNING)
+        dl._ensure_model_config(str(model))
+        self.wait()
+        cfg = json.loads(cfg_path.read_text())
+        self.assertEqual(cfg['exe'], '/usr/local/bin/strata-poly')
+        self.assertEqual(cfg['args'][1], str(model))
+        self.assertEqual(cfg['args'][cfg['args'].index('--max-context') + 1], '8192')
+        self.assertEqual(cfg['args'][cfg['args'].index('--kv') + 1], 'q8_0')
+        self.assertIn('--no-draft', cfg['args'])
+        self.assertNotIn('custom', cfg)
+        self.assertTrue((Path(cfg['tokenizer']) / 'vocab.json').is_file())
+        cfg['args'][cfg['args'].index('--max-context') + 1] = '16384'
+        cfg_path.write_text(json.dumps(cfg))
+        dl._ensure_model_config(str(model))
+        self.wait()
+        self.assertEqual(json.loads(cfg_path.read_text())['args'], cfg['args'])
 
     def test_nemotron_registers_experimental_scoped_config(self):
         self.fake_tool()

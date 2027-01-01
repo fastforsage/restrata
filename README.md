@@ -23,7 +23,7 @@
 
 ### Inkling 2 Mini CodingAgent для OpenCode
 
-[Скачать V2.1 CodingAgent UD-Q4_K_XL (17,63 ГБ)](https://huggingface.co/Private-AI-US/Inkling-2-Mini-Abliterated-ShortThink-V2-CodingAgent-GGUF/resolve/main/Inkling-2-Mini-Abliterated-ShortThink-V2.1-CodingAgent-UD-Q4_K_XL.gguf) · [карточка модели](https://huggingface.co/Private-AI-US/Inkling-2-Mini-Abliterated-ShortThink-V2-CodingAgent-GGUF). Это готовый агентский файнтюн со сниженной склонностью к отказам; отдельная LoRA не нужна. В веб-каталоге он обозначен как **только скачивание**: формат NVFP4, работа на gfx906 и структурированные вызовы инструментов в ReStrata ещё не проверены. На 16 ГБ VRAM все веса не поместятся; нужны RAM и проверка размещения. Указанная автором скорость на другом стенде не является результатом ReStrata.
+[Скачать V2.1 CodingAgent UD-Q4_K_XL (17,63 ГБ)](https://huggingface.co/Private-AI-US/Inkling-2-Mini-Abliterated-ShortThink-V2-CodingAgent-GGUF/resolve/main/Inkling-2-Mini-Abliterated-ShortThink-V2.1-CodingAgent-UD-Q4_K_XL.gguf) · [карточка модели](https://huggingface.co/Private-AI-US/Inkling-2-Mini-Abliterated-ShortThink-V2-CodingAgent-GGUF). Это готовый агентский файнтюн со сниженной склонностью к отказам; отдельная LoRA не нужна. Пользователь сообщил, что модель работает и проверена. Она доступна во вкладке «Модели» для скачивания и загрузки; по умолчанию создаётся отдельный конфиг с контекстом 8192 и KV `q8_0`. На 16 ГБ VRAM все веса не поместятся, поэтому требуется системная RAM.
 
 Подробнее о поддержке и ограничениях — [адаптеры моделей](docs/MODEL-ADAPTERS.md), [план Nemotron](docs/NEMOTRON-PLAN.md) и [дорожная карта](docs/ROADMAP.md). Для Nemotron данные о скорости и корректности полного инференса пока не являются приёмочными.
 
