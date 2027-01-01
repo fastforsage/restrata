@@ -349,6 +349,12 @@
     else if (c.key === "purpose") v = p.purpose ? tr("dl.purpose." + p.purpose, p.purpose) : "—";
     return esc(String(v));
   }
+  function directGgufUrl(p) {
+    var repo = String((p && p.repo) || ""), file = String((p && p.file) || "");
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(repo) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]*\.gguf$/i.test(file)) return "";
+    return "https://huggingface.co/" + repo + "/resolve/main/" + encodeURIComponent(file);
+  }
   function renderPresets(presets) {
     DL_PRESETS = presets || null;
     var box = document.getElementById("dl-presets");
@@ -384,6 +390,10 @@
              + (p.download_only ? "" : '<span class="m-chip dl-model-status">' + esc(state) + "</span>")
              + (!p.download_only && canLoad ? '<button type="button" class="st-btn dl-load" data-dl-load="' + esc(name) + '">'
              + esc(tr("models.load", "Load")) + "</button>" : "") : '<span class="m-chip">' + esc(tr("dl.notdownloaded", langOf() === "ru" ? "не скачана" : "not downloaded")) + "</span>")
+        + (!p.exists ? '<button type="button" class="st-btn dl-download" data-dl-start="' + esc(name) + '">'
+             + esc(tr("dl.start", "Download")) + '</button>' : "")
+        + (directGgufUrl(p) ? '<a class="st-btn dl-direct" href="' + esc(directGgufUrl(p))
+             + '" target="_blank" rel="noopener noreferrer">GGUF ↗</a>' : "")
         + (p.projector && p.exists ? '<button type="button" class="st-btn dl-vision" data-dl-vision="' + esc(name) + '">'
              + esc(p.projector.experimental
                ? (langOf() === "ru" ? "Видение экспериментально (не проверено)" : "Experimental vision (unverified)")
@@ -582,11 +592,14 @@
   var dlCard = document.getElementById("dl-card");
   if (dlCard) dlCard.addEventListener("click", function (ev) {
     var t = ev.target;
+    // Direct file links must navigate without selecting the containing row.
+    if (t && t.closest && t.closest("a.dl-direct")) return;
     while (t && t !== dlCard && !(t.getAttribute && (t.getAttribute("data-sort-col")
-      || t.getAttribute("data-preset") || t.getAttribute("data-dl-load") || t.getAttribute("data-dl-vision"))))
+      || t.getAttribute("data-preset") || t.getAttribute("data-dl-start") || t.getAttribute("data-dl-load") || t.getAttribute("data-dl-vision"))))
       t = t.parentNode;
     if (!t || t === dlCard) return;
     if (t.getAttribute("data-sort-col")) { dlSort(t.getAttribute("data-sort-col")); return; }
+    if (t.getAttribute("data-dl-start")) { dlStart({ preset: t.getAttribute("data-dl-start") }); return; }
     if (t.getAttribute("data-dl-load")) { dlLoad(t.getAttribute("data-dl-load")); return; }
     if (t.getAttribute("data-dl-vision")) { dlStart({ projector: t.getAttribute("data-dl-vision") }); return; }
     dlSelect(t.getAttribute("data-preset"));

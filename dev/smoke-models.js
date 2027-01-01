@@ -79,7 +79,7 @@ let DL = { busy: false, job: null, disk_free_gb: 500.5, disk_total_gb: 1000.0, p
     note:"Экспериментально: русский язык и работа на MI50 не проверены", title:"LeanQwen 35B A3B", base:"Qwen4-35B-A3B", quant:"Q4_K_M", ctx:null, speed:null, ru:null, mtp:null, purpose:"coder-agent", exists:true, projector:{exists:false, bytes:902822144, experimental:true} },
   flint: { title: "Flint v1.1", file: "flint-v1.1-Q4_K_M.gguf", exists: true },
   medgemma2: { title: "MedGemma 2 26B-A4B", file: "medgemma-2-26B-A4B-it-Q6_K.gguf", exists: true, projector: {exists:false, bytes:1194828000}, download_only: false },
-  "inkling-codingagent-q4": { title: "Inkling CodingAgent Q4", file: "Inkling-2-Mini-Abliterated-ShortThink-V2.1-CodingAgent-UD-Q4_K_XL.gguf", exists: true, download_only: false },
+  "inkling-codingagent-q4": { repo: "Private-AI-US/Inkling-2-Mini-Abliterated-ShortThink-V2-CodingAgent-GGUF", title: "Inkling CodingAgent Q4", file: "Inkling-2-Mini-Abliterated-ShortThink-V2.1-CodingAgent-UD-Q4_K_XL.gguf", exists: true, download_only: false },
   nemotron: { title: "Nemotron 3.5 Lightning", file: "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf", exists: true, download_only: false },
   unused: { title: "Unused", file: "unused.gguf", exists: false },
   granite4: { repo: "unsloth/granite-4.0-h-small-GGUF", file: "granite-4.0-h-small-Q4_K_M.gguf", title: "Granite", note: "Экспериментально", exists: true, download_only: false },
@@ -181,6 +181,9 @@ global.fetch = async (u, opts) => {
   const inkRow = (chips.match(/<tr data-preset="inkling-codingagent-q4"[^>]*>[\s\S]*?<\/tr>/) || [""])[0];
   if (!inkRow.includes("Inkling CodingAgent Q4") || !inkRow.includes('data-dl-load="inkling-codingagent-q4"') || !html.includes('Inkling CodingAgent Q4')) {
     console.log("✗ Inkling CodingAgent Q4 must be visible and loadable"); bad++;
+  }
+  if (!inkRow.includes('href="https://huggingface.co/Private-AI-US/Inkling-2-Mini-Abliterated-ShortThink-V2-CodingAgent-GGUF/resolve/main/Inkling-2-Mini-Abliterated-ShortThink-V2.1-CodingAgent-UD-Q4_K_XL.gguf"')) {
+    console.log("✗ Inkling direct GGUF link is missing"); bad++;
   }
   const nemotronRow = (chips.match(/<tr data-preset="nemotron"[^>]*>[\s\S]*?<\/tr>/) || [""])[0];
   const nemotronOk = nemotronRow.includes("Nemotron 3.5 Lightning") && nemotronRow.includes('data-dl-load="nemotron"');
@@ -390,6 +393,21 @@ global.fetch = async (u, opts) => {
     console.log(displayError && !byId["dl-msg"].textContent ? "✓" : "✗", "ошибка отрисовки и последующее восстановление");
     if (!displayError || byId["dl-msg"].textContent) bad++;
   } else console.log("✗ нет таймера повторного опроса"), bad++;
+  // A row-level download starts the chosen preset directly, without a prior selection.
+  DL.busy = false; DL.job = null;
+  DL.presets = Object.assign({}, DL.presets, {"inkling-codingagent-q4": Object.assign({}, DL.presets["inkling-codingagent-q4"], {exists: false})});
+  if (timer) { timer.fn(); await new Promise(r => realSetTimeout(r, 30)); }
+  const inkDownload = (byId["dl-presets"].innerHTML.match(/<tr data-preset="inkling-codingagent-q4"[^>]*>[\s\S]*?<\/tr>/) || [""])[0];
+  const rowButton = inkDownload.includes('data-dl-start="inkling-codingagent-q4"');
+  const click = byId["dl-card"]._h.click;
+  if (click) {
+    await click({target: {getAttribute: a => a === "data-dl-start" ? "inkling-codingagent-q4" : null, closest: () => null}});
+    await new Promise(r => realSetTimeout(r, 30));
+  }
+  const lastPost = posts.filter(x => x.url === "/api/downloads").pop();
+  const directStarted = rowButton && lastPost && lastPost.body.preset === "inkling-codingagent-q4";
+  console.log(directStarted ? "✓" : "✗", "Inkling row: visible direct link and one-click download starts correct preset");
+  if (!directStarted) bad++;
   console.log(bad === 0 ? "SMOKE OK" : "SMOKE FAIL (" + bad + ")");
   process.exit(bad ? 1 : 0);
 })().catch(e => { console.error("ASYNC FAIL:", e); process.exit(1); });
