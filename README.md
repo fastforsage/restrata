@@ -21,6 +21,13 @@
 | Gemma 4, Flint, Inkling, Qwen3.5/Qwen4 и другие | Совместимость конкретных GGUF, квантов, tokenizer, VRAM и сценариев требует проверки. PPLX в каталоге указан для скачивания и исследования, а не как подтверждённый запуск. |
 | MedGemma 2 / LeanQwen vision | Экспериментальные сценарии с отдельным проектором. Наличие проектора не подтверждает совместимость всех файлов и изображений. MedGemma не предназначена для непосредственных клинических решений. |
 
+### Inkling 2 Mini для OpenCode
+
+- Базовая модель: [скачать Inkling-2-Mini-IQ4_NL.gguf](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf) (17,63 ГБ; именно этот квант указан в пресете `inkling`).
+- [Скачать OpenCode LoRA F16](https://huggingface.co/harness-hub/Inkling-2-Mini-opencode-adapted-GGUF/resolve/main/Inkling-2-Mini-opencode-adapted-lora-F16.gguf) (26,75 МБ) · [карточка адаптера](https://huggingface.co/harness-hub/Inkling-2-Mini-opencode-adapted-GGUF).
+
+LoRA — не самостоятельная модель: ей нужен базовый GGUF. Автор адаптера приводит пример для llama.cpp с базой Q8_0; запуск Inkling IQ4_NL и применение этого LoRA в ReStrata на gfx906 **не подтверждены**. Наличие файлов или пресета не гарантирует поддержку загрузки LoRA, tool calling или работу модели.
+
 Подробнее о поддержке и ограничениях — [адаптеры моделей](docs/MODEL-ADAPTERS.md), [план Nemotron](docs/NEMOTRON-PLAN.md) и [дорожная карта](docs/ROADMAP.md). Для Nemotron данные о скорости и корректности полного инференса пока не являются приёмочными.
 
 ## Требования
