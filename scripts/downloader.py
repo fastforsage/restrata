@@ -162,6 +162,16 @@ PRESETS = {
                  "note": "Экспериментально: запуск проверен на MI50; контекст 8192, без MTP. Переключение моделей требует проверки.",
                  "base": "Granite 4.0 H Small", "title": "Granite 4.0 H Small", "quant": "Q4_K_M",
                  "ctx": 8192, "speed": None, "ru": None, "mtp": False, "purpose": "universal"},
+    "inkling-codingagent-q4": {
+        "repo": "Private-AI-US/Inkling-2-Mini-Abliterated-ShortThink-V2-CodingAgent-GGUF",
+        "file": "Inkling-2-Mini-Abliterated-ShortThink-V2.1-CodingAgent-UD-Q4_K_XL.gguf",
+        "bytes": 17629759456,
+        "sha256": "b4ac7c6bd290354b46f5da20f18deab305b95d345f35b741463d6b85e60252ed",
+        "min_disk_gb": 19, "size": "17.63 GB",
+        "note": "Агентский файнтюн для OpenCode, без отдельной LoRA. Пользователь подтвердил работу. Для весов 17.63 ГБ на GPU с 16 ГБ понадобится системная RAM.",
+        "base": "Inkling-2-Mini", "title": "Inkling 2 Mini V2.1 CodingAgent (experimental)",
+        "quant": "UD-Q4_K_XL (NVFP4)", "ctx": None, "speed": None, "ru": None,
+        "mtp": False, "purpose": "coder-agent", "download_only": False},
     "inkling": {"repo": "ggml-org/Inkling-2-Mini-GGUF",
                 "file": "Inkling-2-Mini-IQ4_NL.gguf",
                 "bytes": None,
@@ -309,7 +319,7 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
             else:
                 # Each experimental architecture gets conservative independent
                 # settings instead of inheriting another model's 128K/tuning flags.
-                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "medgemma2", "pplx", "granite4", "nemotron")}
+                safe_files = {PRESETS[name]["file"]: name for name in ("leanqwen", "flint", "gemma4", "medgemma2", "pplx", "granite4", "nemotron", "inkling-codingagent-q4")}
                 safe_model = safe_files.get(os.path.basename(dest))
                 if safe_model:
                     cfg = {"exe": "/usr/local/bin/strata-poly", "backend": "hip",
@@ -319,6 +329,8 @@ def _ensure_model_config(dest: str, display: str | None = None) -> None:
                                     "--vram-reserve-mib", "1536", "--conversation-cache-mib", "0",
                                     "--kv", "fp16" if safe_model in ("gemma4", "medgemma2", "pplx", "granite4", "nemotron") else "q8_0"],
                            "env": {"STRATA_ROUTE_TAIL_SKIP": "0"}}
+                    if safe_model == "inkling-codingagent-q4":
+                        cfg["args"] += ["--no-draft"]
                     if safe_model == "nemotron":
                         cfg["args"] += ["--window", "1", "--no-draft", "--no-graphs", "--prompt-batch", "1"]
                         cfg["env"]["RESTRATA_EXPERIMENTAL_NEMOTRON"] = "1"
