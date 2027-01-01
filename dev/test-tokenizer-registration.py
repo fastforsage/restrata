@@ -61,6 +61,15 @@ d=pathlib.Path(a.out)/'tokenizer'; d.mkdir(); (d/'merges.json').write_text('[]')
         self.assertEqual(cfg['args'][1], str(self.model))
         self.assertEqual(cfg['args'][3], str(Path(dl.PACKS_DIR) / self.slug / 'expert-profile.txt'))
 
+    def test_inkling_codingagent_download_only_never_registers(self):
+        model = self.root / dl.PRESETS['inkling-codingagent-q4']['file']
+        model.write_bytes(b'GGUF')
+        dl._ensure_model_config(str(model))
+        dl._ensure_model_config(str(model))
+        cfg_path = Path(dl.WORK_DIR) / f"strata-{dl._slug_of(str(model))}.json"
+        self.assertFalse(cfg_path.exists())
+        self.assertFalse(dl._TOK_RUNNING)
+
     def test_nemotron_registers_experimental_scoped_config(self):
         self.fake_tool()
         model = self.root / dl.PRESETS['nemotron']['file']

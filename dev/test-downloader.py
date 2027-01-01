@@ -116,7 +116,7 @@ def main():
         code, d = api("GET", "/api/downloads")
         pres = d.get("presets", {})
         o, k = pres.get("ornith", {}), pres.get("kat", {})
-        ok = (code == 200 and len(pres) == 14 and not d["busy"]
+        ok = (code == 200 and len(pres) == 15 and not d["busy"]
               and d.get("disk_free_gb", 0) > 0 and d.get("disk_total_gb", 0) > d["disk_free_gb"]
               and o.get("exists") is True and k.get("exists") is False
               and o.get("title") == "Ornith-1.5 APEX-MTP-I Quality" and o.get("quant") == "4–6 bit"
@@ -152,6 +152,9 @@ def main():
               and pres.get("flint", {}).get("bytes") == 24166841600
               and pres.get("flint", {}).get("sha256") == "70450386fb01dc1e1ac857854b8e12b28ed416a41ace1fa476289a842e6dddfe"
               and pres.get("inkling", {}).get("file") == "Inkling-2-Mini-IQ4_NL.gguf"
+              and pres.get("inkling-codingagent-q4", {}).get("download_only") is True
+              and pres.get("inkling-codingagent-q4", {}).get("bytes") == 17629759456
+              and pres.get("inkling-codingagent-q4", {}).get("sha256") == "b4ac7c6bd290354b46f5da20f18deab305b95d345f35b741463d6b85e60252ed"
               and not pres.get("granite4", {}).get("download_only")
               and pres.get("granite4", {}).get("bytes") == 19571977120
               and pres.get("qwopus", {}).get("mtp") is True
@@ -160,7 +163,7 @@ def main():
               and pres.get("leanqwen", {}).get("bytes") == 36107027744
               and pres.get("leanqwen", {}).get("sha256") == "ff21b58a1aa1c375bbf9a564a4800023114d8d0b3728af99925a241ef9832ca4"
               and pres.get("leanqwen", {}).get("ru") is None)
-        print("✓ статус: 14 пресетов + мета/base/exists, диск free/total" if ok
+        print("✓ статус: 15 пресетов + мета/base/exists, диск free/total" if ok
               else f"✗ статус: {code} {str(d)[:200]}")
         bad += not ok
         # 2b) проверка места ДО старта: заведомо непомещающийся файл → 507, слот не занят

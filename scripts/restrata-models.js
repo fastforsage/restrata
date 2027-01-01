@@ -354,7 +354,7 @@
     if (!box) return;
     // Curated download table only; existing installed models remain untouched.
     // The approved presets remain selectable even before download.
-    var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "granite4", "flint", "pplx", "nemotron", "medgemma2"];
+    var allowed = ["ornith", "gemma4", "leanqwen", "inkling", "inkling-codingagent-q4", "granite4", "flint", "pplx", "nemotron", "medgemma2"];
     var names = Object.keys(presets || {}).filter(function (name) {
       return allowed.indexOf(name) >= 0 && presets[name];
     });
